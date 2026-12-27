@@ -1,7 +1,17 @@
 name: publish-report
 description: Publish a ci-report Pages site snapshot
+inputs:
+  report-dir:
+    required: true
+  site-dir:
+    required: false
+    default: dist/ci-report/site
+  kind:
+    required: false
+    default: pr
 runs:
   using: composite
   steps:
-    - run: echo "publish-report composite action (scaffold)"
+    - name: Assemble site
       shell: bash
+      run: ci-report assemble --report "${{ inputs.report-dir }}" --output "${{ inputs.site-dir }}" --kind "${{ inputs.kind }}"
