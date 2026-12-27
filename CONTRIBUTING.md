@@ -7,11 +7,10 @@ All changes must go through a pull request. Direct pushes to `main` are not allo
 Apply the following to the `main` branch (Settings → Branches → Branch protection rules, or Rulesets):
 
 - **Require a pull request before merging**
-  - Require approvals: 1 (code owner review counts via CODEOWNERS)
-  - Dismiss stale reviews on new commits
-  - Require review from Code Owners
+  - Require approvals: 0 (solo dev; CI is the gate)
+  - Dismiss stale reviews on new commits (if approvals are ever enabled)
 - **Require status checks to pass before merging**
-  - Required check: `build` (from `.github/workflows/ci.yml`)
+  - Required check: `ci-success` (aggregate job in `.github/workflows/ci.yml`)
 - **Require linear history** (squash or rebase merges only)
 - **Block force pushes**
 - **Block branch deletion**

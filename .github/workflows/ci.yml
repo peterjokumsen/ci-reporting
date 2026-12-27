@@ -10,3 +10,18 @@ jobs:
           go-version: '1.27'
       - run: go build ./...
       - run: go test ./...
+
+  # Aggregate gate used as the single required status check.
+  # Solo-dev friendly: merge is gated by CI rather than human approval.
+  ci-success:
+    name: ci-success
+    runs-on: ubuntu-latest
+    needs: [build]
+    if: always()
+    steps:
+      - name: Verify all required jobs succeeded
+        run: |
+          if [ "${{ needs.build.result }}" != "success" ]; then
+            echo "build result: ${{ needs.build.result }}"
+            exit 1
+          fi
