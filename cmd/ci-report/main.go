@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/peterjokumsen/ci-reporting/internal/screenshotreport"
 )
@@ -74,8 +75,56 @@ func runAssemble(args []string) {
 
 func runBaseline(args []string) {
 	fs := flag.NewFlagSet("baseline", flag.ExitOnError)
+	workflowsFlag := fs.String("workflows", "", "comma-separated workflow file names")
+	token := fs.String("token", "", "GitHub token (or set GH_TOKEN/GITHUB_TOKEN)")
+	branch := fs.String("branch", "main", "branch to query")
+	artifactName := fs.String("artifact-name", "web-screenshots", "artifact name to download")
+	destination := fs.String("destination", "", "destination directory for baseline")
+	repository := fs.String("repository", "", "owner/repo")
+	excludeRunID := fs.Int64("exclude-run-id", 0, "run id to skip (current run)")
+	maxRuns := fs.Int("max-runs", 30, "max runs per workflow to inspect")
+	output := fs.String("output", "", "write selection JSON to path")
 	fs.Parse(args)
-	fmt.Fprintln(os.Stderr, "baseline requires --workflows and GitHub token; see docs")
-	os.Exit(2)
-	_ = context.Background()
+
+	if *workflowsFlag == "" {
+		fmt.Fprintln(os.Stderr, "baseline requires --workflows")
+		os.Exit(2)
+	}
+	if *destination == "" {
+		fmt.Fprintln(os.Stderr, "baseline requires --destination")
+		os.Exit(2)
+	}
+	if *repository == "" {
+		fmt.Fprintln(os.Stderr, "baseline requires --repository")
+		os.Exit(2)
+	}
+	if *token != "" {
+		os.Setenv("GH_TOKEN", *token)
+	}
+
+	workflows := strings.Split(*workflowsFlag, ",")
+	for i := range workflows {
+		workflows[i] = strings.TrimSpace(workflows[i])
+	}
+
+	sel, err := screenshotreport.SelectBaseline(context.Background(), screenshotreport.BaselineOptions{
+		Workflows:    workflows,
+		Branch:       *branch,
+		ArtifactName: *artifactName,
+		Destination:  *destination,
+		Repository:   *repository,
+		ExcludeRunID: *excludeRunID,
+		MaxRuns:      *maxRuns,
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if *output != "" {
+		if err := screenshotreport.WriteBaselineSelection(*output, sel); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
+	fmt.Printf("baseline: %s (%s)\n", sel.Status, sel.Label)
 }
