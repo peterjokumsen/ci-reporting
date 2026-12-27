@@ -43,15 +43,16 @@ jobs:
           node-version: '22'
           cache: 'pnpm'
           cache-dependency-path: web/pnpm-lock.yaml
-      - name: Install
+      - name: Install, lint, and test (only if web present)
         working-directory: web
-        run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Lint
-        working-directory: web
-        run: pnpm run lint --if-present
-      - name: Test
-        working-directory: web
-        run: pnpm test --if-present
+        run: |
+          if [ ! -f package.json ]; then
+            echo "No web/package.json; skipping TypeScript checks."
+            exit 0
+          fi
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm run lint --if-present
+          pnpm test --if-present
 
   ci-success:
     name: ci-success
