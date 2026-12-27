@@ -1,0 +1,7 @@
+name: publish-report
+description: Publish a ci-report Pages site snapshot
+runs:
+  using: composite
+  steps:
+    - run: echo "publish-report composite action (scaffold)"
+      shell: bash
