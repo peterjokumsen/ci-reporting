@@ -1,5 +1,5 @@
 /*
- * Canonical MemoryWell screenshot report theme runtime.
+ * Canonical CI Report screenshot report theme runtime.
  *
  * Shared by the Angular screenshot report and the generated static landing
  * page. Keep this file dependency-free and compatible with classic browser
@@ -286,6 +286,6 @@
     getActiveController: () => activeController,
   };
 
-  if (root) root.MemoryWellReportTheme = api;
+  if (root) root.CiReportTheme = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

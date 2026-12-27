@@ -620,7 +620,7 @@ func renderReport(results Results) string {
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>MemoryWell visual screenshot diff</title>
+    <title>CI Report visual screenshot diff</title>
     <style>
       :root { color-scheme: light; font-family: system-ui, sans-serif; }
       body { margin: 0 auto; max-width: 1600px; padding: 2rem; color: #1f2933; background: #f8fafc; }
@@ -640,7 +640,7 @@ func renderReport(results Results) string {
     </style>
   </head>
   <body>
-    <h1>MemoryWell visual screenshot diff</h1>
+    <h1>CI Report visual screenshot diff</h1>
 `)
 	fmt.Fprintf(&builder, "    <p>Baseline: %s</p>\n", html.EscapeString(results.Baseline.Label))
 	fmt.Fprintf(

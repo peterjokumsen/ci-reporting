@@ -143,7 +143,7 @@ func TestAssembleSitePublishesDashboardOnlyReportAndLandingMetadata(t *testing.T
 	}
 	text := string(indexRaw)
 	for _, want := range []string{
-		"MemoryWell CI Dashboard",
+		"CI Report Dashboard",
 		"PR #9 — &lt;script&gt;alert(1)&lt;/script&gt;",
 		"candidate <code>f9e8d7c6b5a4</code>",
 		"result failure",
