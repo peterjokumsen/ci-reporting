@@ -12,9 +12,17 @@ Closes #
 
 ## Validation
 
-- [ ] `go build ./...`
-- [ ] `go test ./...`
-- [ ] `go vet ./...`
+- [ ] Go: `go build ./...`
+- [ ] Go: `go test ./...`
+- [ ] Go: `go vet ./...`
+- [ ] Go: `gofmt -l .` (empty)
+- [ ] Web: `pnpm install --frozen-lockfile`
+- [ ] Web: `pnpm test --watch=false`
+- [ ] Web: `pnpm build`
+
+## Stack dependencies
+
+<!-- Parent PR / dependent PRs, if stacked. -->
 
 ## Notes
 

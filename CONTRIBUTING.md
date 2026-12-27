@@ -20,17 +20,39 @@ Apply the following to the `main` branch (Settings → Branches → Branch prote
 
 1. Create a branch from `main`: `<type>/<issue-number>-<slug>` (e.g. `feat/42-oauth-login`).
 2. Open a PR using the provided template; link the issue.
-3. Ensure CI (`build`) passes and a code owner approves.
+3. Ensure CI (`ci-success`) passes and a code owner approves.
 4. Squash-merge to keep linear history.
 
 ## Local validation
+
+### Go
 
 ```sh
 go build ./...
 go test ./...
 go vet ./...
+gofmt -l .   # must print nothing
 ```
+
+### Angular (web/)
+
+```sh
+cd web
+pnpm install --frozen-lockfile
+pnpm test --watch=false
+pnpm build
+```
+
+## Stacked PRs
+
+- Use `gh stack` for dependent changes; identify dependencies and target branches.
+- Keep each PR independently reviewable with one responsibility.
+- Monitor the entire stack and report per-PR CI and SonarCloud results.
 
 ## Code ownership
 
 See `.github/CODEOWNERS`. Changes to any path require approval from the listed owner(s).
+
+## Agent workflow
+
+See `AGENTS.md` for repository conventions, approved-plan adherence, validation, and CI monitoring expectations.
