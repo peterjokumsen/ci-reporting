@@ -13,18 +13,62 @@ jobs:
           go-version: '1.27'
       - run: go build ./...
       - run: go test ./...
+      - run: go vet ./...
+
+  go-format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+      - name: Check gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "Unformatted files:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+  ts-lint:
+    runs-on: ubuntu-latest
+    if: hashFiles('web/package.json') != ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+      - name: Install
+        working-directory: web
+        run: npm ci
+      - name: Lint
+        working-directory: web
+        run: npm run lint --if-present
+      - name: Test
+        working-directory: web
+        run: npm test --if-present
 
   # Aggregate gate used as the single required status check.
   # Solo-dev friendly: merge is gated by CI rather than human approval.
   ci-success:
     name: ci-success
     runs-on: ubuntu-latest
-    needs: [build]
+    needs: [build, go-format, ts-lint]
     if: always()
     steps:
       - name: Verify all required jobs succeeded
         run: |
-          if [ "${{ needs.build.result }}" != "success" ]; then
-            echo "build result: ${{ needs.build.result }}"
-            exit 1
-          fi
+          for job in build go-format ts-lint; do
+            result="${{ needs[job].result }}"
+            # ts-lint is skipped when no web/package.json; treat skipped as success
+            if [ "$job" = "ts-lint" ] && [ "$result" = "skipped" ]; then
+              result="success"
+            fi
+            if [ "$result" != "success" ]; then
+              echo "$job result: $result"
+              exit 1
+            fi
+          done
