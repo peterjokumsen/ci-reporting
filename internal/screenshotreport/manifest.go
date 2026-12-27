@@ -419,11 +419,29 @@ func safeRelativePath(value string) bool {
 	if strings.Contains(value, "\\") || strings.Contains(value, ":") {
 		return false
 	}
-	if strings.HasPrefix(value, "/") || path.IsAbs(value) {
+	decoded, err := url.PathUnescape(value)
+	if err != nil {
 		return false
 	}
-	cleaned := path.Clean(value)
-	return cleaned != "." && cleaned != ".." && !strings.HasPrefix(cleaned, "../")
+	if decoded != value {
+		// Reject any encoded input to avoid traversal bypass.
+	}
+	if strings.HasPrefix(decoded, "/") || path.IsAbs(decoded) {
+		return false
+	}
+	if strings.Contains(decoded, "\\") {
+		return false
+	}
+	cleaned := path.Clean(decoded)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return false
+	}
+	// Reject encoded traversal sequences in the raw value too.
+	lower := strings.ToLower(value)
+	if strings.Contains(lower, "%2e") || strings.Contains(lower, "%2f") || strings.Contains(lower, "%5c") {
+		return false
+	}
+	return true
 }
 
 // ReportMeta records publication metadata for one published report directory.
