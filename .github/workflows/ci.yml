@@ -51,13 +51,6 @@ jobs:
     steps:
       - name: Verify all required jobs succeeded
         run: |
-          for job in build go-format ts-lint; do
-            result="${{ needs[job].result }}"
-            if [ "$job" = "ts-lint" ] && [ "$result" = "skipped" ]; then
-              result="success"
-            fi
-            if [ "$result" != "success" ]; then
-              echo "$job result: $result"
-              exit 1
-            fi
-          done
+          if [ "${{ needs.build.result }}" != "success" ]; then echo "build: ${{ needs.build.result }}"; exit 1; fi
+          if [ "${{ needs.go-format.result }}" != "success" ]; then echo "go-format: ${{ needs.go-format.result }}"; exit 1; fi
+          if [ "${{ needs.ts-lint.result }}" != "success" ] && [ "${{ needs.ts-lint.result }}" != "skipped" ]; then echo "ts-lint: ${{ needs.ts-lint.result }}"; exit 1; fi
