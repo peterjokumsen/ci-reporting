@@ -1,0 +1,7 @@
+{
+  "name": "ci-report-web",
+  "version": "0.0.0",
+  "scripts": {
+    "build": "echo 'web build not yet implemented'"
+  }
+}
