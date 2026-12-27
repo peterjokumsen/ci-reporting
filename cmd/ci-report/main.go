@@ -72,11 +72,13 @@ func runAssemble(args []string) {
 	report := fs.String("report", "", "report dir")
 	output := fs.String("output", "dist/ci-report/site", "site output dir")
 	kind := fs.String("kind", "pr", "report kind")
+	prNumber := fs.Int("pr-number", 0, "pull request number (required for pr kind)")
 	fs.Parse(args)
 	err := screenshotreport.AssembleSite(screenshotreport.AssembleOptions{
-		Report: *report,
-		Output: *output,
-		Kind:   *kind,
+		Report:   *report,
+		Output:   *output,
+		Kind:     *kind,
+		PRNumber: *prNumber,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
