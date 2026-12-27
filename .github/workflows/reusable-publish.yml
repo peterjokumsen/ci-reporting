@@ -1,0 +1,36 @@
+name: reusable-publish-report
+on:
+  workflow_call:
+    inputs:
+      report_dir:
+        required: true
+        type: string
+      output_dir:
+        required: false
+        type: string
+        default: dist/ci-report/site
+      kind:
+        required: false
+        type: string
+        default: pr
+      publish_pages:
+        required: false
+        type: boolean
+        default: true
+    secrets:
+      inherit: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble site
+        run: |
+          go install github.com/peterjokumsen/ci-reporting/cmd/ci-report@latest
+          ci-report assemble --report "${{ inputs.report_dir }}" --output "${{ inputs.output_dir }}" --kind "${{ inputs.kind }}"
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-report-site
+          path: ${{ inputs.output_dir }}
