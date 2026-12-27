@@ -154,6 +154,19 @@ function isSafeRelativePath(value: string): boolean {
   if (value.includes('\\') || value.includes(':') || value.startsWith('/')) {
     return false;
   }
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(value);
+  } catch {
+    return false;
+  }
+  if (decoded !== value) {
+    return false;
+  }
+  const lower = value.toLowerCase();
+  if (lower.includes('%2e') || lower.includes('%2f') || lower.includes('%5c')) {
+    return false;
+  }
   return value.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..');
 }
 
