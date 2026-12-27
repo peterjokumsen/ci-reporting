@@ -144,7 +144,7 @@ function buildMatrixGroup(
   statusFiltered: boolean,
 ): MatrixGroup | null {
   if (statusFiltered) {
-    return buildFilteredMatrixGroup(group, filters);
+    return buildFilteredMatrixGroup(group, filters, coverage, actualByKey);
   }
   const devices = orderedDevices(group.expected, group.entries, filters);
   if (devices.length === 0) return null;
@@ -161,26 +161,53 @@ function buildMatrixGroup(
   return { platform: group.platform, app: group.app, devices, rows };
 }
 
-function buildFilteredMatrixGroup(group: GroupSource, filters: ReportFilters): MatrixGroup | null {
+function buildFilteredMatrixGroup(
+  group: GroupSource,
+  filters: ReportFilters,
+  coverage: Map<string, ExpectedCoverageResult>,
+  actualByKey: Map<string, ScreenshotManifestEntry>,
+): MatrixGroup | null {
   const entries = filterEntries(group.entries, filters, group.expected);
-  if (entries.length === 0) return null;
-  const devices = uniqueSorted(entries.map((entry) => entry.device));
-  const states = uniqueSorted(entries.map((entry) => entry.state));
+  // Keep missing expected scenarios visible even when no captured entries match.
+  if (entries.length === 0 && (group.expected ?? []).length === 0) return null;
+  const sourceEntries =
+    entries.length > 0
+      ? entries
+      : (group.expected ?? []).map((scenario) => {
+          const key = `${scenario.platform}/${scenario.app}/${scenario.device}/${scenario.state}`;
+          const actual = actualByKey.get(key) ?? null;
+          return actual ?? ({
+            platform: scenario.platform,
+            app: scenario.app,
+            device: scenario.device,
+            state: scenario.state,
+            status: 'unchanged' as const,
+            images: { current: '' },
+          } as ScreenshotManifestEntry);
+        });
+  const devices =
+    entries.length > 0
+      ? uniqueSorted(entries.map((entry) => entry.device))
+      : orderedDevices(group.expected, [], filters);
+  const states =
+    entries.length > 0
+      ? uniqueSorted(entries.map((entry) => entry.state))
+      : orderedStates(group.expected, [], filters);
+  if (devices.length === 0 || states.length === 0) return null;
   const rows = states.map((state) => ({
     state,
-    theme: resolveRowTheme(group.expected ?? [], entries, state),
+    theme: resolveRowTheme(group.expected ?? [], sourceEntries, state),
     cells: devices.map((device) => {
-      const entry =
-        entries.find((candidate) => candidate.device === device && candidate.state === state) ??
-        null;
-      return matrixCell(
-        group.platform,
-        group.app,
-        device,
-        state,
-        entry?.status ?? 'not-present',
-        entry,
-      );
+      const key = `${group.platform}/${group.app}/${device}/${state}`;
+      const entry = actualByKey.get(key) ?? null;
+      const expectedOutcome = coverage.get(key);
+      const status =
+        entry && entries.includes(entry)
+          ? entry.status
+          : expectedOutcome && expectedOutcome.outcome !== 'captured'
+            ? expectedOutcome.outcome
+            : entry?.status ?? 'not-present';
+      return matrixCell(group.platform, group.app, device, state, status as MatrixOutcome, entry);
     }),
   }));
   return { platform: group.platform, app: group.app, devices, rows };
