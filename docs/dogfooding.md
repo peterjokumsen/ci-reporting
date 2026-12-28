@@ -179,6 +179,9 @@ is not assumed to have happened merely because the workflow exists.
   are never restored into the Pages snapshot and have no deployment job. The
   Pages job rejects any restored or assembled snapshot that contains a `pr/`
   directory or symbolic links.
+- The trusted Pages job never checks out an event/PR ref; it uses the default
+  branch tooling checkout and downloads the candidate CLI artifact produced by
+  the trusted CI run for assembly.
 - The durable `ci-report-pages-snapshot` artifact is uploaded only by the
   trusted Pages job with explicit 14-day retention. Restore resolves only
   successful `main` runs of `dogfood-report.yml` on `push`, `schedule` or
