@@ -14,6 +14,8 @@ ci-report
 node_modules/
 web/dist/
 web/.angular/
+web/coverage/
+coverage/
 *.log
 
 # OS

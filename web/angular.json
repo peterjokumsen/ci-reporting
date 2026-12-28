@@ -1,5 +1,5 @@
 {
-  "$schema": "../../node_modules/@angular/cli/lib/config/schema.json",
+  "$schema": "node_modules/@angular/cli/lib/config/schema.json",
   "version": 1,
   "cli": {
     "packageManager": "pnpm",
@@ -15,7 +15,7 @@
       },
       "root": "",
       "sourceRoot": "src",
-      "prefix": "mw",
+      "prefix": "ci",
       "architect": {
         "build": {
           "builder": "@angular/build:application",
@@ -74,7 +74,19 @@
         "test": {
           "builder": "@angular/build:unit-test",
           "options": {
-            "buildTarget": "ci-dashboard:build:development"
+            "buildTarget": "ci-dashboard:build:development",
+            "coverageInclude": [
+              "src/**/*.ts"
+            ],
+            "coverageExclude": [
+              "src/**/*.spec.ts",
+              "src/main.ts",
+              "src/**/*.d.ts"
+            ],
+            "coverageReporters": [
+              "lcov",
+              "text-summary"
+            ]
           }
         }
       }
