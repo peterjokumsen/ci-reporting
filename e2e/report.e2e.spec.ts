@@ -366,6 +366,119 @@ test.beforeAll(async () => {
     '2026-12-28T00:02:00Z',
   ]);
   siteDir = legacySiteDir;
+
+  const nxReportDir = join(tempRoot, 'nx-report');
+  cpSync(reportDir, nxReportDir, { recursive: true });
+  const nxDashboard = JSON.parse(readFileSync(join(nxReportDir, 'dashboard.json'), 'utf8'));
+  nxDashboard.nx.status = 'available';
+  nxDashboard.nx.reason = null;
+  nxDashboard.nx.executionMode = 'local';
+  nxDashboard.nx.executionReason = 'Local Nx execution.';
+  nxDashboard.nx.aggregate.tasksAvailable = true;
+  nxDashboard.nx.aggregate.total = 2;
+  nxDashboard.nx.aggregate.passed = 2;
+  nxDashboard.nx.aggregate.failed = 0;
+  nxDashboard.nx.aggregate.known = 0;
+  nxDashboard.scope.mode = 'affected';
+  nxDashboard.scope.reason = 'pr-cumulative';
+  for (const side of [nxDashboard.scope.incremental, nxDashboard.scope.cumulative]) {
+    side.mode = 'affected';
+    side.status = 'planned';
+    side.planStatus = 'planned';
+    side.reason = 'pr-cumulative';
+    side.targets = ['build'];
+    side.taskCount = 1;
+    side.affectedProjects = ['consumer-app'];
+    side.affectedProjectCount = 1;
+    side.affectedProjectsKnown = true;
+  }
+  nxDashboard.scope.overlap = {
+    available: true,
+    overlapProjectCount: 1,
+    cumulativeOnlyProjectCount: 0,
+    cumulativeOnlyProjects: [],
+  };
+  writeFileSync(join(nxReportDir, 'dashboard.json'), JSON.stringify(nxDashboard, null, 2));
+  const nxSiteDir = join(tempRoot, 'nx-site');
+  run('go', [
+    'run',
+    './cmd/ci-report',
+    'assemble',
+    '--site',
+    siteDir,
+    '--report',
+    nxReportDir,
+    '--output',
+    nxSiteDir,
+    '--kind',
+    'pr',
+    '--pr-number',
+    '45',
+    '--updated-at',
+    '2026-12-28T00:03:00Z',
+  ]);
+  siteDir = nxSiteDir;
+
+  const zeroTaskReportDir = join(tempRoot, 'zero-task-report');
+  cpSync(reportDir, zeroTaskReportDir, { recursive: true });
+  const zeroTaskDashboard = JSON.parse(readFileSync(join(zeroTaskReportDir, 'dashboard.json'), 'utf8'));
+  zeroTaskDashboard.noAffected = true;
+  zeroTaskDashboard.nx = nxDashboard.nx;
+  zeroTaskDashboard.scope = {
+    ...nxDashboard.scope,
+    mode: 'affected',
+    reason: 'no-affected-tasks',
+    incremental: {
+      ...nxDashboard.scope.incremental,
+      status: 'planned',
+      planStatus: 'planned',
+      reason: 'no-affected-tasks',
+      targets: [],
+      taskCount: 0,
+      affectedProjects: [],
+      affectedProjectCount: 0,
+      affectedProjectsKnown: true,
+    },
+    cumulative: {
+      ...nxDashboard.scope.cumulative,
+      status: 'planned',
+      planStatus: 'planned',
+      reason: 'no-affected-tasks',
+      targets: [],
+      taskCount: 0,
+      affectedProjects: [],
+      affectedProjectCount: 0,
+      affectedProjectsKnown: true,
+    },
+    overlap: {
+      available: true,
+      overlapProjectCount: 0,
+      cumulativeOnlyProjectCount: 0,
+      cumulativeOnlyProjects: [],
+    },
+  };
+  zeroTaskDashboard.nx.aggregate.total = 0;
+  zeroTaskDashboard.nx.aggregate.passed = 0;
+  writeFileSync(join(zeroTaskReportDir, 'dashboard.json'), JSON.stringify(zeroTaskDashboard, null, 2));
+  const zeroTaskSiteDir = join(tempRoot, 'zero-task-site');
+  run('go', [
+    'run',
+    './cmd/ci-report',
+    'assemble',
+    '--site',
+    siteDir,
+    '--report',
+    zeroTaskReportDir,
+    '--output',
+    zeroTaskSiteDir,
+    '--kind',
+    'pr',
+    '--pr-number',
+    '46',
+    '--updated-at',
+    '2026-12-28T00:04:00Z',
+  ]);
+  siteDir = zeroTaskSiteDir;
   cpSync(reportDir, join(siteDir, 'standalone'), { recursive: true });
 
   baseUrl = await startStaticServer(siteDir);
@@ -667,6 +780,53 @@ test('supports report index links, section deep links, history and safe fallback
   await page.waitForSelector('#dashboard-overview-title');
   await expect(page.locator('h1')).toContainText('example-org/example-app');
   await expect(page.locator('[data-testid="report-index-link"]')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('hides non-applicable sections, keeps Nx and zero-task evidence, and preserves gate conclusions', async () => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+
+  await page.goto(`${baseUrl}/pr/42/`);
+  await page.waitForSelector('#dashboard-overview-title');
+  await expect(page.locator('[data-testid="nav-nx"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid="nav-affected"]')).toHaveCount(1);
+  await expect(page.locator('body')).not.toContainText('Nx execution');
+
+  await page.goto(`${baseUrl}/nightly/`);
+  await page.waitForSelector('#dashboard-overview-title');
+  await expect(page.locator('[data-testid="nav-nx"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid="nav-affected"]')).toHaveCount(0);
+  await expect(page.locator('#dashboard-overview-title')).toContainText('failure');
+  await expect(page.locator('body')).toContainText('unit-tests');
+
+  await page.goto(`${baseUrl}/nightly/?section=nx&view=matrix`);
+  await page.waitForSelector('#dashboard-overview-title');
+  await expect(page.locator('[data-testid="navigation-notices"]')).toContainText(
+    'Nx execution is not applicable to this report; showing Overview.',
+  );
+  expect(new URL(page.url()).searchParams.get('section')).toBe('overview');
+  expect(new URL(page.url()).searchParams.get('view')).toBe('matrix');
+
+  await page.goto(`${baseUrl}/pr/45/`);
+  await page.waitForSelector('#dashboard-overview-title');
+  await expect(page.locator('[data-testid="nav-nx"]')).toHaveCount(1);
+  await expect(page.locator('[data-testid="nav-affected"]')).toHaveCount(1);
+  await page.locator('[data-testid="nav-nx"]').click();
+  await page.waitForSelector('#dashboard-nx-title');
+  await expect(page.locator('body')).toContainText('Local Nx execution.');
+  await page.locator('[data-testid="nav-affected"]').click();
+  await page.waitForSelector('#dashboard-affected-title');
+  await expect(page.locator('body')).toContainText('consumer-app');
+
+  await page.goto(`${baseUrl}/pr/46/`);
+  await page.waitForSelector('#dashboard-overview-title');
+  await expect(page.locator('[data-testid="nav-nx"]')).toHaveCount(1);
+  await expect(page.locator('[data-testid="nav-affected"]')).toHaveCount(1);
+  await expect(page.locator('body')).toContainText('None — verified no affected tasks');
+  await page.locator('[data-testid="nav-affected"]').click();
+  await page.waitForSelector('#dashboard-affected-title');
+  await expect(page.locator('body')).toContainText('Verified empty affected scope (0 projects)');
   expect(errors).toEqual([]);
 });
 

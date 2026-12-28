@@ -11,6 +11,10 @@ import {
 import { AppShellComponent } from './app-shell.component';
 import { ComparisonViewerComponent } from './comparison-viewer.component';
 import { DashboardAffectedComponent } from './dashboard/dashboard-affected.component';
+import {
+  isAffectedApplicable,
+  isNxApplicable,
+} from './dashboard/dashboard-capabilities';
 import { DashboardDataService } from './dashboard/dashboard-data.service';
 import { DashboardNxComponent } from './dashboard/dashboard-nx.component';
 import { DashboardQualityComponent } from './dashboard/dashboard-quality.component';
@@ -24,6 +28,7 @@ import { ReportMatrixComponent } from './report-matrix.component';
 import { ReportOverviewComponent } from './report-overview.component';
 import type { DashboardReport } from './dashboard/dashboard-report';
 import {
+  DASHBOARD_SECTIONS,
   indexHrefForPathname,
   parseSectionSearch,
   sectionLabel,
@@ -76,6 +81,15 @@ export class AppComponent implements OnInit, OnDestroy {
     if (this.dashboardState() === 'loading') return 'screenshots';
     if (this.manifest() || this.state.error() || this.loading()) return 'screenshots';
     return 'overview';
+  });
+  readonly visibleSections = computed<readonly DashboardSection[]>(() => {
+    const report = this.dashboardReport();
+    return DASHBOARD_SECTIONS.map((section) => section.id).filter((section) => {
+      if (!report || this.dashboardState() !== 'loaded') return true;
+      if (section === 'nx') return isNxApplicable(report);
+      if (section === 'affected') return isAffectedApplicable(report);
+      return true;
+    });
   });
   readonly repository = computed(() => this.dashboardReport()?.repository?.trim() || null);
   readonly documentTitle = computed(() => {
@@ -191,7 +205,34 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   sectionAvailable(section: DashboardSection): boolean {
-    return section === 'screenshots' ? Boolean(this.manifest()) : this.dashboardState() === 'loaded';
+    if (section === 'screenshots') return Boolean(this.manifest());
+    if (this.dashboardState() !== 'loaded') return false;
+    const report = this.dashboardReport();
+    if (!report) return false;
+    if (section === 'nx') return isNxApplicable(report);
+    if (section === 'affected') return isAffectedApplicable(report);
+    return true;
+  }
+
+  sectionApplicable(section: DashboardSection): boolean {
+    const report = this.dashboardReport();
+    if (!report) return true;
+    if (section === 'nx') return isNxApplicable(report);
+    if (section === 'affected') return isAffectedApplicable(report);
+    return true;
+  }
+
+  private sectionAvailabilityReason(section: DashboardSection): string {
+    const report = this.dashboardReport();
+    if (report && this.dashboardState() === 'loaded') {
+      if (section === 'nx' && !isNxApplicable(report)) {
+        return 'is not applicable to this report';
+      }
+      if (section === 'affected' && !isAffectedApplicable(report)) {
+        return 'is not applicable to this report';
+      }
+    }
+    return 'is unavailable in this report';
   }
 
   private fallbackSection(): DashboardSection {
@@ -215,7 +256,7 @@ export class AppComponent implements OnInit, OnDestroy {
       const fallback = this.fallbackSection();
       if (fallback !== target) {
         notices.push(
-          `${sectionLabel(target)} is unavailable in this report; showing ${sectionLabel(fallback)}.`,
+          `${sectionLabel(target)} ${this.sectionAvailabilityReason(target)}; showing ${sectionLabel(fallback)}.`,
         );
         target = fallback;
       }

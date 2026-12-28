@@ -5,6 +5,7 @@
     [screenshotsAvailable]="!!manifest()"
     [repository]="repository()"
     [indexHref]="indexHref()"
+    [visibleSections]="visibleSections()"
     [themePreference]="themePreference()"
     (sectionChange)="selectSection($event)"
     (themePreferenceChange)="setThemePreference($event)"
@@ -167,10 +168,14 @@
           <ci-dashboard-overview [report]="report" />
         }
         @case ('affected') {
-          <ci-dashboard-affected [report]="report" />
+          @if (sectionApplicable('affected')) {
+            <ci-dashboard-affected [report]="report" />
+          }
         }
         @case ('nx') {
-          <ci-dashboard-nx [report]="report" />
+          @if (sectionApplicable('nx')) {
+            <ci-dashboard-nx [report]="report" />
+          }
         }
         @case ('quality') {
           <ci-dashboard-quality

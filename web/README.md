@@ -175,6 +175,17 @@ screenshot URL state. Assembled `nightly/` and `pr/<number>/` reports link back
 to the generated report index at the site root (including repository subpath
 hosting); standalone reports do not render a fabricated index link.
 
+## Capability-aware dashboard sections
+
+Nx execution and affected-project sections are hidden only when structured
+report evidence explicitly marks the corresponding capability `not-applicable`
+(for affected projects, both scope sides must be explicitly not applicable and
+no project/task evidence may be retained). Partial, unknown, unavailable or
+legacy data keeps sections visible with truthful warnings/states. Deep links to
+non-applicable or unavailable sections fall back to an available section with
+an announced notice and preserve other URL state. Measured zero-task reports
+remain visible and clearly separated from unknown/not-applicable states.
+
 ## Shared theme and compatibility
 
 - Theme preference is stored under
