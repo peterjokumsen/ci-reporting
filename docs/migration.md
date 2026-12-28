@@ -177,7 +177,9 @@ ci-report baseline \
 ```
 
 Then pass `--baseline-label`/metadata and use the selected baseline in your
-visual comparison step.
+visual comparison step. The command invokes `gh`; in workflows export a
+`GH_TOKEN` with `actions: read` (or pass `--token`) so a query/auth failure is
+not mistaken for `awaiting-baseline`/`no-prior-baseline`.
 
 ## Publishing, preservation and retention
 

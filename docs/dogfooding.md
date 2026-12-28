@@ -72,6 +72,16 @@ Missing, expired, failed or empty baseline artifacts are recorded honestly as
 awaiting/unavailable rather than silently falling back to source or a fake
 baseline. The server-side view of the viewer remains the production build.
 
+`ci-report baseline` invokes the GitHub CLI (`gh`) to list completed runs and
+artifacts. Workflow steps that run baseline selection must receive
+`GH_TOKEN: ${{ github.token }}` (jobs already need `actions: read`), and local
+runs need an authenticated `gh` or `GH_TOKEN`/`GITHUB_TOKEN`. Without working
+auth/API access the selector returns `unavailable` with reason
+`baseline-query-failed`; that is a query failure, not a first run. A genuine
+first run with no prior trusted `main` baseline returns `awaiting-baseline`
+with reason `no-prior-baseline`. Baseline selection is excluded from comparing
+the current run against itself via `--exclude-run-id`.
+
 To capture locally:
 
 ```sh

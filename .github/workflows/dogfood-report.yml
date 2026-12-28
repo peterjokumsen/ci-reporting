@@ -119,6 +119,7 @@ jobs:
         id: report
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ needs.resolve.outputs.run_id }}
           RUN_URL: ${{ needs.resolve.outputs.run_url }}

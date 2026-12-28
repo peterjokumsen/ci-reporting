@@ -181,6 +181,7 @@ jobs:
       - name: Build released-version report
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ needs.prepare.outputs.run_id }}
           RUN_URL: ${{ needs.prepare.outputs.run_url }}

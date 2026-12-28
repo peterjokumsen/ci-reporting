@@ -115,7 +115,11 @@ GitHub Actions.
 
 Missing required flags exit `2`; GitHub API/artifact validation errors exit `1`.
 Selection statuses include available, awaiting baseline, and unavailable reasons
-(missing, expired, download failed, empty, or query failed).
+(missing, expired, download failed, empty, or query failed). A first run with no
+prior trusted baseline returns `awaiting-baseline`/
+`no-prior-baseline`; if `gh` cannot query runs because `GH_TOKEN`/`GITHUB_TOKEN`
+is missing or lacks access, the selector returns `unavailable` with reason
+`baseline-query-failed` instead of treating the failure as an empty baseline.
 
 ## Exit codes
 
