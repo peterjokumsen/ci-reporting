@@ -252,6 +252,14 @@ func (builder *dashboardBuilder) buildGate() Gate {
 		gate.Status = normalizedRunStatus(run)
 		gate.Authoritative = strings.EqualFold(run.Status, "completed")
 		gate.Required = true
+		gateName := strings.TrimSpace(run.Name)
+		if gateName == "" {
+			gateName = "workflow"
+		}
+		reason := "Derived from the source workflow run conclusion; no explicit required jobs were configured."
+		gate.Results = append(gate.Results, GateResult{
+			Job: gateName, Result: gate.Status, Status: gate.Status, Required: true, Reason: &reason,
+		})
 		builder.addDiagnostic(
 			"info",
 			"gate-default-run-conclusion",
