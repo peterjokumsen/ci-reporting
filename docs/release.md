@@ -22,20 +22,88 @@
 - Local development builds without `version.json` remain accepted by
   `ci-report build`.
 
-## Release workflow
+Version numbers are derived from Conventional Commits by
+[release-please](https://github.com/googleapis/release-please):
 
-File: `.github/workflows/release.yml` (triggered only by pushed `v*` tags).
+- `fix:` bumps the patch version;
+- `feat:` bumps the minor version;
+- `!`/`BREAKING CHANGE:` bumps the minor version while on `0.x`
+  (`bump-minor-pre-major: true`); moving to `1.0.0` is a manual decision.
 
-The workflow:
+The repository is bootstrapped at `0.0.0` in
+`.release-please-manifest.json` with `"initial-version": "0.1.0"` in
+`release-please-config.json`, so the first release PR proposes `v0.1.0`.
+Each release PR also updates `CHANGELOG.md` (release-please default sections),
+`web/package.json` and `internal/version/version.go` (`FallbackVersion`).
 
-1. Runs Go build/tests and Angular install/test/build.
-2. Builds the CLI with `-X internal/version.Version=<tag>` and verifies
-   `ci-report version` prints `ci-report <tag>`.
-3. Packages the production viewer with `scripts/package-viewer.sh`.
-4. Packages the Linux AMD64 CLI archive.
-5. Runs `scripts/verify-release-assets.sh` to verify SHA-256 checksums, archive
-   extraction, `version.json`, `index.html`, CLI executable and CLI version.
-6. Creates the GitHub Release with generated notes and all verified assets.
+## Release automation
+
+`.github/workflows/release.yml` runs in two modes.
+
+### Stable releases (push to `main` after CI success)
+
+1. A `workflow_run` trigger starts the workflow only after the `ci` workflow
+   completes successfully for a `push` to `main` (so `ci-success` has passed).
+2. `release-please-action` runs in manifest mode with
+   `release-please-config.json` and `.release-please-manifest.json`, using a
+   GitHub App installation token (secrets `RELEASE_APP_ID` and
+   `RELEASE_APP_PRIVATE_KEY`).
+3. When no release PR is pending, release-please opens or updates the release
+   PR with the next version, `CHANGELOG.md`, `web/package.json` and
+   `internal/version/version.go`. Because it uses the GitHub App token, the
+   repository's required `ci-success` and `SonarCloud Code Analysis` checks run
+   on that PR. A maintainer merges the release PR manually.
+4. After the release PR merge is followed by a successful `ci` run on `main`,
+   release-please creates a **draft** GitHub release and tag (`draft: true`,
+   `force-tag-creation: true`).
+5. The same workflow's `publish` job checks out the release commit and:
+   - runs Go build/tests and Angular install/test/build;
+   - builds the CLI with `-X internal/version.Version=<tag>` and verifies
+     `ci-report version` prints `ci-report <tag>`;
+   - packages the production viewer with `scripts/package-viewer.sh`;
+   - packages the Linux AMD64 CLI archive and SHA-256 checksums;
+   - runs `scripts/verify-release-assets.sh` to verify checksums, archive
+     extraction, `version.json`, `index.html`, CLI executable and CLI version;
+   - uploads all assets to the draft release and publishes the draft.
+
+No public GitHub release is created until asset verification succeeds. Pushing
+a `v*` tag directly no longer triggers a release.
+
+### One-time GitHub App setup
+
+Create a GitHub App installed on this repository with these repository
+permissions and add the secrets to the repository:
+
+| Secret | Value |
+|---|---|
+| `RELEASE_APP_ID` | GitHub App ID |
+| `RELEASE_APP_PRIVATE_KEY` | GitHub App private key (PEM) |
+
+Required App permissions: **Contents** read/write, **Issues** read/write,
+**Pull requests** read/write. Also create the repository labels
+`autorelease: pending` and `autorelease: tagged`; release-please applies them to
+release PRs and refuses to add labels that do not exist. The default
+`GITHUB_TOKEN` is used only by the publish job (`contents: write`,
+`checks: read`) and is not used to create the release PR, because
+`GITHUB_TOKEN`-created PRs do not trigger required checks.
+
+### Pre-releases and republishing (manual dispatch)
+
+Run the `release` workflow manually from `main` with the `version` input set to
+an exact tag:
+
+- **Existing tag with a release (republish)**: verifies the tag/release commit
+  is on `main` and has a successful `ci-success` check, then rebuilds, verifies
+  and re-uploads the assets with `--clobber`; a draft release is published.
+- **New pre-release tag** (for example `v0.2.0-rc.1`): the tag must include a
+  pre-release suffix and must not already exist. Verifies the dispatch commit is
+  on `main` with a successful `ci-success` check, creates a draft pre-release
+  with generated notes, builds and verifies assets, uploads them and publishes
+  the release marked as a GitHub pre-release.
+
+Pre-releases are tag + assets + notes only: they do not change
+`.release-please-manifest.json` or `CHANGELOG.md`, so the next stable release PR
+still includes all changes merged since the last stable release.
 
 ## Release assets
 

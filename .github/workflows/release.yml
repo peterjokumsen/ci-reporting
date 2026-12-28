@@ -1,18 +1,211 @@
 name: release
 
 on:
-  push:
-    tags:
-      - 'v*'
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag: existing tag to republish, or new vX.Y.Z-<suffix> prerelease tag'
+        required: true
+        type: string
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
-  release:
+  release-please:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Create GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@acacece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+      - name: Run release-please
+        id: release
+        uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  publish:
+    needs: release-please
+    if: >-
+      always() && (
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'workflow_run' && needs.release-please.outputs.release_created == 'true')
+      )
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      checks: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Validate and resolve release target
+        id: target
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          RELEASE_TAG: ${{ needs.release-please.outputs.tag_name }}
+          RELEASE_CREATED: ${{ needs.release-please.outputs.release_created }}
+          MAIN_SHA: ${{ github.event.workflow_run.head_sha }}
+          DISPATCH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          prerelease_re='^v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*$'
+          tag_re='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+          repo="$GITHUB_REPOSITORY"
+
+          check_ci_success() {
+            local sha="$1"
+            local matches
+            matches="$(gh api --paginate "repos/${repo}/commits/${sha}/check-runs?per_page=100" \
+              --jq '.check_runs[] | select(.name == "ci-success" and .status == "completed" and .conclusion == "success") | .name')"
+            if [[ -z "$matches" ]]; then
+              echo "Commit ${sha} has no successful ci-success check run." >&2
+              exit 1
+            fi
+          }
+
+          resolve_tag_sha() {
+            local tag="$1"
+            local ref object_type object_sha
+            ref="$(gh api "repos/${repo}/git/ref/tags/${tag}")"
+            object_type="$(jq -r '.object.type' <<<"$ref")"
+            object_sha="$(jq -r '.object.sha' <<<"$ref")"
+            if [[ "$object_type" == "tag" ]]; then
+              gh api "repos/${repo}/git/tags/${object_sha}" --jq '.object.sha'
+            else
+              printf '%s\n' "$object_sha"
+            fi
+          }
+
+          release_json=""
+          if [[ "$EVENT_NAME" == "workflow_run" ]]; then
+            if [[ "${RELEASE_CREATED:-}" != "true" || -z "${RELEASE_TAG:-}" ]]; then
+              echo "release-please did not create a release." >&2
+              exit 1
+            fi
+            tag="$RELEASE_TAG"
+            sha="$MAIN_SHA"
+            mode="stable"
+            if ! release_json="$(gh release view "$tag" --json tagName,isDraft,isPrerelease 2>/dev/null)"; then
+              echo "Draft release ${tag} was not found." >&2
+              exit 1
+            fi
+            tag_sha="$(resolve_tag_sha "$tag")"
+            if [[ "$tag_sha" != "$sha" ]]; then
+              echo "Tag ${tag} points to ${tag_sha}, expected ${sha}." >&2
+              exit 1
+            fi
+          elif [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            tag="${INPUT_VERSION}"
+            if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+              echo "Manual releases must be dispatched from main (got ${GITHUB_REF})." >&2
+              exit 1
+            fi
+            if [[ ! "$tag" =~ $tag_re ]]; then
+              echo "Invalid release tag: ${tag}" >&2
+              exit 1
+            fi
+            sha=""
+            if tag_ref="$(gh api "repos/${repo}/git/ref/tags/${tag}" 2>/dev/null)"; then
+              object_type="$(jq -r '.object.type' <<<"$tag_ref")"
+              object_sha="$(jq -r '.object.sha' <<<"$tag_ref")"
+              if [[ "$object_type" == "tag" ]]; then
+                sha="$(gh api "repos/${repo}/git/tags/${object_sha}" --jq '.object.sha')"
+              else
+                sha="$object_sha"
+              fi
+              if ! release_json="$(gh release view "$tag" --json tagName,isDraft,isPrerelease 2>/dev/null)"; then
+                echo "Tag ${tag} exists but has no GitHub release to republish." >&2
+                exit 1
+              fi
+              mode="republish"
+            elif release_json="$(gh release view "$tag" --json tagName,isDraft,isPrerelease,targetCommitish 2>/dev/null)"; then
+              if [[ "$(jq -r 'if .isDraft then "true" else "false" end' <<<"$release_json")" != "true" ]]; then
+                echo "Release ${tag} is published but its tag is missing." >&2
+                exit 1
+              fi
+              target="$(jq -r '.targetCommitish // empty' <<<"$release_json")"
+              if [[ -z "$target" ]]; then
+                echo "Draft release ${tag} has no target commit." >&2
+                exit 1
+              fi
+              sha="$(gh api "repos/${repo}/commits/${target}" --jq '.sha')"
+              mode="republish"
+            else
+              if [[ ! "$tag" =~ $prerelease_re ]]; then
+                echo "New tags must be pre-releases such as v0.2.0-rc.1: ${tag}" >&2
+                exit 1
+              fi
+              sha="$DISPATCH_SHA"
+              mode="prerelease"
+            fi
+            if [[ "$mode" == "republish" ]]; then
+              compare_status="$(gh api "repos/${repo}/compare/${sha}...main" --jq '.status')"
+              if [[ "$compare_status" != "ahead" && "$compare_status" != "identical" ]]; then
+                echo "Release ${tag} is not based on a commit on main." >&2
+                exit 1
+              fi
+            fi
+            check_ci_success "$sha"
+          else
+            echo "Unsupported event: ${EVENT_NAME}" >&2
+            exit 1
+          fi
+
+          if [[ "$mode" == "prerelease" ]]; then
+            is_draft="true"
+            is_prerelease="true"
+          else
+            if [[ "$(jq -r '.tagName // empty' <<<"$release_json")" != "$tag" ]]; then
+              echo "Release metadata does not match tag ${tag}." >&2
+              exit 1
+            fi
+            is_draft="$(jq -r 'if .isDraft then "true" else "false" end' <<<"$release_json")"
+            is_prerelease="$(jq -r 'if .isPrerelease then "true" else "false" end' <<<"$release_json")"
+          fi
+          if [[ "$mode" == "stable" && "$is_draft" != "true" ]]; then
+            echo "Release ${tag} was not created as a draft." >&2
+            exit 1
+          fi
+
+          {
+            echo "mode=${mode}"
+            echo "tag=${tag}"
+            echo "sha=${sha}"
+            echo "draft=${is_draft}"
+            echo "prerelease=${is_prerelease}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Checkout release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.target.outputs.sha }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27'
@@ -38,7 +231,7 @@ jobs:
       - name: Package versioned release assets
         shell: bash
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ steps.target.outputs.tag }}
         run: |
           set -euo pipefail
           platform="linux-amd64"
@@ -58,12 +251,36 @@ jobs:
             sha256sum "$cli_asset" > "${cli_asset}.sha256"
           )
           ./scripts/verify-release-assets.sh "$RELEASE_TAG" dist/release
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
-        with:
-          generate_release_notes: true
-          files: |
-            dist/release/ci-report-viewer-*.tar.gz
-            dist/release/ci-report-viewer-*.tar.gz.sha256
-            dist/release/ci-report-cli-*.tar.gz
-            dist/release/ci-report-cli-*.tar.gz.sha256
+      - name: Create draft prerelease release
+        if: steps.target.outputs.mode == 'prerelease'
+        env:
+          TAG: ${{ steps.target.outputs.tag }}
+          SHA: ${{ steps.target.outputs.sha }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" \
+            --target "$SHA" \
+            --title "$TAG" \
+            --draft \
+            --prerelease \
+            --generate-notes
+      - name: Upload and publish release assets
+        env:
+          TAG: ${{ steps.target.outputs.tag }}
+          DRAFT: ${{ steps.target.outputs.draft }}
+          PRERELEASE: ${{ steps.target.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" \
+            dist/release/ci-report-viewer-*.tar.gz \
+            dist/release/ci-report-viewer-*.tar.gz.sha256 \
+            dist/release/ci-report-cli-*.tar.gz \
+            dist/release/ci-report-cli-*.tar.gz.sha256 \
+            --clobber
+          if [[ "$DRAFT" == "true" ]]; then
+            if [[ "$PRERELEASE" == "true" ]]; then
+              gh release edit "$TAG" --draft=false --prerelease=true
+            else
+              gh release edit "$TAG" --draft=false
+            fi
+          fi

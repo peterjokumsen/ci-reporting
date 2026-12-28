@@ -95,6 +95,49 @@ func TestPublishingWorkflowContracts(t *testing.T) {
 	)
 }
 
+func TestReleaseAutomationContracts(t *testing.T) {
+	root := repoRoot(t)
+	release := readContractFile(t, root, ".github/workflows/release.yml")
+	requireText(t, "release.yml", release,
+		"workflow_run:",
+		"workflow_dispatch:",
+		"googleapis/release-please-action@",
+		"actions/create-github-app-token@",
+		"secrets.RELEASE_APP_ID",
+		"secrets.RELEASE_APP_PRIVATE_KEY",
+		"release-please-config.json",
+		".release-please-manifest.json",
+		"ci-success",
+		"gh release upload",
+		"gh release edit",
+		"--draft=false",
+	)
+	rejectText(t, "release.yml", release,
+		"softprops/action-gh-release",
+		"tags:\n      - 'v*'",
+	)
+
+	config := readContractFile(t, root, "release-please-config.json")
+	requireText(t, "release-please-config.json", config,
+		`"release-type": "go"`,
+		`"include-component-in-tag": false`,
+		`"bump-minor-pre-major": true`,
+		`"draft": true`,
+		`"force-tag-creation": true`,
+		`"initial-version": "0.1.0"`,
+		`"web/package.json"`,
+		`"jsonpath": "$.version"`,
+		`"internal/version/version.go"`,
+		`"type": "generic"`,
+	)
+	manifest := readContractFile(t, root, ".release-please-manifest.json")
+	requireText(t, ".release-please-manifest.json", manifest, `".": "0.0.0"`)
+	versionFile := readContractFile(t, root, "internal/version/version.go")
+	requireText(t, "internal/version/version.go", versionFile, "x-release-please-version")
+	packageJSON := readContractFile(t, root, "web/package.json")
+	requireText(t, "web/package.json", packageJSON, `"version": "0.0.0"`)
+}
+
 func TestConsumerExampleContracts(t *testing.T) {
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, "examples/consumer-repo/.github/workflows/ci-report.yml")
