@@ -35,7 +35,6 @@
   line-height: 1.15;
   letter-spacing: -0.02em;
   overflow-wrap: anywhere;
-  word-break: break-word;
 }
 
 .shell-subtitle {
@@ -82,7 +81,14 @@
 @media (max-width: 760px) {
   .app-shell {
     flex-direction: column;
-    margin-bottom: var(--report-space-4);
+    gap: var(--report-space-3);
+    margin-bottom: var(--report-space-3);
+    padding-bottom: var(--report-space-3);
+  }
+
+  .app-shell__intro {
+    flex: 0 0 auto;
+    width: 100%;
   }
 
   .shell-nav {

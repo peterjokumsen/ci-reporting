@@ -569,6 +569,39 @@ test('keeps long consumer repository names within mobile viewport', async () => 
   await context.close();
 });
 
+test('keeps mobile header spacing compact between title, theme, navigation and content', async () => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const mobilePage = await context.newPage();
+  for (const path of ['/pr/42/', '/pr/43/']) {
+    await mobilePage.goto(`${baseUrl}${path}`);
+    await mobilePage.waitForSelector('#dashboard-overview-title');
+    const spacing = await mobilePage.evaluate(() => {
+      const rect = (selector: string) => {
+        const element = document.querySelector(selector);
+        if (!element) throw new Error(`Missing ${selector}`);
+        const box = element.getBoundingClientRect();
+        return { top: box.top, bottom: box.bottom };
+      };
+      const subtitle = rect('.shell-subtitle');
+      const theme = rect('ci-report-theme-selector');
+      const nav = rect('.shell-nav');
+      const content = rect('ci-dashboard-overview');
+      return {
+        subtitleToTheme: theme.top - subtitle.bottom,
+        themeToNav: nav.top - theme.bottom,
+        navToContent: content.top - nav.bottom,
+      };
+    });
+    expect(spacing.subtitleToTheme).toBeGreaterThanOrEqual(8);
+    expect(spacing.subtitleToTheme).toBeLessThanOrEqual(16);
+    expect(spacing.themeToNav).toBeGreaterThanOrEqual(8);
+    expect(spacing.themeToNav).toBeLessThanOrEqual(16);
+    expect(spacing.navToContent).toBeGreaterThanOrEqual(16);
+    expect(spacing.navToContent).toBeLessThanOrEqual(32);
+  }
+  await context.close();
+});
+
 test('renders minimal generic dashboard from arbitrary evidence without optional integrations', async () => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
