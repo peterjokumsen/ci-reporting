@@ -2,7 +2,12 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppComponent } from './app.component';
 import { DashboardDataService } from './dashboard/dashboard-data.service';
-import { GREEN_DASHBOARD_FIXTURE, NO_SCREENSHOT_DASHBOARD_FIXTURE } from './dashboard/fixtures';
+import {
+  GREEN_DASHBOARD_FIXTURE,
+  NO_SCREENSHOT_DASHBOARD_FIXTURE,
+  PARTIAL_DASHBOARD_FIXTURE,
+  makeDashboardFixture,
+} from './dashboard/fixtures';
 import { summarizeEntries, type ScreenshotManifest, type ScreenshotManifestEntry } from './manifest';
 import { ReportDataService } from './report-data.service';
 
@@ -236,4 +241,107 @@ describe('AppComponent navigation and URL deep links', () => {
       (pr.nativeElement as HTMLElement).querySelector('[data-testid="report-index-link"]')?.getAttribute('href'),
     ).toBe('/ci-reporting/');
   });
+  it('hides explicitly non-applicable Nx and affected sections and falls back from deep links', async () => {
+    const nonApplicable = makeDashboardFixture({
+      nx: { status: 'not-applicable', reason: 'Nx is not configured in this repository.' },
+      scope: {
+        mode: 'full',
+        reason: 'repository-ci',
+        incremental: {
+          mode: 'full',
+          reason: 'no-affected-task-graph',
+          status: 'not-applicable',
+          planStatus: 'not-applicable',
+          targets: [],
+          taskCount: null,
+          affectedProjects: [],
+          affectedProjectCount: null,
+          affectedProjectsKnown: false,
+        },
+        cumulative: {
+          mode: 'full',
+          reason: 'no-affected-task-graph',
+          status: 'not-applicable',
+          planStatus: 'not-applicable',
+          targets: [],
+          taskCount: null,
+          affectedProjects: [],
+          affectedProjectCount: null,
+          affectedProjectsKnown: false,
+        },
+        overlap: {
+          available: false,
+          overlapProjectCount: null,
+          cumulativeOnlyProjectCount: null,
+          cumulativeOnlyProjects: [],
+        },
+      },
+    });
+    const fixture = await render({
+      url: '/pr/42/?section=nx&view=changes&status=changed',
+      dashboard: { status: 'loaded', report: nonApplicable },
+    });
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('[data-testid="nav-nx"]')).toBeNull();
+    expect(element.querySelector('[data-testid="nav-affected"]')).toBeNull();
+    expect(element.querySelector('[data-testid="nav-quality"]')).not.toBeNull();
+    expect(fixture.componentInstance.activeSection()).toBe('overview');
+    expect(element.querySelector('[data-testid="navigation-notices"]')?.textContent).toContain(
+      'Nx execution is not applicable to this report; showing Overview.',
+    );
+    expect(new URLSearchParams(window.location.search).get('section')).toBe('overview');
+    expect(new URLSearchParams(window.location.search).get('view')).toBe('changes');
+    expect(fixture.componentInstance.state.reportView()).toBe('changes');
+    expect(fixture.componentInstance.state.filters().statuses).toEqual(['changed']);
+
+    TestBed.resetTestingModule();
+    const affected = await render({
+      url: '/pr/42/?section=affected&view=changes',
+      dashboard: { status: 'loaded', report: nonApplicable },
+    });
+    expect(
+      (affected.nativeElement as HTMLElement).querySelector('[data-testid="nav-affected"]'),
+    ).toBeNull();
+    expect(affected.componentInstance.activeSection()).toBe('overview');
+    expect(
+      (affected.nativeElement as HTMLElement).querySelector('[data-testid="navigation-notices"]')
+        ?.textContent,
+    ).toContain('Affected projects is not applicable to this report; showing Overview.');
+  });
+
+  it('keeps partial Nx and affected-project sections visible with their evidence', async () => {
+    const fixture = await render({
+      url: '/pr/42/?section=quality',
+      dashboard: { status: 'loaded', report: PARTIAL_DASHBOARD_FIXTURE },
+    });
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('[data-testid="nav-nx"]')).not.toBeNull();
+    expect(element.querySelector('[data-testid="nav-affected"]')).not.toBeNull();
+    fixture.componentInstance.selectSection('affected');
+    fixture.detectChanges();
+    expect(element.textContent).toContain('Affected project list unknown or partial');
+    fixture.componentInstance.selectSection('nx');
+    fixture.detectChanges();
+    expect(element.querySelector('ci-dashboard-nx')).not.toBeNull();
+    expect(element.textContent).toContain('Partial Nx metadata');
+  });
+
+  it('does not change authoritative gate conclusions when sections are hidden', async () => {
+    const failed = makeDashboardFixture({
+      status: 'failure',
+      gate: { status: 'failure', failedJobs: ['validate'] },
+      nx: { status: 'not-applicable' },
+    });
+    const fixture = await render({
+      url: '/pr/42/?section=overview',
+      dashboard: { status: 'loaded', report: failed },
+    });
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('[data-testid="nav-nx"]')).toBeNull();
+    expect(element.querySelector('[role="alert"]')?.textContent).toContain('Required gate failed');
+    expect(element.textContent).toContain('authoritative');
+    expect(fixture.componentInstance.dashboardReport()?.gate.status).toBe('failure');
+    expect(fixture.componentInstance.dashboardReport()?.status).toBe('failure');
+  });
+
 });

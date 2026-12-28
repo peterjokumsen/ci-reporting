@@ -24,7 +24,7 @@
     (preferenceChange)="themePreferenceChange.emit($event)"
   />
   <nav class="shell-nav" aria-label="CI dashboard sections">
-    @for (section of sections; track section.id) {
+    @for (section of displayedSections(); track section.id) {
       <button
         type="button"
         class="shell-nav__item"

@@ -58,10 +58,14 @@ export class DashboardOverviewComponent {
     return `https://github.com/${report.repository}/pull/${report.candidate.pullRequest}`;
   }
 
+  affectedStatusLabel(): string {
+    return this.report().noAffected === null ? 'Affected-task status' : 'Affected tasks';
+  }
+
   noAffectedLabel(): string {
     const value = this.report().noAffected;
-    if (value === true) return 'Yes — verified no affected tasks';
-    if (value === false) return 'No';
+    if (value === true) return 'None — verified no affected tasks';
+    if (value === false) return 'Present — affected tasks were recorded';
     return 'Unknown — task metadata unavailable or incomplete';
   }
 
@@ -74,6 +78,9 @@ export class DashboardOverviewComponent {
 
   scopeSummary(): string {
     const scope = this.report().scope;
+    if (scope.mode === 'full') {
+      return `Full-scope validation fallback (${scope.reason || 'reason unavailable'}) · validation ${scope.validationMode} (${scope.validationReason || 'reason unavailable'})`;
+    }
     return `${scope.mode} (${scope.reason}) · validation ${scope.validationMode} (${scope.validationReason})`;
   }
 

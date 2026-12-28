@@ -25,12 +25,18 @@ export class AppShellComponent {
   readonly screenshotsAvailable = input(false);
   readonly repository = input<string | null>(null);
   readonly indexHref = input<string | null>(null);
+  readonly visibleSections = input<readonly DashboardSection[] | null>(null);
   readonly themePreference = input.required<ReportThemePreference>();
 
   readonly sectionChange = output<DashboardSection>();
   readonly themePreferenceChange = output<ReportThemePreference>();
 
   readonly sections = DASHBOARD_SECTIONS;
+  readonly displayedSections = computed(() => {
+    const visible = this.visibleSections();
+    if (!visible) return DASHBOARD_SECTIONS;
+    return DASHBOARD_SECTIONS.filter((section) => visible.includes(section.id));
+  });
   readonly hasRepository = computed(() => Boolean(this.repository()?.trim()));
   readonly repositoryName = computed(() => this.repository()?.trim() || APP_FALLBACK_TITLE);
 

@@ -137,7 +137,7 @@ describe('DashboardQualityComponent', () => {
       }),
     );
     const element = fixture.nativeElement as HTMLElement;
-    expect(element.textContent).toContain('not-applicable');
+    expect(element.textContent).toContain('N/A');
     expect(element.textContent).toContain('No structured test records were published');
     expect(element.textContent).toContain('No coverage groups were published');
     expect(element.textContent).toContain('Main Sonar runs separately');
