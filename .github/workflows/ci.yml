@@ -11,7 +11,6 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27'
-          cache: false
       - run: go build ./...
       - name: Test with coverage
         run: go test ./... -covermode=atomic -coverprofile=coverage.out
@@ -29,7 +28,6 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27'
-          cache: false
       - name: Check gofmt
         run: |
           unformatted=$(gofmt -l .)
@@ -104,7 +102,6 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27'
-          cache: false
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 10
