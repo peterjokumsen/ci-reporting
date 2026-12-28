@@ -1,0 +1,11 @@
+.report-shell {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: var(--report-space-6) var(--report-space-4) var(--report-space-7);
+}
+
+@media (max-width: 760px) {
+  .report-shell {
+    padding: var(--report-space-4) var(--report-space-3) var(--report-space-6);
+  }
+}

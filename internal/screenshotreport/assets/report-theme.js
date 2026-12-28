@@ -9,7 +9,7 @@
   'use strict';
 
   const PREFERENCES = ['system', 'light', 'dark'];
-  const STORAGE_KEY = 'mw-screenshot-report-theme';
+  const STORAGE_KEY = 'ci-screenshot-report-theme';
   const ATTRIBUTE = 'data-report-theme';
   const DARK_QUERY = '(prefers-color-scheme: dark)';
   const OPTION_SELECTOR = '[data-report-theme-option]';
