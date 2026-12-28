@@ -8,15 +8,21 @@ import {
 } from '@angular/core';
 import { AppShellComponent, type DashboardSection } from './app-shell.component';
 import { resolveExpectedCoverage } from './expected-coverage';
-import type { ScreenshotManifest } from './manifest';
+import type { ScreenshotManifest, ScreenshotStatus } from './manifest';
 import { ReportDataService } from './report-data.service';
+import { ReportFilterToolbarComponent } from './report-filter-toolbar.component';
 import {
+  activeFilterChips,
   defaultFilters,
   filterEntries,
   filterOptions,
+  filteredAppCounts,
+  hasActiveFilters,
+  type ActiveFilterChip,
   type FilterField,
   type ReportFilters,
 } from './report-filters';
+import { ReportHeaderComponent } from './report-header.component';
 import { metricLabel, sortEntries, type ReportSortKey } from './report-metrics';
 import { ReportOverviewComponent } from './report-overview.component';
 import type { ReportThemePreference } from './report-theme';
@@ -31,7 +37,12 @@ import {
 @Component({
   selector: 'ci-ci-dashboard-root',
   standalone: true,
-  imports: [AppShellComponent, ReportOverviewComponent],
+  imports: [
+    AppShellComponent,
+    ReportFilterToolbarComponent,
+    ReportHeaderComponent,
+    ReportOverviewComponent,
+  ],
   providers: [ReportThemeService],
   templateUrl: './app.component.html',
   styleUrl: './app.component.scss',
@@ -50,6 +61,8 @@ export class AppComponent implements OnInit {
   readonly sortKey = signal<ReportSortKey>('default');
   readonly reportView = signal<ReportView>('gallery');
   readonly urlNotices = signal<readonly string[]>([]);
+  readonly copyStatus = signal<string | null>(null);
+  readonly copyFallbackUrl = signal<string | null>(null);
 
   readonly entries = computed(() => this.manifest()?.entries ?? []);
   readonly summary = computed(() => this.manifest()?.summary ?? null);
@@ -71,7 +84,22 @@ export class AppComponent implements OnInit {
     filterEntries(this.entries(), this.filters(), this.manifest()?.expected),
   );
   readonly sortedEntries = computed(() => sortEntries(this.filteredEntries(), this.sortKey()));
+  readonly appCounts = computed(() =>
+    filteredAppCounts(this.entries(), this.filters(), this.manifest()?.expected),
+  );
+  readonly activeChips = computed(() => activeFilterChips(this.filters()));
+  readonly hasActiveFilters = computed(() => hasActiveFilters(this.filters()));
+  readonly runContextLabel = computed(() => {
+    const returnValue = this.manifest()?.current ?? this.manifest()?.capture?.run ?? null;
+    const parts: string[] = [];
+    if (returnValue?.runId !== undefined) parts.push(`run ${returnValue.runId}`);
+    if (returnValue?.commit) parts.push(`commit ${returnValue.commit}`);
+    if (returnValue?.branch) parts.push(`ref ${returnValue.branch}`);
+    if (returnValue?.pullRequest) parts.push(`PR #${returnValue.pullRequest}`);
+    return parts.length > 0 ? parts.join(' · ') : 'run/commit context unavailable';
+  });
   readonly metricLabel = metricLabel;
+  readonly showShellThemeControl = computed(() => !this.manifest());
 
   ngOnInit(): void {
     void this.loadManifest();
@@ -106,6 +134,73 @@ export class AppComponent implements OnInit {
     this.syncUrl('push');
   }
 
+  toggleFilter(field: FilterField, value: string): void {
+    this.filters.update((current) => {
+      switch (field) {
+        case 'platform':
+          return { ...current, platforms: this.toggleValue(current.platforms, value) };
+        case 'app':
+          return { ...current, apps: this.toggleValue(current.apps, value) };
+        case 'device':
+          return { ...current, devices: this.toggleValue(current.devices, value) };
+        case 'state':
+          return { ...current, states: this.toggleValue(current.states, value) };
+        case 'theme':
+          return {
+            ...current,
+            themes: this.toggleValue(current.themes, value as ReportFilters['themes'][number]),
+          };
+        case 'status':
+          return {
+            ...current,
+            statuses: this.toggleValue(current.statuses, value as ScreenshotStatus),
+          };
+      }
+    });
+    this.syncUrl('push');
+  }
+
+  updateSearch(value: string): void {
+    this.filters.update((current) => ({ ...current, search: value }));
+    this.syncUrl('replace');
+  }
+
+  removeActiveFilter(chip: ActiveFilterChip): void {
+    this.filters.update((current) => {
+      if (chip.field === 'search') return { ...current, search: '' };
+      const remove = <T extends string>(values: readonly T[]): T[] =>
+        values.filter((value) => value !== chip.value);
+      switch (chip.field) {
+        case 'platform':
+          return { ...current, platforms: remove(current.platforms) };
+        case 'app':
+          return { ...current, apps: remove(current.apps) };
+        case 'device':
+          return { ...current, devices: remove(current.devices) };
+        case 'state':
+          return { ...current, states: remove(current.states) };
+        case 'theme':
+          return { ...current, themes: remove(current.themes) };
+        case 'status':
+          return { ...current, statuses: remove(current.statuses) };
+      }
+    });
+    this.syncUrl('push');
+  }
+
+  toggleStatusFilter(status: ScreenshotStatus): void {
+    this.filters.update((current) => {
+      const onlySelected = current.statuses.length === 1 && current.statuses[0] === status;
+      return { ...current, statuses: onlySelected ? [] : [status] };
+    });
+    this.syncUrl('push');
+  }
+
+  selectTotalFilter(): void {
+    this.filters.update((current) => ({ ...current, statuses: [] }));
+    this.syncUrl('push');
+  }
+
   updateSort(value: string): void {
     const allowed = ['default', 'largest-change', 'smallest-change', 'app', 'device', 'status'];
     if (allowed.includes(value)) {
@@ -124,6 +219,25 @@ export class AppComponent implements OnInit {
   resetFilters(): void {
     this.filters.set(defaultFilters());
     this.syncUrl('push');
+  }
+
+  async copyFilteredViewLink(): Promise<void> {
+    const url = this.buildShareableUrl();
+    try {
+      if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+        throw new Error('Clipboard API is unavailable.');
+      }
+      await navigator.clipboard.writeText(url);
+      this.copyStatus.set('View link copied (latest report URL).');
+      this.copyFallbackUrl.set(null);
+    } catch {
+      this.copyStatus.set('Copy unavailable — use this link manually.');
+      this.copyFallbackUrl.set(url);
+    }
+  }
+
+  private toggleValue<T extends string>(values: readonly T[], value: T): T[] {
+    return values.includes(value) ? values.filter((item) => item !== value) : [...values, value];
   }
 
   private async loadManifest(): Promise<void> {
@@ -154,6 +268,23 @@ export class AppComponent implements OnInit {
     this.sortKey.set(parsed.sortKey);
     this.reportView.set(parsed.view);
     this.urlNotices.set(parsed.notices);
+  }
+
+  private buildShareableUrl(): string {
+    if (typeof window === 'undefined') return '';
+    const current = new URL(window.location.href);
+    current.search = serializeReportUrlState(
+      {
+        filters: this.filters(),
+        sortKey: this.sortKey(),
+        view: this.reportView(),
+        screenshot: null,
+        viewerMode: null,
+      },
+      'gallery',
+    );
+    current.hash = '';
+    return current.toString();
   }
 
   private syncUrl(mode: 'push' | 'replace'): void {

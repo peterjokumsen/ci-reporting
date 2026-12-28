@@ -66,9 +66,7 @@ describe('AppComponent filtering and coverage integration', () => {
     fixture.detectChanges();
 
     const element = fixture.nativeElement as HTMLElement;
-    expect(element.querySelector('[data-testid="filtered-count"]')?.textContent).toContain(
-      'Showing 1 of 1 screenshots',
-    );
+    expect(element.textContent).toContain('Showing 1 of 1 screenshots');
     expect(element.querySelector('[data-testid="expected-coverage-count"]')?.textContent).toContain(
       '2 scenarios',
     );
@@ -77,9 +75,7 @@ describe('AppComponent filtering and coverage integration', () => {
 
     fixture.componentInstance.updateFilter('status', 'new');
     fixture.detectChanges();
-    expect(element.querySelector('[data-testid="filtered-count"]')?.textContent).toContain(
-      'Showing 0 of 1 screenshots',
-    );
-    expect(element.textContent).toContain('No screenshots match the current filters.');
+    expect(element.textContent).toContain('Showing 0 of 1 screenshots');
+    expect(element.textContent).toContain('No screenshots match the current search and filters');
   });
 });
