@@ -1,4 +1,5 @@
 name: dogfood-report
+run-name: Dogfood source report for ${{ github.event.workflow_run.display_title || (inputs.run_id && format('CI run {0}', inputs.run_id)) || 'scheduled main CI run' }}
 
 'on':
   workflow_run:
