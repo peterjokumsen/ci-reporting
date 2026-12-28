@@ -1,5 +1,5 @@
 name: dogfood-released
-run-name: Dogfood released report for ${{ github.event.workflow_run.display_title || format('CI run {0}', inputs.run_id) }}
+run-name: Dogfood released report (${{ github.event.workflow_run.event || github.event_name }}) for ${{ github.event.workflow_run.display_title || format('CI run {0}', inputs.run_id) }}
 
 'on':
   workflow_run:
