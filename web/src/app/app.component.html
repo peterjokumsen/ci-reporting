@@ -17,13 +17,36 @@
     </div>
   } @else if (manifest()) {
     <ci-report-overview [manifest]="manifest()" />
-    <section class="state-message" aria-label="Screenshot entries">
-      <h2>Screenshot report</h2>
-      <p>
-        {{ manifest()!.entries.length }} screenshot{{ manifest()!.entries.length === 1 ? '' : 's' }}
-        loaded.
-      </p>
-    </section>
+
+    @if (manifest(); as report) {
+      <section class="state-message" aria-label="Screenshot report metrics">
+        <h2>Screenshot report</h2>
+        <p data-testid="filtered-count">
+          Showing {{ sortedEntries().length }} of {{ report.entries.length }} screenshots.
+        </p>
+        @if (report.expected?.length) {
+          <p data-testid="expected-coverage-count">
+            Expected coverage: {{ coverage().length }} scenarios, {{ missingCoverageCount() }}
+            missing or unresolved.
+          </p>
+        }
+        @if (sortedEntries().length === 0) {
+          <p>No screenshots match the current filters.</p>
+        } @else {
+          <ul class="entry-list">
+            @for (
+              entry of sortedEntries();
+              track entry.platform + '/' + entry.app + '/' + entry.device + '/' + entry.state
+            ) {
+              <li [attr.data-status]="entry.status">
+                <strong>{{ entry.app }}</strong> · {{ entry.device }} · {{ entry.state }} —
+                {{ metricLabel(entry) }}
+              </li>
+            }
+          </ul>
+        }
+      </section>
+    }
   } @else {
     <section class="state-message report-empty" aria-label="Screenshot report unavailable">
       <h2>Screenshots are not available for this report</h2>

@@ -40,7 +40,17 @@ func runBuild(args []string) {
 	appDir := fs.String("app-dir", "", "report viewer app dir")
 	output := fs.String("output", "dist/ci-report/report", "report output dir")
 	baselineLabel := fs.String("baseline-label", "", "baseline label")
+	expectedCoverage := fs.String("expected-coverage", "", "expected coverage scenarios JSON file")
 	fs.Parse(args)
+	var expected []screenshotreport.ExpectedScenario
+	if *expectedCoverage != "" {
+		var err error
+		expected, err = screenshotreport.LoadExpectedCoverage(*expectedCoverage)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
 	_, err := screenshotreport.BuildWebReport(screenshotreport.BuildOptions{
 		Current:       *current,
 		DiffDir:       *diffDir,
@@ -48,6 +58,7 @@ func runBuild(args []string) {
 		AppDir:        *appDir,
 		Output:        *output,
 		BaselineLabel: *baselineLabel,
+		Expected:      expected,
 		Out:           os.Stdout,
 	})
 	if err != nil {
