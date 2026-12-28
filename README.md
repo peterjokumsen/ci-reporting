@@ -35,13 +35,18 @@ path.
   baseline selection/comparison, explicit required gate jobs, custom links,
   producer labels and non-reserved dashboard extension fields.
 - Deterministic release pinning: the reusable workflow derives the exact
-  semantic release tag from its own pinned reference, verifies release assets,
+  semantic release tag from GitHub's `job.workflow_ref` `refs/tags/` format,
+  rejects floating branch refs and version mismatches, verifies release assets,
   SHA-256 checksums, CLI version, viewer `version.json` and manifest schema; no
   floating `latest` or silent source fallback.
-- Security-bounded evidence handling: source attempts are never mixed, source
-  artifacts are treated as untrusted data (paths, symlinks, size and formats
-  validated), API/provenance errors fail closed, and absence is distinguished
-  from access failure.
+- Security-bounded evidence handling: exact attempt windows and artifact IDs
+  prevent mixing attempts (including historical replays), commit-level check
+  attribution and fork PR identification are verified, source artifacts are
+  treated as untrusted data (paths, symlinks, size and formats validated),
+  candidate tooling provenance is trusted-branch non-PR/non-fork only, and
+  snapshot restore validates repository/workflow/source-run provenance; API or
+  provenance errors fail closed and absence is distinguished from access
+  failure.
 - Angular viewer with accessible comparison modes (side-by-side, overlay, pixel
   diff, blink, current, baseline), filtering/sorting, shareable URLs, coverage
   matrix, light/dark/system themes and structured dashboard sections.
@@ -119,15 +124,16 @@ jobs:
       contents: read
       actions: read
       checks: read
-    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.2.0
+    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.3.0
 ```
 
 Use your CI workflow's actual name in `workflow_run.workflows` and pin an exact
-release tag. `v0.2.0` is the exact target release tag that first publishes
-`reusable-report.yml`; post-release validation is required once that tag is
-published (the current `v0.1.0` predates this workflow). No consumer checkout,
-scripts, custom dashboard/evidence artifacts or tool installation are needed for
-basic mode. The workflow returns report/site artifact names, IDs, URLs and
+release tag. `v0.2.0` was published before `reusable-report.yml` existed;
+`v0.3.0` is the next exact target release tag, and post-release validation is
+required once it is published. The exact tag is derived from GitHub's actual
+`job.workflow_ref` (`@refs/tags/vX.Y.Z`); no redundant version input is needed.
+No consumer checkout, scripts, custom dashboard/evidence artifacts or tool
+installation are needed for basic mode. The workflow returns report/site artifact names, IDs, URLs and
 reporting states as outputs and in the run summary. Add a separate
 consumer-managed deployment job only if you want to host the assembled site;
 see [examples/consumer-repo](examples/consumer-repo/README.md).

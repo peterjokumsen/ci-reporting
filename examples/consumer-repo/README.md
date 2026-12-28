@@ -29,29 +29,33 @@ jobs:
       contents: read
       actions: read
       checks: read
-    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.2.0
+    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.3.0
 ```
 
 What the consumer must produce for basic mode: only a normal GitHub Actions CI
 workflow named `ci`. No repository-specific artifacts, source checkout,
 consumer script or build tool installation are required. The reusable workflow:
 
-- resolves the exact source run ID and attempt from `workflow_run` context;
+- resolves the exact source run ID and attempt from `workflow_run` context and
+  selects artifacts only from the exact attempt window (historical replays
+  cannot consume later-attempt artifacts);
 - grants itself only read-only `contents`, `actions` and `checks` permissions;
 - installs the checksum- and version-verified CLI/viewer release assets at the
   exact release tag in the workflow reference;
-- fetches run, job, check and attempt metadata and generates a dashboard with
-  run ID/attempt, commit/PR/event/conclusion, jobs, durations and links;
+- fetches run, job, check and attempt metadata with commit-level check
+  attribution and fork PR identification, then generates a dashboard with run
+  ID/attempt, commit/PR/event/conclusion, jobs, durations and links;
 - records failed/partial/cancelled results honestly while the caller keeps its
   own required CI gates unchanged; does not rerun CI;
-- uploads bounded-retention report and site artifacts and returns artifact
-  names/IDs/URLs plus dashboard/gate/visual states as workflow outputs and in
-  the run summary.
+- uploads bounded-retention report and site artifacts and returns their native
+  upload-artifact IDs/URLs plus names and dashboard/gate/visual states as
+  workflow outputs and in the run summary.
 
-`v0.2.0` is the exact target release tag for the release that first contains
-`reusable-report.yml`; it is not a floating reference. Because the currently
-published `v0.1.0` predates this workflow, live pinned-release validation is a
-post-release acceptance step once `v0.2.0` is published.
+`v0.2.0` was published before `reusable-report.yml` existed; `v0.3.0` is the
+exact next target release tag and is not a floating reference. The workflow
+derives that exact tag from GitHub's `job.workflow_ref` (`@refs/tags/`) so the
+minimal caller needs no redundant `ci_report_version` input. Live pinned-release
+validation is a post-release acceptance step once `v0.3.0` is published.
 
 ### Optional consumer-managed deployment
 
@@ -106,7 +110,8 @@ Example config: `.github/ci-report/report-config.json`
 - `sonar`: optional SonarCloud project key and source job name.
 - `visual`: optional screenshot artifact name, expected coverage file,
   workflow(s)/branch for trusted successful baseline selection, and capture job.
-  Baseline/comparison states remain explicit when missing, expired or failed.
+  `visual.branch` must match the workflow `trusted_branch` input; baseline and
+  comparison states remain explicit when missing, expired or failed.
 - `links`, `producer`, `extension`: optional standard links and non-reserved
   custom dashboard fields; consumer-defined dashboard/schema contracts remain
   preserved.

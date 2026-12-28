@@ -23,12 +23,14 @@ jobs:
       contents: read
       actions: read
       checks: read
-    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.2.0
+    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.3.0
 ```
 
-`v0.2.0` is the exact target release tag that first publishes
-`reusable-report.yml`; live pinned-release validation is a post-release check
-once that release is published. Never use a floating branch or `latest`.
+`v0.2.0` was published before `reusable-report.yml` existed; `v0.3.0` is the
+next exact target release tag, and live pinned-release validation is a
+post-release check once that release is published. The exact tag is derived
+from GitHub's actual `job.workflow_ref` (`@refs/tags/vX.Y.Z`); floating branch
+refs are rejected. Never use a floating branch or `latest`.
 
 What you must produce in basic mode:
 
@@ -78,14 +80,16 @@ Example: [`examples/consumer-repo/.github/ci-report/report-config.json`](../exam
 | `sonar` | SonarCloud project key and source job name | `not-applicable` |
 | `visual` | Screenshot artifact, expected coverage file, workflow/branch baseline selection, comparison metadata | `not-applicable` |
 | `links`, `producer`, `extension` | Custom links, producer label and non-reserved dashboard extension fields | Standard links/producer only |
-| `trustedBranch` | Branch accepted for optional trusted site snapshot restore | `main` |
 
 Optional workflow inputs for progressive control include `report_config`,
-`report_config_artifact_name`, `max_prs`, `artifact_retention_days`,
-`report_artifact_name`, `site_artifact_name`, and opt-in trusted nightly
-restore via `existing_site_artifact_name` + `existing_site_run_id`
-(a `pr/` snapshot, symlinks, non-regular files and PR source runs are rejected;
-callers enabling persistence must serialize runs with a concurrency group).
+`report_config_artifact_name` (untrusted data; security boundaries never come
+from config artifacts), `trusted_branch` (default `main`), `max_prs`,
+`artifact_retention_days`, `report_artifact_name`, `site_artifact_name`, and
+opt-in trusted nightly restore via `existing_site_artifact_name` +
+`existing_site_run_id` (validates repository, originating workflow, trusted
+branch, completed successful run, source-report provenance, absence of `pr/`,
+symlinks and non-regular files; callers enabling persistence must serialize runs
+with a concurrency group).
 Details and output names are in [docs/workflows.md](workflows.md) and
 [docs/cli.md](cli.md).
 
@@ -151,8 +155,11 @@ Advanced input/artifact contracts:
   host.
 - **Failure modes:** missing/expired/invalid optional evidence produces an
   honest unavailable/partial dashboard; release availability/checksum/version
-  mismatches, API/provenance failures, attempt mismatches, symlink/size/path
-  violations and unsafe snapshot restore fail closed before publishing.
+  mismatches, floating refs, API/provenance failures, attempt mismatches,
+  ambiguous artifacts/check attribution, symlink/size/path violations, unsafe
+  candidate tooling provenance and unsafe snapshot restore fail closed before
+  publishing. PR/fork source reports use release assets only (candidate tooling
+  is never executed from PR/fork runs).
 - **Cost/time:** both reusable paths reuse the existing CI execution rather
   than rerunning CI. Minimal reporting adds one standard-runner job bounded by
   a 20-minute timeout and no paid infrastructure (R0); it has no consumer
