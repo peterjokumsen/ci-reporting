@@ -9,6 +9,7 @@ import {
 } from '@angular/core';
 import { AppShellComponent, type DashboardSection } from './app-shell.component';
 import { ComparisonViewerComponent } from './comparison-viewer.component';
+import { DashboardDataService } from './dashboard/dashboard-data.service';
 import { resolveExpectedCoverage } from './expected-coverage';
 import { isMatrixSuitable } from './report-matrix';
 import { ReportFilterToolbarComponent } from './report-filter-toolbar.component';
@@ -16,6 +17,7 @@ import { ReportGalleryComponent } from './report-gallery.component';
 import { ReportHeaderComponent } from './report-header.component';
 import { ReportMatrixComponent } from './report-matrix.component';
 import { ReportOverviewComponent } from './report-overview.component';
+import type { DashboardReport } from './dashboard/dashboard-report';
 import { ReportStateService } from './report-state.service';
 import type { ReportThemePreference } from './report-theme';
 import { ReportThemeService } from './report-theme.service';
@@ -41,6 +43,11 @@ import type { ViewerMode } from './report-url';
 export class AppComponent implements OnInit, OnDestroy {
   readonly state = inject(ReportStateService);
   readonly theme = inject(ReportThemeService);
+  private readonly dashboardData = inject(DashboardDataService);
+
+  readonly dashboardReport = signal<DashboardReport | null>(null);
+  readonly dashboardState = signal<'loading' | 'loaded' | 'missing' | 'error'>('loading');
+  readonly dashboardError = signal<string | null>(null);
 
   readonly activeSection = signal<DashboardSection>('screenshots');
   readonly manifest = this.state.manifest;
@@ -74,7 +81,24 @@ export class AppComponent implements OnInit, OnDestroy {
   );
 
   ngOnInit(): void {
-    void this.state.loadOptional();
+    void Promise.all([this.state.loadOptional(), this.loadDashboard()]);
+  }
+
+  private async loadDashboard(): Promise<void> {
+    const result = await this.dashboardData.load();
+    if (result.status === 'loaded') {
+      this.dashboardReport.set(result.report);
+      this.dashboardState.set('loaded');
+      this.dashboardError.set(null);
+    } else if (result.status === 'missing') {
+      this.dashboardReport.set(null);
+      this.dashboardState.set('missing');
+      this.dashboardError.set(null);
+    } else {
+      this.dashboardReport.set(null);
+      this.dashboardState.set('error');
+      this.dashboardError.set(result.error);
+    }
   }
 
   ngOnDestroy(): void {

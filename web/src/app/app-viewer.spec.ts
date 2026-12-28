@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppComponent } from './app.component';
 import { summarizeEntries, type ScreenshotManifest } from './manifest';
+import { DashboardDataService } from './dashboard/dashboard-data.service';
 import { ReportDataService } from './report-data.service';
 
 const entry = {
@@ -31,6 +32,10 @@ async function render() {
     imports: [AppComponent],
     providers: [
       { provide: ReportDataService, useValue: { load: vi.fn(async () => manifest) } },
+        {
+          provide: DashboardDataService,
+          useValue: { load: vi.fn(async () => ({ status: 'missing' as const })) },
+        },
     ],
   }).compileComponents();
   const fixture = TestBed.createComponent(AppComponent);
