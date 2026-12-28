@@ -2,9 +2,10 @@ name: dogfood-minimal
 
 # Minimal dogfooding lane for the public reusable-report workflow. It uses the
 # same-revision local workflow and explicitly trusted pre-release candidate
-# tooling because the reusable-report workflow is not present in an existing
-# published release yet. Once a release containing reusable-report.yml exists,
-# replace the local reference with the exact released tag and remove
+# tooling resolved from the latest successful trusted-branch CI run (never from
+# a PR/fork source run) because the reusable-report workflow is not present in an
+# existing published release yet. Once a release containing reusable-report.yml
+# exists, replace the local reference with the exact released tag and remove
 # `pre_release_tooling_run_id`. This lane is intentionally distinct from the
 # pinned-release consumer smoke test in dogfood-released.yml.
 'on':
@@ -33,4 +34,4 @@ jobs:
     with:
       run_id: ${{ inputs.run_id || '' }}
       run_attempt: ${{ inputs.run_attempt || '' }}
-      pre_release_tooling_run_id: ${{ inputs.run_id || github.event.workflow_run.id }}
+      pre_release_tooling_run_id: auto

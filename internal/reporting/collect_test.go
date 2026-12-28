@@ -1,6 +1,8 @@
 package reporting
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,24 +17,58 @@ import (
 	"testing"
 )
 
-type fakeCollectGitHub struct {
-	t             *testing.T
-	dir           string
-	run           map[string]any
-	latestRun     map[string]any
-	jobs          []map[string]any
-	artifacts     []map[string]any
-	checks        []map[string]any
-	artifactTrees map[string]string
-	calls         []string
-	failURL       string
+type zipEntry struct {
+	name    string
+	content string
+	mode    os.FileMode
 }
 
-func newFakeCollectGitHub(t *testing.T, dir string) *fakeCollectGitHub {
+func buildZip(t *testing.T, entries []zipEntry) []byte {
+	t.Helper()
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	for _, entry := range entries {
+		header := &zip.FileHeader{Name: entry.name, Method: zip.Deflate}
+		mode := entry.mode
+		if mode == 0 {
+			mode = 0o644
+		}
+		header.SetMode(mode)
+		file, err := writer.CreateHeader(header)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := file.Write([]byte(entry.content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
+}
+
+type fakeCollectGitHub struct {
+	t                *testing.T
+	run              map[string]any
+	extraAttempts    map[int]map[string]any
+	latestRun        map[string]any
+	jobs             []map[string]any
+	artifacts        []map[string]any
+	checks           []map[string]any
+	artifactZip      map[int64][]byte
+	artifactZipError map[int64]error
+	calls            []string
+	failURL          string
+}
+
+func newFakeCollectGitHub(t *testing.T) *fakeCollectGitHub {
 	t.Helper()
 	fake := &fakeCollectGitHub{
-		t: t, dir: dir,
-		artifactTrees: map[string]string{},
+		t:                t,
+		extraAttempts:    map[int]map[string]any{},
+		artifactZip:      map[int64][]byte{},
+		artifactZipError: map[int64]error{},
 		run: map[string]any{
 			"id": 900, "run_attempt": 2,
 			"html_url": "https://github.com/acme/widgets/actions/runs/900",
@@ -40,6 +76,8 @@ func newFakeCollectGitHub(t *testing.T, dir string) *fakeCollectGitHub {
 			"status": "completed", "conclusion": "success",
 			"head_sha": strings.Repeat("a", 40), "head_branch": "feat/change",
 			"run_started_at": "2026-12-28T10:00:00Z", "updated_at": "2026-12-28T10:02:00Z",
+			"repository":      map[string]any{"full_name": "acme/widgets"},
+			"head_repository": map[string]any{"full_name": "acme/widgets"},
 			"pull_requests": []any{map[string]any{
 				"number": 61,
 				"head":   map[string]any{"ref": "feat/change", "sha": strings.Repeat("a", 40)},
@@ -63,26 +101,10 @@ func newFakeCollectGitHub(t *testing.T, dir string) *fakeCollectGitHub {
 			{"id": 1, "name": "lint", "status": "completed", "conclusion": "success", "head_sha": strings.Repeat("a", 40)},
 		},
 	}
-	files := map[string]map[string]string{
-		"coverage":         {"coverage.out": "mode: atomic\nexample/a.go:1.1,2.1 1 1\n"},
-		"shots":            {"viewer/desktop/state.png": "png"},
-		"missing-file":     {"other.txt": "x"},
-		"expired-artifact": {"value.txt": "expired"},
-		"old-artifact":     {"value.txt": "old"},
-	}
-	for name, entries := range files {
-		root := filepath.Join(dir, "trees", name)
-		for relative, content := range entries {
-			path := filepath.Join(root, filepath.FromSlash(relative))
-			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}
-		fake.artifactTrees[name] = root
-	}
+	fake.artifactZip[10] = buildZip(t, []zipEntry{{name: "coverage.out", content: "mode: atomic\nexample/a.go:1.1,2.1 1 1\n"}})
+	fake.artifactZip[11] = buildZip(t, []zipEntry{{name: "viewer/desktop/state.png", content: "png"}})
+	fake.artifactZip[13] = buildZip(t, []zipEntry{{name: "value.txt", content: "old"}})
+	fake.artifactZip[14] = buildZip(t, []zipEntry{{name: "other.txt", content: "x"}})
 	return fake
 }
 
@@ -104,8 +126,8 @@ func pageJSON(t *testing.T, items []map[string]any, key, totalKey string, page i
 	return raw
 }
 
-func queryPage(args string) int {
-	parsed, err := url.Parse("https://example.test/?" + strings.SplitN(args, "?", 2)[1])
+func queryPage(endpoint string) int {
+	parsed, err := url.Parse("https://example.test/?" + strings.SplitN(endpoint, "?", 2)[1])
 	if err != nil {
 		return 1
 	}
@@ -116,33 +138,17 @@ func queryPage(args string) int {
 	return page
 }
 
-func copyTreeForTest(source, destination string) error {
-	return filepath.WalkDir(source, func(path string, entry os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		relative, _ := filepath.Rel(source, path)
-		target := filepath.Join(destination, relative)
-		info, err := os.Lstat(path)
-		if err != nil {
-			return err
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			link, err := os.Readlink(path)
-			if err != nil {
-				return err
-			}
-			return os.Symlink(link, target)
-		}
-		if entry.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(target, data, 0o644)
-	})
+func attemptNumber(endpoint string) int {
+	trimmed := strings.TrimSuffix(endpoint, "/")
+	_, raw, found := strings.Cut(trimmed, "/attempts/")
+	if !found {
+		return 0
+	}
+	number, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0
+	}
+	return number
 }
 
 func (fake *fakeCollectGitHub) handle(ctx context.Context, args ...string) ([]byte, error) {
@@ -150,43 +156,65 @@ func (fake *fakeCollectGitHub) handle(ctx context.Context, args ...string) ([]by
 	if fake.failURL != "" && strings.Contains(strings.Join(args, " "), fake.failURL) {
 		return nil, fmt.Errorf("gh: HTTP 500 ghp_secretvalue")
 	}
-	if args[0] == "api" {
-		endpoint := args[1]
-		switch {
-		case strings.Contains(endpoint, "/jobs?"):
-			return pageJSON(fake.t, fake.jobs, "jobs", "total_count", queryPage(endpoint)), nil
-		case strings.Contains(endpoint, "/artifacts?"):
-			return pageJSON(fake.t, fake.artifacts, "artifacts", "total_count", queryPage(endpoint)), nil
-		case strings.Contains(endpoint, "/check-runs?"):
-			return pageJSON(fake.t, fake.checks, "check_runs", "total_count", queryPage(endpoint)), nil
-		case strings.HasSuffix(endpoint, "/actions/runs/900"):
-			return json.Marshal(fake.latestRun)
-		case strings.Contains(endpoint, "/actions/runs/900/attempts/2"):
+	if args[0] != "api" {
+		return nil, fmt.Errorf("unexpected gh args %v", args)
+	}
+	endpoint := args[1]
+	switch {
+	case strings.Contains(endpoint, "/jobs?"):
+		return pageJSON(fake.t, fake.jobs, "jobs", "total_count", queryPage(endpoint)), nil
+	case strings.Contains(endpoint, "/artifacts?") && !strings.Contains(endpoint, "/artifacts/"):
+		return pageJSON(fake.t, fake.artifacts, "artifacts", "total_count", queryPage(endpoint)), nil
+	case strings.Contains(endpoint, "/actions/artifacts/"):
+		return fake.handleArtifactDownload(endpoint)
+	case strings.Contains(endpoint, "/check-runs?"):
+		return pageJSON(fake.t, fake.checks, "check_runs", "total_count", queryPage(endpoint)), nil
+	case strings.HasSuffix(endpoint, "/actions/runs/900"):
+		return json.Marshal(fake.latestRun)
+	case strings.Contains(endpoint, "/attempts/"):
+		number := attemptNumber(endpoint)
+		if number == 2 {
 			return json.Marshal(fake.run)
-		default:
-			return nil, fmt.Errorf("unexpected api endpoint %s", endpoint)
 		}
+		if attempt, ok := fake.extraAttempts[number]; ok {
+			return json.Marshal(attempt)
+		}
+		return nil, fmt.Errorf("unexpected attempt %d", number)
+	default:
+		return nil, fmt.Errorf("unexpected api endpoint %s", endpoint)
 	}
-	if args[0] == "run" && args[1] == "download" {
-		name, target := "", ""
-		for index := 0; index < len(args); index++ {
-			switch args[index] {
-			case "--name":
-				name = args[index+1]
-			case "--dir":
-				target = args[index+1]
-			}
-		}
-		source, ok := fake.artifactTrees[name]
-		if !ok {
-			return nil, fmt.Errorf("artifact %s unavailable", name)
-		}
-		if err := copyTreeForTest(source, target); err != nil {
-			return nil, err
-		}
-		return nil, nil
+}
+
+func (fake *fakeCollectGitHub) handleArtifactDownload(endpoint string) ([]byte, error) {
+	parts := strings.Split(strings.TrimSuffix(endpoint, "/"), "/")
+	if len(parts) < 2 {
+		return nil, fmt.Errorf("invalid artifact endpoint %s", endpoint)
 	}
-	return nil, fmt.Errorf("unexpected gh args %v", args)
+	id, err := strconv.ParseInt(parts[len(parts)-2], 10, 64)
+	if err != nil {
+		return nil, fmt.Errorf("invalid artifact id in %s", endpoint)
+	}
+	if failure := fake.artifactZipError[id]; failure != nil {
+		return nil, failure
+	}
+	data, ok := fake.artifactZip[id]
+	if !ok {
+		return nil, fmt.Errorf("artifact %d unavailable", id)
+	}
+	return data, nil
+}
+
+func cloneMap(t *testing.T, value map[string]any) map[string]any {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var clone map[string]any
+	if err := json.Unmarshal(data, &clone); err != nil {
+		t.Fatal(err)
+	}
+	return clone
 }
 
 func testCollectConfig() *Config {
@@ -205,7 +233,7 @@ func testCollectConfig() *Config {
 
 func TestCollectWritesAttemptScopedEvidenceAndArtifacts(t *testing.T) {
 	root := t.TempDir()
-	fake := newFakeCollectGitHub(t, root)
+	fake := newFakeCollectGitHub(t)
 	output := filepath.Join(root, "evidence")
 	result, err := Collect(context.Background(), CollectOptions{
 		Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
@@ -214,7 +242,7 @@ func TestCollectWritesAttemptScopedEvidenceAndArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Run.ID != 900 || result.Run.Attempt != 2 || result.Context.PullRequest == nil || *result.Context.PullRequest != 61 {
+	if result.Run.ID != 900 || result.Run.Attempt != 2 || result.Context.PullRequest == nil || *result.Context.PullRequest != 61 || result.Context.Fork {
 		t.Fatalf("result = %+v", result)
 	}
 	for _, relative := range []string{"run.json", "jobs.json", "artifacts.json", "checks.json", "context.json", "coverage.out", "screenshots/viewer/desktop/state.png", "artifact-status.json"} {
@@ -253,17 +281,64 @@ func TestCollectWritesAttemptScopedEvidenceAndArtifacts(t *testing.T) {
 	if err := json.Unmarshal(contextRaw, &contextValue); err != nil {
 		t.Fatal(err)
 	}
-	if contextValue.BaseRef != "main" || contextValue.BaseSHA != strings.Repeat("b", 40) || contextValue.Lane != "source" {
+	if contextValue.BaseRef != "main" || contextValue.BaseSHA != strings.Repeat("b", 40) || contextValue.Lane != "source" || contextValue.Fork {
 		t.Fatalf("context = %+v", contextValue)
 	}
 }
 
-func TestCollectResolvesLatestAttemptAndPaginates(t *testing.T) {
+func TestCollectAttemptWindowExcludesOtherAttempts(t *testing.T) {
+	fake := newFakeCollectGitHub(t)
+	attemptTwoStart := fake.run["run_started_at"]
+	attemptOne := cloneMap(t, fake.run)
+	attemptOne["run_attempt"] = 1
+	attemptOne["run_started_at"] = "2026-12-28T09:00:00Z"
+	attemptOne["updated_at"] = "2026-12-28T09:30:00Z"
+	fake.extraAttempts[1] = attemptOne
+	fake.run["run_started_at"] = attemptTwoStart
+	fake.artifacts = append(fake.artifacts,
+		map[string]any{"id": 16, "name": "attempt-one-late", "size_in_bytes": 10, "expired": false, "created_at": "2026-12-28T09:59:00Z"},
+		map[string]any{"id": 17, "name": "attempt-one-too-late", "size_in_bytes": 10, "expired": false, "created_at": "2026-12-28T10:00:00Z"},
+	)
 	root := t.TempDir()
-	fake := newFakeCollectGitHub(t, root)
+	output := filepath.Join(root, "evidence")
+	result, err := Collect(context.Background(), CollectOptions{
+		Repository: "acme/widgets", RunID: 900, RunAttempt: 1, OutputDir: output, Runner: fake.handle,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Run.Attempt != 1 {
+		t.Fatalf("attempt = %d", result.Run.Attempt)
+	}
+	raw, err := os.ReadFile(filepath.Join(output, "artifacts.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document map[string][]Artifact
+	if err := json.Unmarshal(raw, &document); err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]bool{}
+	for _, artifact := range document["artifacts"] {
+		found[artifact.Name] = true
+	}
+	for _, want := range []string{"old-artifact", "attempt-one-late"} {
+		if !found[want] {
+			t.Errorf("historical attempt 1 missing artifact %s: %+v", want, found)
+		}
+	}
+	for _, forbidden := range []string{"coverage", "shots", "attempt-one-too-late"} {
+		if found[forbidden] {
+			t.Errorf("historical attempt 1 included %s from another attempt: %+v", forbidden, found)
+		}
+	}
+}
+
+func TestCollectResolvesLatestAttemptAndPaginates(t *testing.T) {
+	fake := newFakeCollectGitHub(t)
 	fake.checks = make([]map[string]any, 101)
 	for index := range fake.checks {
-		fake.checks[index] = map[string]any{"id": index + 1, "name": fmt.Sprintf("check-%d", index), "status": "completed", "conclusion": "success"}
+		fake.checks[index] = map[string]any{"id": index + 1, "name": fmt.Sprintf("check-%d", index), "status": "completed", "conclusion": "success", "head_sha": strings.Repeat("a", 40)}
 	}
 	fake.jobs = make([]map[string]any, 101)
 	for index := range fake.jobs {
@@ -273,6 +348,7 @@ func TestCollectResolvesLatestAttemptAndPaginates(t *testing.T) {
 	for index := range fake.artifacts {
 		fake.artifacts[index] = map[string]any{"id": index + 1, "name": fmt.Sprintf("artifact-%d", index), "expired": false, "created_at": "2026-12-28T10:00:30Z"}
 	}
+	root := t.TempDir()
 	output := filepath.Join(root, "evidence")
 	if _, err := Collect(context.Background(), CollectOptions{
 		Repository: "acme/widgets", RunID: 900, OutputDir: output, Runner: fake.handle,
@@ -281,7 +357,7 @@ func TestCollectResolvesLatestAttemptAndPaginates(t *testing.T) {
 	}
 	foundLatest := false
 	for _, call := range fake.calls {
-		if strings.Contains(call, "actions/runs/900") && !strings.Contains(call, "attempts") && !strings.Contains(call, "jobs") && !strings.Contains(call, "artifacts") {
+		if strings.HasSuffix(call, "actions/runs/900") {
 			foundLatest = true
 		}
 	}
@@ -304,14 +380,13 @@ func TestCollectResolvesLatestAttemptAndPaginates(t *testing.T) {
 }
 
 func TestCollectFailsClosedOnAPIAndProvenanceErrors(t *testing.T) {
-	for _, endpoint := range []string{"attempts/2", "/jobs?", "/artifacts?", "/check-runs?"} {
+	for _, endpoint := range []string{"actions/runs/900", "attempts/2", "/jobs?", "/artifacts?", "/check-runs?"} {
 		t.Run(endpoint, func(t *testing.T) {
-			root := t.TempDir()
-			fake := newFakeCollectGitHub(t, root)
+			fake := newFakeCollectGitHub(t)
 			fake.failURL = endpoint
 			_, err := Collect(context.Background(), CollectOptions{
 				Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
-				OutputDir: filepath.Join(root, "evidence"), Runner: fake.handle,
+				OutputDir: filepath.Join(t.TempDir(), "evidence"), Runner: fake.handle,
 			})
 			if err == nil {
 				t.Fatal("API failure should fail closed")
@@ -329,6 +404,25 @@ func TestCollectFailsClosedOnAPIAndProvenanceErrors(t *testing.T) {
 		{"run id mismatch", func(f *fakeCollectGitHub) { f.run["id"] = 901 }, nil},
 		{"attempt mismatch", func(f *fakeCollectGitHub) { f.run["run_attempt"] = 1 }, nil},
 		{"missing head sha", func(f *fakeCollectGitHub) { f.run["head_sha"] = "" }, nil},
+		{"invalid head sha", func(f *fakeCollectGitHub) { f.run["head_sha"] = "abc" }, nil},
+		{"repository mismatch", func(f *fakeCollectGitHub) { f.run["repository"] = map[string]any{"full_name": "other/repo"} }, nil},
+		{"missing repository", func(f *fakeCollectGitHub) { delete(f.run, "repository") }, nil},
+		{"missing head repository", func(f *fakeCollectGitHub) { delete(f.run, "head_repository") }, nil},
+		{"missing event", func(f *fakeCollectGitHub) { f.run["event"] = "" }, nil},
+		{"missing branch", func(f *fakeCollectGitHub) { f.run["head_branch"] = "" }, nil},
+		{"missing status", func(f *fakeCollectGitHub) { f.run["status"] = "" }, nil},
+		{"missing pull request provenance", func(f *fakeCollectGitHub) { f.run["pull_requests"] = []any{} }, nil},
+		{"incomplete pull request provenance", func(f *fakeCollectGitHub) {
+			f.run["pull_requests"] = []any{map[string]any{"number": 61, "base": map[string]any{"ref": "main"}}}
+		}, nil},
+		{"check commit mismatch", func(f *fakeCollectGitHub) {
+			f.checks = []map[string]any{{"id": 1, "name": "lint", "head_sha": strings.Repeat("c", 40)}}
+		}, nil},
+		{"check missing commit", func(f *fakeCollectGitHub) {
+			f.checks = []map[string]any{{"id": 1, "name": "lint"}}
+		}, nil},
+		{"requested attempt beyond latest", nil, func(o *CollectOptions) { o.RunAttempt = 3 }},
+		{"artifact missing timestamp", func(f *fakeCollectGitHub) { f.artifacts[0]["created_at"] = "" }, nil},
 		{"latest run mismatch", func(f *fakeCollectGitHub) { f.latestRun["id"] = 999 }, func(o *CollectOptions) { o.RunAttempt = 0 }},
 		{"event override mismatch", nil, func(o *CollectOptions) { o.Context.Event = "push" }},
 		{"ref override mismatch", nil, func(o *CollectOptions) { o.Context.Ref = "main" }},
@@ -342,14 +436,13 @@ func TestCollectFailsClosedOnAPIAndProvenanceErrors(t *testing.T) {
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			root := t.TempDir()
-			fake := newFakeCollectGitHub(t, root)
+			fake := newFakeCollectGitHub(t)
 			if testCase.mutate != nil {
 				testCase.mutate(fake)
 			}
 			opts := CollectOptions{
 				Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
-				OutputDir: filepath.Join(root, "evidence"), Runner: fake.handle,
+				OutputDir: filepath.Join(t.TempDir(), "evidence"), Runner: fake.handle,
 			}
 			if testCase.opts != nil {
 				testCase.opts(&opts)
@@ -373,15 +466,14 @@ func TestCollectFailsClosedOnAPIAndProvenanceErrors(t *testing.T) {
 }
 
 func TestCollectValidatesOverridesAndPushProvenance(t *testing.T) {
-	root := t.TempDir()
-	fake := newFakeCollectGitHub(t, root)
+	fake := newFakeCollectGitHub(t)
 	pr := 61
-	output := filepath.Join(root, "evidence")
+	output := filepath.Join(t.TempDir(), "evidence")
 	if _, err := Collect(context.Background(), CollectOptions{
 		Repository: "acme/widgets", RunID: 900, RunAttempt: 2, OutputDir: output, Runner: fake.handle,
 		Context: Context{
 			Event: "pull_request", Ref: "feat/change", HeadSHA: strings.Repeat("a", 40),
-			BaseRef: "main", BaseSHA: strings.Repeat("B", 40), PullRequest: &pr,
+			BaseRef: "main", BaseSHA: strings.Repeat("b", 40), PullRequest: &pr,
 			RunURL: "https://github.com/acme/widgets/actions/runs/900", Conclusion: "success",
 			Workflow: "custom", Lane: "released", ReleaseTag: "v0.1.0",
 		},
@@ -400,12 +492,11 @@ func TestCollectValidatesOverridesAndPushProvenance(t *testing.T) {
 		t.Fatalf("context overrides = %+v", contextValue)
 	}
 
-	pushRoot := t.TempDir()
-	pushFake := newFakeCollectGitHub(t, pushRoot)
+	pushFake := newFakeCollectGitHub(t)
 	delete(pushFake.run, "pull_requests")
 	pushFake.run["event"] = "push"
 	pushFake.run["head_branch"] = "main"
-	pushOutput := filepath.Join(pushRoot, "evidence")
+	pushOutput := filepath.Join(t.TempDir(), "evidence")
 	if _, err := Collect(context.Background(), CollectOptions{
 		Repository: "acme/widgets", RunID: 900, RunAttempt: 2, OutputDir: pushOutput, Runner: pushFake.handle,
 	}); err != nil {
@@ -416,9 +507,6 @@ func TestCollectValidatesOverridesAndPushProvenance(t *testing.T) {
 		t.Fatal(err)
 	}
 	var pushContext Context
-	if err := json.Unmarshal(raw, &contextValue); err != nil {
-		t.Fatal(err)
-	}
 	if err := json.Unmarshal(raw, &pushContext); err != nil {
 		t.Fatal(err)
 	}
@@ -427,64 +515,146 @@ func TestCollectValidatesOverridesAndPushProvenance(t *testing.T) {
 	}
 }
 
+func TestCollectForkPullRequestIdentification(t *testing.T) {
+	fake := newFakeCollectGitHub(t)
+	fake.run["head_repository"] = map[string]any{"full_name": "fork/widgets", "fork": true}
+	fake.run["repository"] = map[string]any{"full_name": "acme/widgets"}
+	output := filepath.Join(t.TempDir(), "evidence")
+	result, err := Collect(context.Background(), CollectOptions{
+		Repository: "acme/widgets", RunID: 900, RunAttempt: 2, OutputDir: output, Runner: fake.handle,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Context.Fork || result.Context.HeadRepository != "fork/widgets" {
+		t.Fatalf("fork context = %+v", result.Context)
+	}
+	if result.Context.Repository != "acme/widgets" || result.Context.BaseRef != "main" {
+		t.Fatalf("base repository provenance was replaced by fork: %+v", result.Context)
+	}
+	raw, err := os.ReadFile(filepath.Join(output, "context.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"fork": true`) || !strings.Contains(string(raw), `"headRepository": "fork/widgets"`) {
+		t.Fatalf("fork provenance not persisted: %s", raw)
+	}
+}
+
 func TestCollectRejectsUntrustedArtifactShapesAndOversize(t *testing.T) {
 	t.Run("symlink", func(t *testing.T) {
-		root := t.TempDir()
-		fake := newFakeCollectGitHub(t, root)
-		source := filepath.Join(root, "trees", "shots", "link.txt")
-		if err := os.Symlink("/etc/hostname", source); err != nil {
-			t.Fatal(err)
-		}
+		fake := newFakeCollectGitHub(t)
+		fake.artifactZip[11] = buildZip(t, []zipEntry{{name: "link.txt", content: "/etc/hostname", mode: os.ModeSymlink | 0o777}})
 		config := &Config{Artifacts: []ArtifactMapping{{Name: "shots", Path: "screenshots"}}}
 		_, err := Collect(context.Background(), CollectOptions{
 			Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
-			OutputDir: filepath.Join(root, "evidence"), Config: config, Runner: fake.handle,
+			OutputDir: filepath.Join(t.TempDir(), "evidence"), Config: config, Runner: fake.handle,
 		})
 		if err == nil || !strings.Contains(err.Error(), "symbolic link") {
 			t.Fatalf("expected symlink rejection, got %v", err)
 		}
 	})
+	t.Run("unsafe zip path", func(t *testing.T) {
+		for _, name := range []string{"../escape.txt", "/absolute.txt", "dir\\file.txt"} {
+			fake := newFakeCollectGitHub(t)
+			fake.artifactZip[11] = buildZip(t, []zipEntry{{name: name, content: "x"}})
+			config := &Config{Artifacts: []ArtifactMapping{{Name: "shots", Path: "screenshots"}}}
+			_, err := Collect(context.Background(), CollectOptions{
+				Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
+				OutputDir: filepath.Join(t.TempDir(), "evidence"), Config: config, Runner: fake.handle,
+			})
+			if err == nil || !strings.Contains(err.Error(), "unsafe path") {
+				t.Fatalf("expected unsafe path rejection for %q, got %v", name, err)
+			}
+		}
+	})
 	t.Run("size metadata", func(t *testing.T) {
-		root := t.TempDir()
-		fake := newFakeCollectGitHub(t, root)
+		fake := newFakeCollectGitHub(t)
 		config := &Config{MaxArtifactBytes: 5, Artifacts: []ArtifactMapping{{Name: "coverage", File: "coverage.out"}}}
 		_, err := Collect(context.Background(), CollectOptions{
 			Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
-			OutputDir: filepath.Join(root, "evidence"), Config: config, Runner: fake.handle,
+			OutputDir: filepath.Join(t.TempDir(), "evidence"), Config: config, Runner: fake.handle,
 		})
 		if err == nil || !strings.Contains(err.Error(), "exceeds configured limit") {
 			t.Fatalf("expected size rejection, got %v", err)
 		}
 	})
-	t.Run("ambiguous file", func(t *testing.T) {
-		root := t.TempDir()
-		fake := newFakeCollectGitHub(t, root)
-		source := filepath.Join(root, "trees", "coverage", "nested", "coverage.out")
-		if err := os.MkdirAll(filepath.Dir(source), 0o755); err != nil {
-			t.Fatal(err)
+	t.Run("uncompressed size", func(t *testing.T) {
+		fake := newFakeCollectGitHub(t)
+		fake.artifactZip[11] = buildZip(t, []zipEntry{{name: "big.bin", content: strings.Repeat("x", 20)}})
+		config := &Config{MaxArtifactBytes: 10, Artifacts: []ArtifactMapping{{Name: "shots", Path: "screenshots"}}}
+		_, err := Collect(context.Background(), CollectOptions{
+			Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
+			OutputDir: filepath.Join(t.TempDir(), "evidence"), Config: config, Runner: fake.handle,
+		})
+		if err == nil || !strings.Contains(err.Error(), "exceeds") {
+			t.Fatalf("expected uncompressed size rejection, got %v", err)
 		}
-		if err := os.WriteFile(source, []byte("x"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+	})
+	t.Run("ambiguous artifacts", func(t *testing.T) {
+		fake := newFakeCollectGitHub(t)
+		fake.artifacts = append(fake.artifacts, map[string]any{"id": 18, "name": "coverage", "size_in_bytes": 10, "expired": false, "created_at": "2026-12-28T10:00:40Z"})
+		fake.artifactZip[18] = fake.artifactZip[10]
 		config := &Config{Artifacts: []ArtifactMapping{{Name: "coverage", File: "coverage.out"}}}
 		_, err := Collect(context.Background(), CollectOptions{
 			Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
-			OutputDir: filepath.Join(root, "evidence"), Config: config, Runner: fake.handle,
+			OutputDir: filepath.Join(t.TempDir(), "evidence"), Config: config, Runner: fake.handle,
+		})
+		if err == nil || !strings.Contains(err.Error(), "multiple non-expired artifacts") {
+			t.Fatalf("expected ambiguous artifact rejection, got %v", err)
+		}
+	})
+	t.Run("ambiguous file", func(t *testing.T) {
+		fake := newFakeCollectGitHub(t)
+		fake.artifactZip[10] = buildZip(t, []zipEntry{
+			{name: "coverage.out", content: "a"},
+			{name: "nested/coverage.out", content: "b"},
+		})
+		config := &Config{Artifacts: []ArtifactMapping{{Name: "coverage", File: "coverage.out"}}}
+		_, err := Collect(context.Background(), CollectOptions{
+			Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
+			OutputDir: filepath.Join(t.TempDir(), "evidence"), Config: config, Runner: fake.handle,
 		})
 		if err == nil || !strings.Contains(err.Error(), "expected at most one") {
 			t.Fatalf("expected ambiguous file rejection, got %v", err)
 		}
 	})
 	t.Run("missing attempt start", func(t *testing.T) {
-		root := t.TempDir()
-		fake := newFakeCollectGitHub(t, root)
+		fake := newFakeCollectGitHub(t)
 		delete(fake.run, "run_started_at")
 		_, err := Collect(context.Background(), CollectOptions{
 			Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
-			OutputDir: filepath.Join(root, "evidence"), Runner: fake.handle,
+			OutputDir: filepath.Join(t.TempDir(), "evidence"), Runner: fake.handle,
 		})
 		if err == nil || !strings.Contains(err.Error(), "run_started_at") {
 			t.Fatalf("expected attempt scoping failure, got %v", err)
+		}
+	})
+	t.Run("next attempt start invalid", func(t *testing.T) {
+		fake := newFakeCollectGitHub(t)
+		attemptOne := cloneMap(t, fake.run)
+		attemptOne["run_attempt"] = 1
+		attemptOne["run_started_at"] = "2026-12-28T09:00:00Z"
+		fake.extraAttempts[1] = attemptOne
+		fake.run["run_started_at"] = ""
+		_, err := Collect(context.Background(), CollectOptions{
+			Repository: "acme/widgets", RunID: 900, RunAttempt: 1,
+			OutputDir: filepath.Join(t.TempDir(), "evidence"), Runner: fake.handle,
+		})
+		if err == nil || !strings.Contains(err.Error(), "next attempt") {
+			t.Fatalf("expected next attempt start failure, got %v", err)
+		}
+	})
+	t.Run("artifact download failure", func(t *testing.T) {
+		fake := newFakeCollectGitHub(t)
+		fake.artifactZipError[10] = fmt.Errorf("HTTP 500")
+		config := &Config{Artifacts: []ArtifactMapping{{Name: "coverage", File: "coverage.out"}}}
+		_, err := Collect(context.Background(), CollectOptions{
+			Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
+			OutputDir: filepath.Join(t.TempDir(), "evidence"), Config: config, Runner: fake.handle,
+		})
+		if err == nil || !strings.Contains(err.Error(), "download artifact coverage") {
+			t.Fatalf("expected artifact download failure, got %v", err)
 		}
 	})
 }
@@ -508,10 +678,9 @@ func TestCollectFetchesOptionalSonarEvidence(t *testing.T) {
 	config := &Config{Sonar: &SonarConfig{Provider: ProviderSonarCloud, Job: "quality", ProjectKey: "acme_widgets"}}
 
 	t.Run("pull request", func(t *testing.T) {
-		root := t.TempDir()
-		fake := newFakeCollectGitHub(t, root)
+		fake := newFakeCollectGitHub(t)
 		queries = nil
-		output := filepath.Join(root, "evidence")
+		output := filepath.Join(t.TempDir(), "evidence")
 		var stdout strings.Builder
 		if _, err := Collect(context.Background(), CollectOptions{
 			Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
@@ -539,13 +708,12 @@ func TestCollectFetchesOptionalSonarEvidence(t *testing.T) {
 	})
 
 	t.Run("branch", func(t *testing.T) {
-		root := t.TempDir()
-		fake := newFakeCollectGitHub(t, root)
+		fake := newFakeCollectGitHub(t)
 		delete(fake.run, "pull_requests")
 		fake.run["event"] = "push"
 		fake.run["head_branch"] = "main"
 		queries = nil
-		output := filepath.Join(root, "evidence")
+		output := filepath.Join(t.TempDir(), "evidence")
 		if _, err := Collect(context.Background(), CollectOptions{
 			Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
 			OutputDir: output, Config: config, Runner: fake.handle,
@@ -573,8 +741,7 @@ func TestCollectFetchesOptionalSonarEvidence(t *testing.T) {
 			"connection error": nil,
 		} {
 			t.Run(name, func(t *testing.T) {
-				root := t.TempDir()
-				fake := newFakeCollectGitHub(t, root)
+				fake := newFakeCollectGitHub(t)
 				targetURL := "http://127.0.0.1:1"
 				var client *http.Client
 				if handler != nil {
@@ -583,7 +750,7 @@ func TestCollectFetchesOptionalSonarEvidence(t *testing.T) {
 					targetURL = failureServer.URL
 					client = failureServer.Client()
 				}
-				output := filepath.Join(root, "evidence")
+				output := filepath.Join(t.TempDir(), "evidence")
 				var stdout strings.Builder
 				if _, err := Collect(context.Background(), CollectOptions{
 					Repository: "acme/widgets", RunID: 900, RunAttempt: 2,

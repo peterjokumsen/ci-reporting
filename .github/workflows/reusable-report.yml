@@ -14,7 +14,7 @@ on:
         type: string
         default: ''
       ci_report_version:
-        description: Exact ci-reporting release tag. Defaults to the exact semver tag in the reusable workflow reference.
+        description: Exact ci-reporting release tag; defaults to the exact semver tag in the reusable workflow reference and must match when provided.
         required: false
         type: string
         default: ''
@@ -24,15 +24,25 @@ on:
         type: string
         default: ''
       report_config_artifact_name:
-        description: Optional source-run artifact containing report-config.json as the reporting configuration.
+        description: Optional source-run artifact containing exactly one JSON config object file.
         required: false
         type: string
         default: ''
       pre_release_tooling_run_id:
-        description: PRE-RELEASE ONLY. Same-repository source run providing candidate-tools and candidate-viewer artifacts for local validation.
+        description: PRE-RELEASE ONLY. Trusted same-repository CI run on the trusted branch, or 'auto' for the latest successful trusted CI run.
         required: false
         type: string
         default: ''
+      pre_release_tooling_run_attempt:
+        description: Optional exact attempt of the trusted pre-release tooling run (defaults to latest attempt).
+        required: false
+        type: string
+        default: ''
+      trusted_branch:
+        description: Trusted branch for candidate tooling provenance, baseline selection and snapshot restoration.
+        required: false
+        type: string
+        default: main
       max_prs:
         description: Maximum number of PR reports retained in the assembled site snapshot.
         required: false
@@ -152,12 +162,12 @@ jobs:
       gate_status: ${{ steps.build.outputs.gate_status }}
       visual_status: ${{ steps.build.outputs.visual_status }}
       baseline_status: ${{ steps.visual.outputs.baseline_status }}
-      report_artifact_name: ${{ steps.artifact-metadata.outputs.report_artifact_name }}
-      report_artifact_id: ${{ steps.artifact-metadata.outputs.report_artifact_id }}
-      report_artifact_url: ${{ steps.artifact-metadata.outputs.report_artifact_url }}
-      site_artifact_name: ${{ steps.artifact-metadata.outputs.site_artifact_name }}
-      site_artifact_id: ${{ steps.artifact-metadata.outputs.site_artifact_id }}
-      site_artifact_url: ${{ steps.artifact-metadata.outputs.site_artifact_url }}
+      report_artifact_name: ${{ inputs.report_artifact_name }}
+      report_artifact_id: ${{ steps.upload-report.outputs['artifact-id'] }}
+      report_artifact_url: ${{ steps.upload-report.outputs['artifact-url'] }}
+      site_artifact_name: ${{ inputs.site_artifact_name }}
+      site_artifact_id: ${{ steps.upload-site.outputs['artifact-id'] }}
+      site_artifact_url: ${{ steps.upload-site.outputs['artifact-url'] }}
     steps:
       - name: Validate inputs and resolve tooling source
         id: prepare
@@ -167,6 +177,8 @@ jobs:
           REPORT_CONFIG: ${{ inputs.report_config }}
           REPORT_CONFIG_ARTIFACT_NAME: ${{ inputs.report_config_artifact_name }}
           PRE_RELEASE_TOOLING_RUN_ID: ${{ inputs.pre_release_tooling_run_id }}
+          PRE_RELEASE_TOOLING_RUN_ATTEMPT: ${{ inputs.pre_release_tooling_run_attempt }}
+          TRUSTED_BRANCH: ${{ inputs.trusted_branch }}
           INPUT_RUN_ID: ${{ inputs.run_id }}
           INPUT_RUN_ATTEMPT: ${{ inputs.run_attempt }}
           MAX_PRS: ${{ inputs.max_prs }}
@@ -197,12 +209,20 @@ jobs:
             echo "report_artifact_name and site_artifact_name must differ." >&2
             exit 1
           fi
+          if [[ ! "$TRUSTED_BRANCH" =~ ^[A-Za-z0-9._/-]+$ || "$TRUSTED_BRANCH" == /* || "$TRUSTED_BRANCH" == */ || "$TRUSTED_BRANCH" == *..* ]]; then
+            echo "trusted_branch is invalid: $TRUSTED_BRANCH." >&2
+            exit 1
+          fi
           if [[ -n "$INPUT_RUN_ID" && ! "$INPUT_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
             echo "run_id must be a positive integer when provided." >&2
             exit 1
           fi
           if [[ -n "$INPUT_RUN_ATTEMPT" && ! "$INPUT_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]; then
             echo "run_attempt must be a positive integer when provided." >&2
+            exit 1
+          fi
+          if [[ -n "$PRE_RELEASE_TOOLING_RUN_ATTEMPT" && ! "$PRE_RELEASE_TOOLING_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]; then
+            echo "pre_release_tooling_run_attempt must be a positive integer when provided." >&2
             exit 1
           fi
           if [[ -n "$EXISTING_SITE_RUN_ID" && ! "$EXISTING_SITE_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
@@ -219,7 +239,6 @@ jobs:
               exit 1
             fi
           fi
-          rm -f dist/report-config.json
           if [[ -n "$REPORT_CONFIG_ARTIFACT_NAME" ]]; then
             if [[ ! "$REPORT_CONFIG_ARTIFACT_NAME" =~ $artifact ]]; then
               echo "report_config_artifact_name must match [A-Za-z0-9._-]+." >&2
@@ -230,6 +249,7 @@ jobs:
               exit 1
             fi
           fi
+          rm -f dist/report-config.json
           if [[ -n "$REPORT_CONFIG" ]]; then
             mkdir -p dist
             printf '%s' "$REPORT_CONFIG" > dist/report-config.json
@@ -238,9 +258,10 @@ jobs:
               exit 1
             fi
           fi
+          echo "trusted_branch=${TRUSTED_BRANCH}" >> "$GITHUB_OUTPUT"
           if [[ -n "$PRE_RELEASE_TOOLING_RUN_ID" ]]; then
-            if [[ ! "$PRE_RELEASE_TOOLING_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
-              echo "pre_release_tooling_run_id must be a positive integer when provided." >&2
+            if [[ "$PRE_RELEASE_TOOLING_RUN_ID" != "auto" && ! "$PRE_RELEASE_TOOLING_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+              echo "pre_release_tooling_run_id must be 'auto' or a positive run ID." >&2
               exit 1
             fi
             if [[ -z "${WORKFLOW_REPOSITORY:-}" || "$WORKFLOW_REPOSITORY" != "$GITHUB_REPOSITORY" ]]; then
@@ -255,100 +276,40 @@ jobs:
             echo "version=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          ref_path=""
+          ref_name=""
+          if [[ "${JOB_WORKFLOW_REF:-}" == *"@"* ]]; then
+            ref_path="${JOB_WORKFLOW_REF%@*}"
+            ref_name="${JOB_WORKFLOW_REF##*@}"
+          fi
+          if [[ "$ref_path" != *"/.github/workflows/reusable-report.yml" ]]; then
+            echo "Unable to derive reusable-report workflow path from job.workflow_ref: ${JOB_WORKFLOW_REF:-unavailable}." >&2
+            exit 1
+          fi
           ref_tag=""
-          if [[ "${JOB_WORKFLOW_REF:-}" =~ @(v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?)$ ]]; then
+          if [[ "$ref_name" =~ ^refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?)$ ]]; then
             ref_tag="${BASH_REMATCH[1]}"
+          elif [[ "$ref_name" =~ ^(v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?)$ ]]; then
+            ref_tag="${BASH_REMATCH[1]}"
+          else
+            echo "Reusable report workflow must be pinned to an exact semver tag (job.workflow_ref ref: ${ref_name:-unavailable})." >&2
+            exit 1
           fi
           version="$INPUT_VERSION"
           if [[ -n "$version" ]]; then
             if [[ ! "$version" =~ $semver ]]; then
-              echo "ci_report_version must be an exact semantic release tag such as v0.1.0 (received: $version)." >&2
+              echo "ci_report_version must be an exact semantic release tag such as v0.3.0 (received: $version)." >&2
               exit 1
             fi
-            if [[ -n "$ref_tag" && "$ref_tag" != "$version" ]]; then
+            if [[ "$version" != "$ref_tag" ]]; then
               echo "ci_report_version ${version} does not match reusable workflow tag ${ref_tag}." >&2
               exit 1
             fi
-          elif [[ -n "$ref_tag" ]]; then
-            version="$ref_tag"
           else
-            echo "reusable-report requires an exact semver workflow reference such as @v0.1.0, or an explicit ci_report_version." >&2
-            exit 1
+            version="$ref_tag"
           fi
           echo "mode=release" >> "$GITHUB_OUTPUT"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
-
-      - name: Install verified CLI and viewer tooling
-        id: tooling
-        shell: bash
-        env:
-          MODE: ${{ steps.prepare.outputs.mode }}
-          VERSION: ${{ steps.prepare.outputs.version }}
-          PRE_RELEASE_TOOLING_RUN_ID: ${{ inputs.pre_release_tooling_run_id }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          rm -rf dist/tooling
-          mkdir -p dist/tooling/cli dist/tooling/viewer
-          if [[ "$MODE" == "release" ]]; then
-            release_dir="dist/tooling/release"
-            mkdir -p "$release_dir"
-            release_metadata="$(gh release view "$VERSION" --repo peterjokumsen/ci-reporting --json isDraft,tagName)"
-            if ! jq -e --arg tag "$VERSION" '.isDraft == false and .tagName == $tag' <<<"$release_metadata" >/dev/null; then
-              echo "Release ${VERSION} is not a published consumable release." >&2
-              exit 1
-            fi
-            gh release download "$VERSION" \
-              --repo peterjokumsen/ci-reporting \
-              --dir "$release_dir" \
-              --pattern "ci-report-viewer-${VERSION}.tar.gz" \
-              --pattern "ci-report-viewer-${VERSION}.tar.gz.sha256" \
-              --pattern "ci-report-cli-${VERSION}-linux-amd64.tar.gz" \
-              --pattern "ci-report-cli-${VERSION}-linux-amd64.tar.gz.sha256"
-            (
-              cd "$release_dir"
-              sha256sum -c "ci-report-viewer-${VERSION}.tar.gz.sha256"
-              sha256sum -c "ci-report-cli-${VERSION}-linux-amd64.tar.gz.sha256"
-            )
-            tar -xzf "$release_dir/ci-report-viewer-${VERSION}.tar.gz" -C dist/tooling/viewer
-            tar -xzf "$release_dir/ci-report-cli-${VERSION}-linux-amd64.tar.gz" -C dist/tooling/cli
-            if [[ "$(dist/tooling/cli/ci-report version)" != "ci-report ${VERSION}" ]]; then
-              echo "Installed CLI version does not match ${VERSION}." >&2
-              exit 1
-            fi
-            if ! jq -e --arg tag "$VERSION" '.version == $tag and .manifestSchemaVersion == 1' dist/tooling/viewer/version.json >/dev/null; then
-              echo "Installed viewer version metadata does not match ${VERSION} or schema version 1." >&2
-              exit 1
-            fi
-            echo "tooling_source=release" >> "$GITHUB_OUTPUT"
-            echo "ci_report_version=${VERSION}" >> "$GITHUB_OUTPUT"
-            echo "Release tooling verified for ${VERSION}."
-          elif [[ "$MODE" == "candidate" ]]; then
-            gh run download "$PRE_RELEASE_TOOLING_RUN_ID" \
-              --repo "$GITHUB_REPOSITORY" \
-              --name candidate-tools \
-              --dir dist/tooling/cli
-            gh run download "$PRE_RELEASE_TOOLING_RUN_ID" \
-              --repo "$GITHUB_REPOSITORY" \
-              --name candidate-viewer \
-              --dir dist/tooling/viewer
-            chmod +x dist/tooling/cli/ci-report
-            test -x dist/tooling/cli/ci-report
-            test -f dist/tooling/viewer/index.html
-            cli_version="$(dist/tooling/cli/ci-report version)"
-            if [[ ! "$cli_version" =~ ^ci-report\ v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
-              echo "Candidate CLI returned an unexpected version: ${cli_version}." >&2
-              exit 1
-            fi
-            echo "tooling_source=pre-release-candidate" >> "$GITHUB_OUTPUT"
-            echo "ci_report_version=" >> "$GITHUB_OUTPUT"
-            echo "Pre-release candidate tooling installed from run ${PRE_RELEASE_TOOLING_RUN_ID} (${cli_version}); not a released consumer smoke test."
-          else
-            echo "Unsupported tooling mode: ${MODE}." >&2
-            exit 1
-          fi
-          test -x dist/tooling/cli/ci-report
-          test -f dist/tooling/viewer/index.html
 
       - name: Resolve source run identity
         id: source-run
@@ -388,53 +349,250 @@ jobs:
             echo "from_workflow_run=${from_workflow_run}"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Resolve optional report config artifact
-        id: config
-        if: ${{ inputs.report_config_artifact_name != '' }}
+      - name: Resolve config artifact and install verified tooling
+        id: tooling
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          RUN_ID: ${{ steps.source-run.outputs.run_id }}
+          MODE: ${{ steps.prepare.outputs.mode }}
+          VERSION: ${{ steps.prepare.outputs.version }}
+          TRUSTED_BRANCH: ${{ steps.prepare.outputs.trusted_branch }}
+          SOURCE_RUN_ID: ${{ steps.source-run.outputs.run_id }}
+          SOURCE_RUN_ATTEMPT: ${{ steps.source-run.outputs.run_attempt }}
           CONFIG_ARTIFACT_NAME: ${{ inputs.report_config_artifact_name }}
+          PRE_RELEASE_TOOLING_RUN_ID: ${{ inputs.pre_release_tooling_run_id }}
+          PRE_RELEASE_TOOLING_RUN_ATTEMPT: ${{ inputs.pre_release_tooling_run_attempt }}
         run: |
           set -euo pipefail
-          rm -rf dist/config-artifact dist/report-config.json
-          artifacts_json="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts?per_page=100")"
-          selected="$(jq -c --arg name "$CONFIG_ARTIFACT_NAME" '[.[] | .artifacts[]? | select(.name == $name)] | sort_by(.id) | last // empty' <<<"$artifacts_json")"
-          if [[ -z "$selected" ]]; then
-            echo "Report config artifact ${CONFIG_ARTIFACT_NAME} was not found in source run ${RUN_ID}." >&2
+          WINDOW_RUN_ID=""
+          WINDOW_ATTEMPT=""
+          WINDOW_START=""
+          WINDOW_END=""
+          WINDOW_RUN_JSON=""
+          WINDOW_ATTEMPT_JSON=""
+
+          resolve_attempt() {
+            local run_id="$1"
+            local requested="$2"
+            local latest_json latest attempt attempt_json start end next_json next_start
+            latest_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}")"
+            if ! jq -e --argjson id "$run_id" '.id == $id and (.run_attempt | type == "number") and .run_attempt >= 1' <<<"$latest_json" >/dev/null; then
+              echo "Run ${run_id} metadata does not match the requested run id." >&2
+              return 1
+            fi
+            latest="$(jq -r '.run_attempt' <<<"$latest_json")"
+            attempt="${requested:-$latest}"
+            if [[ ! "$attempt" =~ ^[1-9][0-9]*$ ]] || (( attempt > latest )); then
+              echo "Run ${run_id} attempt ${attempt} is invalid or exceeds latest attempt ${latest}." >&2
+              return 1
+            fi
+            attempt_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/attempts/${attempt}")"
+            if ! jq -e --argjson id "$run_id" --argjson attempt "$attempt" '
+              .id == $id and .run_attempt == $attempt and (.run_started_at | type == "string") and (.run_started_at | length > 0)
+            ' <<<"$attempt_json" >/dev/null; then
+              echo "Run ${run_id} attempt ${attempt} metadata does not match the requested attempt." >&2
+              return 1
+            fi
+            start="$(jq -r '.run_started_at | fromdateiso8601' <<<"$attempt_json")"
+            end="-1"
+            if (( attempt < latest )); then
+              next_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/attempts/$((attempt + 1))")"
+              if ! jq -e --argjson id "$run_id" --argjson attempt "$((attempt + 1))" '
+                .id == $id and .run_attempt == $attempt and (.run_started_at | type == "string") and (.run_started_at | length > 0)
+              ' <<<"$next_json" >/dev/null; then
+                echo "Next attempt metadata for run ${run_id} is invalid." >&2
+                return 1
+              fi
+              next_start="$(jq -r '.run_started_at | fromdateiso8601' <<<"$next_json")"
+              if (( next_start < start )); then
+                echo "Next attempt start time precedes attempt ${attempt} for run ${run_id}." >&2
+                return 1
+              fi
+              end="$next_start"
+            fi
+            WINDOW_RUN_ID="$run_id"
+            WINDOW_ATTEMPT="$attempt"
+            WINDOW_START="$start"
+            WINDOW_END="$end"
+            WINDOW_RUN_JSON="$latest_json"
+            WINDOW_ATTEMPT_JSON="$attempt_json"
+          }
+
+          select_attempt_artifact() {
+            local run_id="$1"
+            local name="$2"
+            local raw
+            raw="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/artifacts?per_page=100")"
+            jq -ce --arg name "$name" --arg run "$run_id" --arg attempt "$WINDOW_ATTEMPT" \
+              --argjson start "$WINDOW_START" --argjson end "$WINDOW_END" '
+              def created_epoch:
+                if (type == "string") and length > 0 then fromdateiso8601
+                else error("artifact \(.name // "unknown") is missing a valid created_at timestamp") end;
+              [.[] | (.artifacts // [])[]? | select(.name == $name)] as $named
+              | if ($named | length) == 0 then error("artifact \($name) was not found in run \($run)") else . end
+              | [ $named[] | . as $artifact | { artifact: $artifact, created: ($artifact.created_at | created_epoch) }
+                  | select(.created >= $start and ($end < 0 or .created < $end)) ] as $windowed
+              | if ($windowed | length) == 0 then error("artifact \($name) was not created during run \($run) attempt \($attempt)") else . end
+              | [ $windowed[].artifact | select(.expired == false) ] as $available
+              | if ($available | length) == 0 then error("artifact \($name) in the exact attempt is expired") else . end
+              | if ($available | length) > 1 then error("multiple non-expired artifacts named \($name) exist in the exact attempt") else . end
+              | $available[0]
+            ' <<<"$raw"
+          }
+
+          download_attempt_artifact() {
+            local artifact_json="$1"
+            local destination="$2"
+            local id zip tmp entry
+            id="$(jq -r '.id // empty' <<<"$artifact_json")"
+            if [[ ! "$id" =~ ^[1-9][0-9]*$ ]]; then
+              echo "Artifact metadata is missing a valid numeric id." >&2
+              return 1
+            fi
+            rm -rf "$destination"
+            mkdir -p "$destination"
+            tmp="$(mktemp -d)"
+            zip="${tmp}/artifact.zip"
+            if ! gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip" > "$zip"; then
+              rm -rf "$tmp"
+              return 1
+            fi
+            while IFS= read -r entry; do
+              [[ -z "$entry" ]] && continue
+              if [[ "$entry" == /* || "$entry" == *"\\"* || "/${entry}/" == *"/../"* || "/${entry}/" == *"/./"* ]]; then
+                echo "Artifact ${id} contains an unsafe archive path." >&2
+                rm -rf "$tmp"
+                return 1
+              fi
+            done < <(unzip -Z1 "$zip")
+            if ! unzip -q "$zip" -d "$destination"; then
+              rm -rf "$tmp"
+              return 1
+            fi
+            rm -rf "$tmp"
+            if find "$destination" -type l -print -quit | grep -q .; then
+              echo "Artifact ${id} contains symbolic links." >&2
+              return 1
+            fi
+            if find "$destination" ! -type f ! -type d -print -quit | grep -q .; then
+              echo "Artifact ${id} contains non-regular files." >&2
+              return 1
+            fi
+            if (( $(find "$destination" -type f -printf '%s\n' | awk '{ total += $1 } END { print total + 0 }') > 268435456 )); then
+              echo "Artifact ${id} exceeds the 256 MiB limit." >&2
+              return 1
+            fi
+          }
+
+          rm -rf dist/tooling dist/config-artifact
+          mkdir -p dist/tooling/cli dist/tooling/viewer
+          if [[ -n "$CONFIG_ARTIFACT_NAME" ]]; then
+            resolve_attempt "$SOURCE_RUN_ID" "$SOURCE_RUN_ATTEMPT"
+            config_artifact="$(select_attempt_artifact "$SOURCE_RUN_ID" "$CONFIG_ARTIFACT_NAME")"
+            download_attempt_artifact "$config_artifact" dist/config-artifact
+            config_file="$(find dist/config-artifact -type f -name '*.json' -print | sort | head -n 2 || true)"
+            count="$(printf '%s\n' "$config_file" | grep -c . || true)"
+            if [[ "$count" != "1" ]]; then
+              echo "Report config artifact must contain exactly one JSON config file." >&2
+              exit 1
+            fi
+            size="$(wc -c < "$config_file" | tr -d ' ')"
+            if (( size > 2097152 )); then
+              echo "Report config file exceeds 2 MiB." >&2
+              exit 1
+            fi
+            cp "$config_file" dist/report-config.json
+            if ! jq -e 'type == "object"' dist/report-config.json >/dev/null; then
+              echo "Report config artifact JSON must be an object." >&2
+              exit 1
+            fi
+          fi
+
+          if [[ "$MODE" == "release" ]]; then
+            release_dir="dist/tooling/release"
+            mkdir -p "$release_dir"
+            release_metadata="$(gh release view "$VERSION" --repo peterjokumsen/ci-reporting --json isDraft,tagName)"
+            if ! jq -e --arg tag "$VERSION" '.isDraft == false and .tagName == $tag' <<<"$release_metadata" >/dev/null; then
+              echo "Release ${VERSION} is not a published consumable release." >&2
+              exit 1
+            fi
+            gh release download "$VERSION" \
+              --repo peterjokumsen/ci-reporting \
+              --dir "$release_dir" \
+              --pattern "ci-report-viewer-${VERSION}.tar.gz" \
+              --pattern "ci-report-viewer-${VERSION}.tar.gz.sha256" \
+              --pattern "ci-report-cli-${VERSION}-linux-amd64.tar.gz" \
+              --pattern "ci-report-cli-${VERSION}-linux-amd64.tar.gz.sha256"
+            (
+              cd "$release_dir"
+              sha256sum -c "ci-report-viewer-${VERSION}.tar.gz.sha256"
+              sha256sum -c "ci-report-cli-${VERSION}-linux-amd64.tar.gz.sha256"
+            )
+            tar -xzf "$release_dir/ci-report-viewer-${VERSION}.tar.gz" -C dist/tooling/viewer
+            tar -xzf "$release_dir/ci-report-cli-${VERSION}-linux-amd64.tar.gz" -C dist/tooling/cli
+            if [[ "$(dist/tooling/cli/ci-report version)" != "ci-report ${VERSION}" ]]; then
+              echo "Installed CLI version does not match ${VERSION}." >&2
+              exit 1
+            fi
+            if ! jq -e --arg tag "$VERSION" '.version == $tag and .manifestSchemaVersion == 1' dist/tooling/viewer/version.json >/dev/null; then
+              echo "Installed viewer version metadata does not match ${VERSION} or schema version 1." >&2
+              exit 1
+            fi
+            echo "tooling_source=release" >> "$GITHUB_OUTPUT"
+            echo "ci_report_version=${VERSION}" >> "$GITHUB_OUTPUT"
+            echo "Release tooling verified for ${VERSION}."
+          elif [[ "$MODE" == "candidate" ]]; then
+            tooling_run_id="$PRE_RELEASE_TOOLING_RUN_ID"
+            if [[ "$tooling_run_id" == "auto" ]]; then
+              runs_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=${TRUSTED_BRANCH}&event=push&status=success&per_page=1")"
+              tooling_run_id="$(jq -r '.workflow_runs[0].id // empty' <<<"$runs_json")"
+              if [[ ! "$tooling_run_id" =~ ^[1-9][0-9]*$ ]]; then
+                echo "No successful trusted CI run was found on branch ${TRUSTED_BRANCH} for pre-release candidate tooling." >&2
+                exit 1
+              fi
+            fi
+            resolve_attempt "$tooling_run_id" "$PRE_RELEASE_TOOLING_RUN_ATTEMPT"
+            if ! jq -e --arg repo "$GITHUB_REPOSITORY" --arg branch "$TRUSTED_BRANCH" --arg run_id "$WINDOW_RUN_ID" --arg attempt "$WINDOW_ATTEMPT" '
+              .id == ($run_id | tonumber)
+              and .run_attempt == ($attempt | tonumber)
+              and .path == ".github/workflows/ci.yml"
+              and .event == "push"
+              and .head_branch == $branch
+              and .status == "completed"
+              and .conclusion == "success"
+              and .repository.full_name == $repo
+              and .head_repository.full_name == $repo
+              and ((.pull_requests // []) | length) == 0
+              and (.head_sha | test("^[0-9a-f]{40}$"))
+            ' <<<"$WINDOW_ATTEMPT_JSON" >/dev/null; then
+              echo "Candidate tooling run ${WINDOW_RUN_ID} attempt ${WINDOW_ATTEMPT} is not trusted successful ${TRUSTED_BRANCH} CI provenance." >&2
+              exit 1
+            fi
+            tools_artifact="$(select_attempt_artifact "$tooling_run_id" candidate-tools)"
+            viewer_artifact="$(select_attempt_artifact "$tooling_run_id" candidate-viewer)"
+            download_attempt_artifact "$tools_artifact" dist/tooling/cli
+            download_attempt_artifact "$viewer_artifact" dist/tooling/viewer
+            test -f dist/tooling/cli/ci-report
+            test -f dist/tooling/viewer/index.html
+            chmod +x dist/tooling/cli/ci-report
+            test -x dist/tooling/cli/ci-report
+            cli_version="$(dist/tooling/cli/ci-report version)"
+            if [[ ! "$cli_version" =~ ^ci-report\ v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+              echo "Candidate CLI returned an unexpected version: ${cli_version}." >&2
+              exit 1
+            fi
+            echo "tooling_source=pre-release-candidate" >> "$GITHUB_OUTPUT"
+            echo "ci_report_version=" >> "$GITHUB_OUTPUT"
+            echo "Pre-release candidate tooling installed from trusted run ${WINDOW_RUN_ID} attempt ${WINDOW_ATTEMPT} (${cli_version}); not a released consumer smoke test."
+          else
+            echo "Unsupported tooling mode: ${MODE}." >&2
             exit 1
           fi
-          if [[ "$(jq -r '.expired // false' <<<"$selected")" == "true" ]]; then
-            echo "Report config artifact ${CONFIG_ARTIFACT_NAME} in source run ${RUN_ID} is expired." >&2
-            exit 1
-          fi
-          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$CONFIG_ARTIFACT_NAME" --dir dist/config-artifact
-          if find dist/config-artifact -type l -print -quit | grep -q .; then
-            echo "Report config artifact contains symbolic links." >&2
-            exit 1
-          fi
-          if find dist/config-artifact ! -type f ! -type d -print -quit | grep -q .; then
-            echo "Report config artifact contains non-regular files." >&2
-            exit 1
-          fi
-          config_file="$(find dist/config-artifact -type f -name '*.json' -print | sort | head -n 2 || true)"
-          count="$(printf '%s\n' "$config_file" | grep -c . || true)"
-          if [[ "$count" != "1" ]]; then
-            echo "Report config artifact must contain exactly one JSON config file." >&2
-            exit 1
-          fi
-          size="$(wc -c < "$config_file" | tr -d ' ')"
-          if (( size > 2097152 )); then
-            echo "Report config file exceeds 2 MiB." >&2
-            exit 1
-          fi
-          cp "$config_file" dist/report-config.json
-          if ! jq -e 'type == "object"' dist/report-config.json >/dev/null; then
-            echo "Report config artifact JSON must be an object." >&2
-            exit 1
-          fi
+          test -f dist/tooling/cli/ci-report
+          test -x dist/tooling/cli/ci-report
+          test -f dist/tooling/viewer/index.html
+
 
       - name: Collect attempt-scoped evidence
         id: collect
@@ -444,6 +602,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           MODE: ${{ steps.prepare.outputs.mode }}
           VERSION: ${{ steps.tooling.outputs.ci_report_version }}
+          TRUSTED_BRANCH: ${{ steps.prepare.outputs.trusted_branch }}
           RUN_ID: ${{ steps.source-run.outputs.run_id }}
           RUN_ATTEMPT: ${{ steps.source-run.outputs.run_attempt }}
           FROM_WORKFLOW_RUN: ${{ steps.source-run.outputs.from_workflow_run }}
@@ -519,10 +678,6 @@ jobs:
             echo "Pull request source run is missing pull request provenance." >&2
             exit 1
           fi
-          trusted_branch="main"
-          if [[ -f dist/report-config.json ]]; then
-            trusted_branch="$(jq -r '.trustedBranch // "main"' dist/report-config.json)"
-          fi
           {
             echo "run_id=${resolved_run_id}"
             echo "run_attempt=${resolved_attempt}"
@@ -535,7 +690,7 @@ jobs:
             echo "conclusion=${conclusion}"
             echo "run_url=${run_url}"
             echo "kind=${kind}"
-            echo "trusted_branch=${trusted_branch}"
+            echo "trusted_branch=${TRUSTED_BRANCH}"
             echo "lane=${lane}"
           } >> "$GITHUB_OUTPUT"
 
@@ -546,6 +701,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           RUN_ID: ${{ steps.collect.outputs.run_id }}
+          TRUSTED_BRANCH: ${{ steps.prepare.outputs.trusted_branch }}
         run: |
           set -euo pipefail
           cli="$PWD/dist/tooling/cli/ci-report"
@@ -561,7 +717,12 @@ jobs:
             screenshots_path="$(jq -r '.visual.screenshotsPath // .visual.artifactName // empty' dist/report-config.json)"
             expected_coverage_path="$(jq -r '.visual.expectedCoveragePath // empty' dist/report-config.json)"
             workflows="$(jq -r '.visual.workflows | join(",")' dist/report-config.json)"
-            branch="$(jq -r '.visual.branch // "main"' dist/report-config.json)"
+            configured_branch="$(jq -r '.visual.branch // empty' dist/report-config.json)"
+            if [[ -n "$configured_branch" && "$configured_branch" != "$TRUSTED_BRANCH" ]]; then
+              echo "visual.branch must match trusted_branch ${TRUSTED_BRANCH}; received ${configured_branch}." >&2
+              exit 1
+            fi
+            branch="$TRUSTED_BRANCH"
             max_runs="$(jq -r '.visual.maxRuns // 30' dist/report-config.json)"
             capture_job="$(jq -r '.visual.job // "e2e"' dist/report-config.json)"
             baseline_dir="evidence/baseline-screenshots"
@@ -681,7 +842,8 @@ jobs:
           EXISTING_SITE_RUN_ID: ${{ inputs.existing_site_run_id }}
           KIND: ${{ steps.collect.outputs.kind }}
           SOURCE_EVENT: ${{ steps.collect.outputs.event }}
-          TRUSTED_BRANCH: ${{ steps.collect.outputs.trusted_branch }}
+          TRUSTED_BRANCH: ${{ steps.prepare.outputs.trusted_branch }}
+          CALLER_WORKFLOW_REF: ${{ github.workflow_ref }}
         run: |
           set -euo pipefail
           restore_site="false"
@@ -694,15 +856,28 @@ jobs:
               echo "Site snapshot restore is not allowed for pull request source runs." >&2
               exit 1
             fi
-            existing_run="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${EXISTING_SITE_RUN_ID}")"
-            existing_event="$(jq -r '.event // empty' <<<"$existing_run")"
-            existing_branch="$(jq -r '.head_branch // empty' <<<"$existing_run")"
-            if [[ "$existing_event" == "pull_request" || "$existing_event" == "pull_request_target" ]]; then
-              echo "Refusing to restore a site snapshot produced by a pull request run." >&2
+            if [[ "${CALLER_WORKFLOW_REF:-}" != *"@"* ]]; then
+              echo "Unable to determine caller workflow path for snapshot provenance validation." >&2
               exit 1
             fi
-            if [[ "$existing_branch" != "$TRUSTED_BRANCH" ]]; then
-              echo "Refusing to restore a site snapshot from branch ${existing_branch}; expected ${TRUSTED_BRANCH}." >&2
+            caller_path="${CALLER_WORKFLOW_REF%@*}"
+            caller_path="${caller_path#*/}"
+            caller_path="${caller_path#*/}"
+            if [[ "$caller_path" != .github/workflows/* ]]; then
+              echo "Caller workflow path is invalid: ${caller_path}." >&2
+              exit 1
+            fi
+            existing_run="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${EXISTING_SITE_RUN_ID}")"
+            if ! jq -e --arg repo "$GITHUB_REPOSITORY" --arg branch "$TRUSTED_BRANCH" --arg path "$caller_path" '
+              .repository.full_name == $repo
+              and .head_repository.full_name == $repo
+              and .path == $path
+              and .head_branch == $branch
+              and .status == "completed"
+              and .conclusion == "success"
+              and (.event | IN("push", "schedule", "workflow_dispatch", "workflow_run"))
+            ' <<<"$existing_run" >/dev/null; then
+              echo "Refusing to restore site snapshot: run ${EXISTING_SITE_RUN_ID} is not trusted successful provenance for ${caller_path} on ${TRUSTED_BRANCH}." >&2
               exit 1
             fi
             restore_site="true"
@@ -721,6 +896,10 @@ jobs:
       - name: Validate restored site snapshot
         if: ${{ steps.restore.outputs.restore_site == 'true' }}
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          TRUSTED_BRANCH: ${{ steps.prepare.outputs.trusted_branch }}
         run: |
           set -euo pipefail
           test -f dist/existing-site/index.html
@@ -734,6 +913,29 @@ jobs:
           fi
           if find dist/existing-site ! -type f ! -type d -print -quit | grep -q .; then
             echo "Refusing to restore a snapshot containing non-regular files." >&2
+            exit 1
+          fi
+          test -f dist/existing-site/nightly/meta.json
+          if ! jq -e '.kind == "nightly"' dist/existing-site/nightly/meta.json >/dev/null; then
+            echo "Restored snapshot does not contain a nightly report provenance record." >&2
+            exit 1
+          fi
+          source_run_url="$(jq -r '.runUrl // empty' dist/existing-site/nightly/meta.json)"
+          if [[ ! "$source_run_url" =~ ^https://github\.com/${GITHUB_REPOSITORY}/actions/runs/([1-9][0-9]*)$ ]]; then
+            echo "Restored snapshot source run URL is missing or does not match ${GITHUB_REPOSITORY}." >&2
+            exit 1
+          fi
+          source_run_id="${BASH_REMATCH[1]}"
+          source_run="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${source_run_id}")"
+          if ! jq -e --arg repo "$GITHUB_REPOSITORY" --arg branch "$TRUSTED_BRANCH" '
+            .repository.full_name == $repo
+            and .head_repository.full_name == $repo
+            and .head_branch == $branch
+            and .status == "completed"
+            and .conclusion == "success"
+            and (.event | IN("push", "schedule", "workflow_dispatch"))
+          ' <<<"$source_run" >/dev/null; then
+            echo "Restored snapshot source run ${source_run_id} is not trusted successful provenance on ${TRUSTED_BRANCH}." >&2
             exit 1
           fi
 
@@ -774,6 +976,7 @@ jobs:
           fi
 
       - name: Upload report artifact
+        id: upload-report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.report_artifact_name }}
@@ -782,48 +985,13 @@ jobs:
           retention-days: ${{ inputs.artifact_retention_days }}
 
       - name: Upload assembled site artifact
+        id: upload-site
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.site_artifact_name }}
           path: dist/site/
           if-no-files-found: error
           retention-days: ${{ inputs.artifact_retention_days }}
-
-      - name: Resolve uploaded artifact IDs and URLs
-        id: artifact-metadata
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          REPORT_ARTIFACT_NAME: ${{ inputs.report_artifact_name }}
-          SITE_ARTIFACT_NAME: ${{ inputs.site_artifact_name }}
-        run: |
-          set -euo pipefail
-          report_id=""
-          site_id=""
-          artifacts_json="{}"
-          for attempt in 1 2 3; do
-            artifacts_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100")"
-            report_id="$(jq -r --arg name "$REPORT_ARTIFACT_NAME" '[.artifacts[] | select(.name == $name)] | sort_by(.id) | last | .id // empty' <<<"$artifacts_json")"
-            site_id="$(jq -r --arg name "$SITE_ARTIFACT_NAME" '[.artifacts[] | select(.name == $name)] | sort_by(.id) | last | .id // empty' <<<"$artifacts_json")"
-            if [[ -n "$report_id" && -n "$site_id" ]]; then
-              break
-            fi
-            sleep 1
-          done
-          if [[ ! "$report_id" =~ ^[1-9][0-9]*$ || ! "$site_id" =~ ^[1-9][0-9]*$ ]]; then
-            echo "Unable to resolve uploaded report/site artifact IDs for this workflow run." >&2
-            exit 1
-          fi
-          base_url="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts"
-          {
-            echo "report_artifact_name=${REPORT_ARTIFACT_NAME}"
-            echo "report_artifact_id=${report_id}"
-            echo "report_artifact_url=${base_url}/${report_id}"
-            echo "site_artifact_name=${SITE_ARTIFACT_NAME}"
-            echo "site_artifact_id=${site_id}"
-            echo "site_artifact_url=${base_url}/${site_id}"
-          } >> "$GITHUB_OUTPUT"
 
       - name: Append report summary
         if: always()
@@ -845,14 +1013,15 @@ jobs:
           GATE_STATUS: ${{ steps.build.outputs.gate_status }}
           VISUAL_STATUS: ${{ steps.build.outputs.visual_status }}
           BASELINE_STATUS: ${{ steps.visual.outputs.baseline_status }}
-          REPORT_ARTIFACT_NAME: ${{ steps.artifact-metadata.outputs.report_artifact_name }}
-          REPORT_ARTIFACT_URL: ${{ steps.artifact-metadata.outputs.report_artifact_url }}
-          SITE_ARTIFACT_NAME: ${{ steps.artifact-metadata.outputs.site_artifact_name }}
-          SITE_ARTIFACT_URL: ${{ steps.artifact-metadata.outputs.site_artifact_url }}
+          REPORT_ARTIFACT_NAME: ${{ inputs.report_artifact_name }}
+          REPORT_ARTIFACT_URL: ${{ steps.upload-report.outputs['artifact-url'] }}
+          SITE_ARTIFACT_NAME: ${{ inputs.site_artifact_name }}
+          SITE_ARTIFACT_URL: ${{ steps.upload-site.outputs['artifact-url'] }}
         run: |
           set -euo pipefail
           sanitize() {
-            printf '%s' "$1" | tr -d '\r\n`'
+            local value="$1"
+            printf '%s' "$value" | tr -d '\r\n`'
           }
           run_id="$(sanitize "${RUN_ID:-unknown}")"
           run_attempt="$(sanitize "${RUN_ATTEMPT:-unknown}")"
@@ -880,7 +1049,7 @@ jobs:
               echo "- Tooling: \`${tooling_source}\` pre-release candidate tooling (not a released consumer smoke test)"
             fi
             echo "- Report state: \`${REPORT_STATE:-not-run}\`; dashboard \`${DASHBOARD_STATUS:-unavailable}\`, gate \`${GATE_STATUS:-unknown}\`, visual \`${VISUAL_STATUS:-unknown}\`, baseline \`${BASELINE_STATUS:-not-applicable}\`"
-            if [[ -n "${REPORT_ARTIFACT_NAME:-}" ]]; then
+            if [[ -n "${REPORT_ARTIFACT_URL:-}" ]]; then
               echo "- Report artifact: \`${REPORT_ARTIFACT_NAME}\` — [download](${REPORT_ARTIFACT_URL})"
               echo "- Site artifact: \`${SITE_ARTIFACT_NAME}\` — [download](${SITE_ARTIFACT_URL})"
             else

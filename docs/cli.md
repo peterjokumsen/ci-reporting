@@ -148,9 +148,13 @@ to the current attempt and validated for symlinks, size and destination paths.
 | `--lane` | `""` | Optional reporting lane label. |
 | `--release-tag` | `""` | Optional verified release tag for a released lane. |
 
-Missing or expired optional artifacts are recorded in `artifact-status.json`
-without fabricating evidence. API, provenance, download and untrusted-artifact
-validation failures exit non-zero.
+Configured artifacts are selected by artifact ID within the exact attempt time
+window (`run_started_at` through the next attempt start for historical replays),
+never by name across attempts; ambiguous duplicate artifacts fail closed. Check
+runs must be attributed to the source commit. Missing or expired optional
+artifacts are recorded in `artifact-status.json` without fabricating evidence.
+API, provenance, download and untrusted-artifact validation failures exit
+non-zero.
 
 ### `ci-report dashboard`
 
