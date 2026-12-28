@@ -65,43 +65,43 @@ describe('AppComponent viewer actions', () => {
   it('opens entries, navigates, switches modes and closes the viewer', async () => {
     const { fixture, component, element } = await render();
     component.setViewerMode('overlay');
-    expect(component.viewerMode()).toBe('side-by-side');
+    expect(component.state.viewerMode()).toBe('side-by-side');
 
-    component.openEntry(changed, 'overlay');
+    component.state.openEntry(changed, 'overlay');
     fixture.detectChanges();
-    expect(component.viewerEntry()).toBe(changed);
-    expect(component.viewerMode()).toBe('overlay');
-    expect(component.viewerIndex()).toBe(0);
+    expect(component.state.viewerEntry()).toBe(changed);
+    expect(component.state.viewerMode()).toBe('overlay');
+    expect(component.state.viewerIndex()).toBe(0);
     expect(element.querySelector('[data-testid="lightbox"]')).not.toBeNull();
 
-    component.stepViewer(1);
+    component.state.stepViewer(1);
     fixture.detectChanges();
-    expect(component.viewerEntry()).toBe(added);
-    expect(component.viewerIndex()).toBe(1);
-    component.stepViewer(1);
-    expect(component.viewerEntry()).toBe(changed);
-    component.stepViewer(-1);
-    expect(component.viewerEntry()).toBe(added);
+    expect(component.state.viewerEntry()).toBe(added);
+    expect(component.state.viewerIndex()).toBe(1);
+    component.state.stepViewer(1);
+    expect(component.state.viewerEntry()).toBe(changed);
+    component.state.stepViewer(-1);
+    expect(component.state.viewerEntry()).toBe(added);
 
     component.setViewerMode('diff');
-    expect(component.viewerMode()).toBe('current');
+    expect(component.state.viewerMode()).toBe('current');
     component.setViewerMode('current');
-    expect(component.viewerMode()).toBe('current');
-    expect(component.isModeAvailable(added, 'overlay')).toBe(false);
+    expect(component.state.viewerMode()).toBe('current');
+    expect(component.state.isModeAvailable(added, 'overlay')).toBe(false);
 
     component.reducedMotion.set(true);
-    component.openEntry(changed);
+    component.state.openEntry(changed);
     fixture.detectChanges();
-    expect(component.viewerMode()).toBe('side-by-side');
+    expect(component.state.viewerMode()).toBe('side-by-side');
     component.reducedMotion.set(false);
 
     const trigger = element.querySelector<HTMLButtonElement>('.entry-card button');
     trigger?.focus();
-    component.openEntry(changed);
+    component.state.openEntry(changed);
     fixture.detectChanges();
-    component.closeViewer();
+    component.state.closeViewer();
     fixture.detectChanges();
-    expect(component.viewerEntry()).toBeNull();
+    expect(component.state.viewerEntry()).toBeNull();
     await Promise.resolve();
     expect(element.querySelector('[data-testid="lightbox"]')).toBeNull();
   });
@@ -113,13 +113,13 @@ describe('AppComponent viewer actions', () => {
       summary: summarizeEntries([changed]),
     };
     const { component } = await render(async () => single);
-    component.stepViewer(1);
-    expect(component.viewerEntry()).toBeNull();
+    component.state.stepViewer(1);
+    expect(component.state.viewerEntry()).toBeNull();
     component.setViewerMode('diff');
-    expect(component.viewerMode()).toBe('side-by-side');
-    component.openEntry(changed);
-    component.stepViewer(1);
-    expect(component.viewerEntry()).toBe(changed);
+    expect(component.state.viewerMode()).toBe('side-by-side');
+    component.state.openEntry(changed);
+    component.state.stepViewer(1);
+    expect(component.state.viewerEntry()).toBe(changed);
   });
 
   it('restores screenshot links and modes from the URL with notices', async () => {
@@ -129,8 +129,8 @@ describe('AppComponent viewer actions', () => {
       '/pr/42/?shot=web%2Fconsumer-app%2Fdesktop%2Fready&mode=overlay',
     );
     const { component } = await render();
-    expect(component.viewerEntry()).toBe(changed);
-    expect(component.viewerMode()).toBe('overlay');
+    expect(component.state.viewerEntry()).toBe(changed);
+    expect(component.state.viewerMode()).toBe('overlay');
 
     window.history.replaceState(
       null,
@@ -138,8 +138,8 @@ describe('AppComponent viewer actions', () => {
       '/pr/42/?shot=web%2Fconsumer-app%2Fdesktop%2Fready&mode=diff&status=new',
     );
     const hidden = await render();
-    expect(hidden.component.viewerEntry()).not.toBeNull();
-    expect(hidden.component.urlNotices().join(' ')).toContain('hidden by the active filters');
+    expect(hidden.component.state.viewerEntry()).not.toBeNull();
+    expect(hidden.component.state.urlNotices().join(' ')).toContain('hidden by the active filters');
 
     window.history.replaceState(
       null,
@@ -147,13 +147,13 @@ describe('AppComponent viewer actions', () => {
       '/pr/42/?shot=web%2Fconsumer-app%2Fphone%2Fready&mode=overlay',
     );
     const unavailable = await render();
-    expect(unavailable.component.viewerEntry()).toBe(added);
-    expect(unavailable.component.urlNotices().join(' ')).toContain('unavailable');
+    expect(unavailable.component.state.viewerEntry()).toBe(added);
+    expect(unavailable.component.state.urlNotices().join(' ')).toContain('unavailable');
   });
 
   it('copies screenshot links with clipboard success and fallback', async () => {
     const { component } = await render();
-    component.openEntry(changed, 'overlay');
+    component.state.openEntry(changed, 'overlay');
 
     const writeText = vi.fn().mockResolvedValue(undefined);
     const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
@@ -161,7 +161,7 @@ describe('AppComponent viewer actions', () => {
     try {
       await component.copyScreenshotLink();
       expect(writeText).toHaveBeenCalledTimes(1);
-      expect(component.copyStatus()).toContain('Screenshot link copied');
+      expect(component.state.copyStatus()).toContain('Screenshot link copied');
       const copied = new URL(String(writeText.mock.calls[0][0]));
       expect(copied.searchParams.get('shot')).toBe('web/consumer-app/desktop/ready');
       expect(copied.searchParams.get('mode')).toBe('overlay');
@@ -172,17 +172,17 @@ describe('AppComponent viewer actions', () => {
         delete (navigator as unknown as { clipboard?: unknown }).clipboard;
       }
     }
-    component.viewerEntry.set(null);
+    component.state.viewerEntry.set(null);
     await component.copyScreenshotLink();
-    component.openEntry(changed);
+    component.state.openEntry(changed);
     await component.copyScreenshotLink();
-    expect(component.copyStatus()).toContain('Copy unavailable');
+    expect(component.state.copyStatus()).toContain('Copy unavailable');
   });
 
   it('reports a manifest load error via string rejection', async () => {
     const { component } = await render(async () => {
       throw 'offline';
     });
-    expect(component.error()).toBe('Could not load screenshot manifest.');
+    expect(component.state.error()).toBe('Could not load screenshot manifest.');
   });
 });

@@ -87,12 +87,19 @@ describe('AppComponent filter action integration', () => {
     component.setThemePreference('dark');
     expect(component.themePreference()).toBe('dark');
 
-    for (const field of ['platform', 'app', 'device', 'state', 'theme', 'status'] as const) {
-      component.updateFilter(field, 'value');
-      expect(component.hasActiveFilters()).toBe(true);
-      component.updateFilter(field, '');
+    for (const [field, value] of [
+      ['platform', 'web'],
+      ['app', 'consumer-app'],
+      ['device', 'desktop'],
+      ['state', 'ready'],
+      ['theme', 'dark'],
+      ['status', 'changed'],
+    ] as const) {
+      component.state.updateFilter(field, value);
+      expect(component.state.hasActiveFilters()).toBe(true);
+      component.state.updateFilter(field, 'all');
     }
-    expect(component.filters()).toMatchObject({
+    expect(component.state.filters()).toMatchObject({
       platforms: [],
       apps: [],
       devices: [],
@@ -109,17 +116,17 @@ describe('AppComponent filter action integration', () => {
       ['theme', 'dark'],
       ['status', 'changed'],
     ] as const) {
-      component.toggleFilter(field, value);
-      expect(component.hasActiveFilters()).toBe(true);
-      component.toggleFilter(field, value);
+      component.state.toggleFilter(field, value);
+      expect(component.state.hasActiveFilters()).toBe(true);
+      component.state.toggleFilter(field, value);
     }
-    expect(component.hasActiveFilters()).toBe(false);
+    expect(component.state.hasActiveFilters()).toBe(false);
 
-    component.updateSearch('ready');
-    expect(component.filters().search).toBe('ready');
-    component.updateSearch('ready');
-    component.updateSearch('');
-    expect(component.filters().search).toBe('');
+    component.state.updateSearch('ready');
+    expect(component.state.filters().search).toBe('ready');
+    component.state.updateSearch('ready');
+    component.state.updateSearch('');
+    expect(component.state.filters().search).toBe('');
 
     component.filters.set({
       search: 'x',
@@ -130,8 +137,8 @@ describe('AppComponent filter action integration', () => {
       themes: ['dark'],
       statuses: ['new'],
     });
-    component.removeActiveFilter({ field: 'search', value: 'x', label: 'Search: x' });
-    expect(component.filters().search).toBe('');
+    component.state.removeActiveFilter({ field: 'search', value: 'x', label: 'Search: x' });
+    expect(component.state.filters().search).toBe('');
     for (const [field, value] of [
       ['platform', 'web'],
       ['app', 'consumer-app'],
@@ -140,9 +147,9 @@ describe('AppComponent filter action integration', () => {
       ['theme', 'dark'],
       ['status', 'new'],
     ] as const) {
-      component.removeActiveFilter({ field, value, label: `${field}: ${value}` });
+      component.state.removeActiveFilter({ field, value, label: `${field}: ${value}` });
     }
-    expect(component.filters()).toMatchObject({
+    expect(component.state.filters()).toMatchObject({
       platforms: [],
       apps: [],
       devices: [],
@@ -151,30 +158,30 @@ describe('AppComponent filter action integration', () => {
       statuses: [],
     });
 
-    component.toggleStatusFilter('changed');
-    expect(component.filters().statuses).toEqual(['changed']);
-    component.toggleStatusFilter('changed');
-    expect(component.filters().statuses).toEqual([]);
-    component.toggleStatusFilter('new');
-    component.selectTotalFilter();
-    expect(component.filters().statuses).toEqual([]);
+    component.state.toggleStatusFilter('changed');
+    expect(component.state.filters().statuses).toEqual(['changed']);
+    component.state.toggleStatusFilter('changed');
+    expect(component.state.filters().statuses).toEqual([]);
+    component.state.toggleStatusFilter('new');
+    component.state.selectTotalFilter();
+    expect(component.state.filters().statuses).toEqual([]);
 
     component.updateSort('largest-change');
-    expect(component.sortKey()).toBe('largest-change');
+    expect(component.state.sortKey()).toBe('largest-change');
     component.updateSort('not-a-sort');
-    expect(component.sortKey()).toBe('largest-change');
+    expect(component.state.sortKey()).toBe('largest-change');
     component.updateView('changes');
-    expect(component.reportView()).toBe('changes');
+    expect(component.state.reportView()).toBe('changes');
     component.updateView('not-a-view');
-    expect(component.reportView()).toBe('changes');
+    expect(component.state.reportView()).toBe('changes');
     component.resetFilters();
-    expect(component.filters().search).toBe('');
+    expect(component.state.filters().search).toBe('');
   });
 
   it('restores URL notices, reports load failures and copies filtered links', async () => {
     window.history.replaceState(null, '', '/?status=weird');
     const component = await render();
-    expect(component.urlNotices().length).toBeGreaterThan(0);
+    expect(component.state.urlNotices().length).toBeGreaterThan(0);
 
     const writeText = vi.fn().mockResolvedValue(undefined);
     const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
@@ -182,8 +189,8 @@ describe('AppComponent filter action integration', () => {
     try {
       await component.copyFilteredViewLink();
       expect(writeText).toHaveBeenCalledTimes(1);
-      expect(component.copyStatus()).toContain('View link copied');
-      expect(component.copyFallbackUrl()).toBeNull();
+      expect(component.state.copyStatus()).toContain('View link copied');
+      expect(component.state.copyFallbackUrl()).toBeNull();
     } finally {
       if (originalClipboard) {
         Object.defineProperty(navigator, 'clipboard', originalClipboard);
@@ -192,8 +199,8 @@ describe('AppComponent filter action integration', () => {
       }
     }
     await component.copyFilteredViewLink();
-    expect(component.copyStatus()).toContain('Copy unavailable');
-    expect(component.copyFallbackUrl()).toContain('/');
+    expect(component.state.copyStatus()).toContain('Copy unavailable');
+    expect(component.state.copyFallbackUrl()).toContain('/');
 
     const errorComponent = await render(async () => {
       throw new Error('manifest unavailable');
