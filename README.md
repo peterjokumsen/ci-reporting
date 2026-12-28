@@ -144,6 +144,8 @@ ci-report assemble \
   validation, coverage, SonarCloud and E2E requirements.
 - [Consumer example](examples/consumer-repo/README.md) — complete working
   workflow with artifact handoff and consumer-managed Pages deployment.
+- [Dogfooding guide](docs/dogfooding.md) — how this repository reports its own
+  CI results as a real consumer.
 
 ## Layout
 

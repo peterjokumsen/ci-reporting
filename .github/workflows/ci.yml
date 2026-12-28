@@ -13,13 +13,25 @@ jobs:
           go-version: '1.27'
       - run: go build ./...
       - name: Test with coverage
-        run: go test ./... -covermode=atomic -coverprofile=coverage.out
+        shell: bash
+        run: |
+          set -o pipefail
+          go test ./... -json -covermode=atomic -coverprofile=coverage.out | tee go-test.json
       - run: go tool cover -func=coverage.out
       - run: go vet ./...
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
         with:
           name: go-coverage
           path: coverage.out
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: go-test-results
+          path: go-test.json
+          if-no-files-found: warn
+          retention-days: 14
 
   go-format:
     runs-on: ubuntu-latest
@@ -61,9 +73,18 @@ jobs:
         working-directory: web
         run: pnpm build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
         with:
           name: web-coverage
           path: coverage-web.info
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: web-test-results
+          path: web/unit-test-results.json
+          if-no-files-found: warn
+          retention-days: 14
 
   sonar:
     runs-on: ubuntu-latest
@@ -124,6 +145,13 @@ jobs:
       - name: Run report pipeline end-to-end test
         working-directory: e2e
         run: pnpm test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: e2e-results
+          path: e2e/test-results/e2e-results.json
+          if-no-files-found: warn
+          retention-days: 14
 
   ci-success:
     name: ci-success

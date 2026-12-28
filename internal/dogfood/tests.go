@@ -1,0 +1,369 @@
+package dogfood
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+)
+
+type testCounts struct {
+	total   int
+	passed  int
+	failed  int
+	skipped int
+}
+
+func (counts testCounts) record(id, label, platform, producer string, status string, reason *string) TestRecord {
+	record := TestRecord{
+		ID:       id,
+		Label:    label,
+		Platform: platform,
+		Producer: producer,
+		Status:   status,
+		Reason:   reason,
+	}
+	if counts.total > 0 {
+		record.Total = intPtr(counts.total)
+		record.Passed = intPtr(counts.passed)
+		record.Failed = intPtr(counts.failed)
+		record.Skipped = intPtr(counts.skipped)
+	}
+	return record
+}
+
+func (builder *dashboardBuilder) buildTests() []TestRecord {
+	return []TestRecord{
+		builder.goTests(),
+		builder.webTests(),
+		builder.e2eTests(),
+	}
+}
+
+func (builder *dashboardBuilder) jobStatus(name string) (string, *string) {
+	job, found := builder.evidence.findJob(name)
+	if !found {
+		reason := "job record unavailable for this run attempt"
+		if !builder.evidence.HasJobs {
+			reason = "job evidence unavailable for this run attempt"
+		}
+		return "unknown", &reason
+	}
+	status := normalizeJobStatus(job)
+	if status == "success" {
+		return status, nil
+	}
+	return status, jobReason(job, status)
+}
+
+func missingTestRecord(id, label, platform, producer string, jobStatus string, jobReason *string, missingFile bool) TestRecord {
+	record := TestRecord{
+		ID: id, Label: label, Platform: platform, Producer: producer,
+		Status: jobStatus,
+		Reason: jobReason,
+	}
+	switch jobStatus {
+	case "skipped":
+		record.Status = "skipped"
+		record.Reason = stringPtr("test job was skipped, so no test evidence exists")
+	case "cancelled":
+		record.Status = "cancelled"
+		record.Reason = stringPtr("test job was cancelled before test evidence was available")
+	case "success":
+		record.Status = "unavailable"
+		record.Reason = stringPtr("test job succeeded but its machine-readable result artifact is missing")
+		missingFile = true
+	case "failure":
+		record.Status = "failed"
+		if missingFile {
+			record.Reason = stringPtr("test job failed without publishing machine-readable test results")
+		}
+	}
+	if missingFile && jobStatus == "failure" {
+		record.Reason = stringPtr("test job failed and machine-readable test results are unavailable")
+	}
+	return record
+}
+
+func (builder *dashboardBuilder) goTests() TestRecord {
+	const id, label, platform, producer = "go-unit", "Go unit tests", "go", "build"
+	jobStatus, jobReason := builder.jobStatus("build")
+	if jobStatus == "skipped" || jobStatus == "cancelled" {
+		return missingTestRecord(id, label, platform, producer, jobStatus, jobReason, true)
+	}
+	path := builder.evidence.file("go-test.json")
+	counts, status, reason, err := parseGoTestJSON(path)
+	if err != nil {
+		builder.addDiagnostic("warning", "invalid-go-test-results", "Go test JSON evidence could not be parsed: "+err.Error(), stringPtr("build"), nil)
+		return missingTestRecord(id, label, platform, producer, jobStatus, jobReason, true)
+	}
+	if status == "" {
+		return missingTestRecord(id, label, platform, producer, jobStatus, jobReason, true)
+	}
+	if jobStatus == "failure" && status == "passed" {
+		status = "failed"
+		reason = stringPtr("Go job failed despite all parsed tests passing")
+	}
+	if status == "failed" {
+		builder.addDiagnostic("error", "go-tests-failed", "Go unit tests reported failing tests.", stringPtr("build"), nil)
+	} else if status != "passed" {
+		builder.addDiagnostic("warning", "go-tests-"+status, "Go unit test evidence is incomplete.", stringPtr("build"), nil)
+	}
+	return counts.record(id, label, platform, producer, status, reason)
+}
+
+func parseGoTestJSON(path string) (testCounts, string, *string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return testCounts{}, "", nil, nil
+		}
+		return testCounts{}, "", nil, err
+	}
+	defer file.Close()
+	type result struct {
+		action string
+		failed bool
+	}
+	results := map[string]*result{}
+	packageFailed := false
+	lineCount := 0
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var event struct {
+			Action  string `json:"Action"`
+			Package string `json:"Package"`
+			Test    string `json:"Test"`
+		}
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			return testCounts{}, "", nil, fmt.Errorf("line %d: %w", lineCount+1, err)
+		}
+		lineCount++
+		if event.Test == "" {
+			if event.Action == "fail" {
+				packageFailed = true
+			}
+			continue
+		}
+		if strings.Contains(event.Test, "/") {
+			continue
+		}
+		key := event.Package + "\x00" + event.Test
+		switch event.Action {
+		case "pass", "fail", "skip":
+			current := results[key]
+			if current == nil {
+				current = &result{}
+				results[key] = current
+			}
+			current.action = event.Action
+			if event.Action == "fail" {
+				current.failed = true
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return testCounts{}, "", nil, err
+	}
+	if len(results) == 0 {
+		if packageFailed {
+			reason := "Go test packages failed before emitting individual test results"
+			return testCounts{}, "failed", &reason, nil
+		}
+		return testCounts{}, "", nil, nil
+	}
+	var counts testCounts
+	for _, item := range results {
+		counts.total++
+		switch {
+		case item.failed || item.action == "fail":
+			counts.failed++
+		case item.action == "skip":
+			counts.skipped++
+		default:
+			counts.passed++
+		}
+	}
+	if counts.failed > 0 || packageFailed {
+		reason := fmt.Sprintf("%d Go test(s) failed.", counts.failed)
+		if counts.failed == 0 {
+			reason = "Go test package failed."
+		}
+		return counts, "failed", &reason, nil
+	}
+	return counts, "passed", nil, nil
+}
+
+type vitestJSON struct {
+	Total   int `json:"numTotalTests"`
+	Passed  int `json:"numPassedTests"`
+	Failed  int `json:"numFailedTests"`
+	Pending int `json:"numPendingTests"`
+	Todo    int `json:"numTodoTests"`
+}
+
+func (builder *dashboardBuilder) webTests() TestRecord {
+	const id, label, platform, producer = "web-unit", "Angular viewer unit tests", "node", "web"
+	jobStatus, jobReason := builder.jobStatus("web")
+	if jobStatus == "skipped" || jobStatus == "cancelled" {
+		return missingTestRecord(id, label, platform, producer, jobStatus, jobReason, true)
+	}
+	path := builder.evidence.file("web-test.json")
+	var report vitestJSON
+	found, err := readOptionalJSON(path, &report)
+	if err != nil {
+		builder.addDiagnostic("warning", "invalid-web-test-results", "Angular test JSON evidence could not be parsed: "+err.Error(), stringPtr("web"), nil)
+		return missingTestRecord(id, label, platform, producer, jobStatus, jobReason, true)
+	}
+	if !found || report.Total == 0 {
+		if found && report.Total == 0 && report.Failed == 0 {
+			builder.addDiagnostic("warning", "empty-web-test-results", "Angular test JSON evidence contained no tests.", stringPtr("web"), nil)
+		}
+		return missingTestRecord(id, label, platform, producer, jobStatus, jobReason, true)
+	}
+	counts := testCounts{total: report.Total, passed: report.Passed, failed: report.Failed, skipped: report.Pending + report.Todo}
+	status := "passed"
+	var reason *string
+	if report.Failed > 0 {
+		status = "failed"
+		reason = stringPtr(fmt.Sprintf("%d Angular test(s) failed.", report.Failed))
+		builder.addDiagnostic("error", "web-tests-failed", "Angular viewer unit tests reported failing tests.", stringPtr("web"), nil)
+	} else if jobStatus == "failure" {
+		status = "failed"
+		reason = stringPtr("Angular test job failed despite all parsed tests passing")
+	} else if jobStatus != "success" && jobStatus != "unknown" {
+		status = jobStatus
+		reason = jobReason
+	}
+	return counts.record(id, label, platform, producer, status, reason)
+}
+
+type playwrightReport struct {
+	Stats struct {
+		Expected   int `json:"expected"`
+		Unexpected int `json:"unexpected"`
+		Flaky      int `json:"flaky"`
+		Skipped    int `json:"skipped"`
+	} `json:"stats"`
+	Suites []playwrightSuite `json:"suites"`
+}
+
+type playwrightSuite struct {
+	Title  string            `json:"title"`
+	Specs  []playwrightSpec  `json:"specs"`
+	Suites []playwrightSuite `json:"suites"`
+}
+
+type playwrightSpec struct {
+	Title string           `json:"title"`
+	Tests []playwrightTest `json:"tests"`
+}
+
+type playwrightTest struct {
+	Status  string `json:"status"`
+	Results []struct {
+		Status string `json:"status"`
+	} `json:"results"`
+}
+
+func (builder *dashboardBuilder) e2eTests() TestRecord {
+	const id, label, platform, producer = "e2e-report-pipeline", "Report pipeline end-to-end test", "browser", "e2e"
+	jobStatus, jobReason := builder.jobStatus("e2e")
+	if jobStatus == "skipped" || jobStatus == "cancelled" {
+		return missingTestRecord(id, label, platform, producer, jobStatus, jobReason, true)
+	}
+	path := builder.evidence.file("e2e-results.json")
+	var report playwrightReport
+	found, err := readOptionalJSON(path, &report)
+	if err != nil {
+		builder.addDiagnostic("warning", "invalid-e2e-results", "Playwright JSON evidence could not be parsed: "+err.Error(), stringPtr("e2e"), nil)
+		return missingTestRecord(id, label, platform, producer, jobStatus, jobReason, true)
+	}
+	if !found {
+		return missingTestRecord(id, label, platform, producer, jobStatus, jobReason, true)
+	}
+	counts := playwrightCounts(&report)
+	if counts.total == 0 {
+		builder.addDiagnostic("warning", "empty-e2e-results", "Playwright JSON evidence contained no tests.", stringPtr("e2e"), nil)
+		return missingTestRecord(id, label, platform, producer, jobStatus, jobReason, true)
+	}
+	status := "passed"
+	var reason *string
+	if counts.failed > 0 {
+		status = "failed"
+		reason = stringPtr(fmt.Sprintf("%d end-to-end test(s) failed.", counts.failed))
+		builder.addDiagnostic("error", "e2e-tests-failed", "Playwright end-to-end tests reported failures.", stringPtr("e2e"), nil)
+	} else if jobStatus == "failure" {
+		status = "failed"
+		reason = stringPtr("End-to-end job failed despite all parsed tests passing")
+	} else if jobStatus != "success" && jobStatus != "unknown" {
+		status = jobStatus
+		reason = jobReason
+	}
+	return counts.record(id, label, platform, producer, status, reason)
+}
+
+func playwrightCounts(report *playwrightReport) testCounts {
+	var counts testCounts
+	var walk func([]playwrightSuite)
+	walk = func(suites []playwrightSuite) {
+		for _, suite := range suites {
+			for _, spec := range suite.Specs {
+				for _, test := range spec.Tests {
+					counts.total++
+					outcome := playwrightOutcome(test)
+					switch outcome {
+					case "passed":
+						counts.passed++
+					case "skipped":
+						counts.skipped++
+					default:
+						counts.failed++
+					}
+				}
+			}
+			walk(suite.Suites)
+		}
+	}
+	walk(report.Suites)
+	if counts.total == 0 {
+		stats := report.Stats
+		if stats.Expected+stats.Unexpected+stats.Flaky+stats.Skipped > 0 {
+			counts.total = stats.Expected + stats.Unexpected + stats.Flaky + stats.Skipped
+			counts.passed = stats.Expected + stats.Flaky
+			counts.failed = stats.Unexpected
+			counts.skipped = stats.Skipped
+		}
+	}
+	return counts
+}
+
+func playwrightOutcome(test playwrightTest) string {
+	if len(test.Results) > 0 {
+		status := strings.ToLower(strings.TrimSpace(test.Results[len(test.Results)-1].Status))
+		switch status {
+		case "passed", "expected":
+			return "passed"
+		case "skipped":
+			return "skipped"
+		case "failed", "timedout", "interrupted", "unexpected":
+			return "failed"
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(test.Status)) {
+	case "expected", "flaky":
+		return "passed"
+	case "skipped":
+		return "skipped"
+	case "unexpected":
+		return "failed"
+	default:
+		return "failed"
+	}
+}
