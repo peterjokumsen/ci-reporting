@@ -22,12 +22,12 @@ func dashboardDocument(title, sha, conclusion, status string) map[string]any {
 		"schemaVersion":   1,
 		"kind":            DashboardKind,
 		"generatedAt":     "2026-12-25T10:00:00Z",
-		"repository":      "peterjokumsen/memorywell",
+		"repository":      "example-org/example-app",
 		"status":          status,
 		"reportingStatus": "complete",
 		"noAffected":      false,
 		"run": map[string]any{
-			"id": 100, "attempt": 2, "url": "https://github.com/peterjokumsen/memorywell/actions/runs/100",
+			"id": 100, "attempt": 2, "url": "https://github.com/example-org/example-app/actions/runs/100",
 			"event": "pull_request", "workflow": "ci", "status": "completed",
 			"conclusion": conclusion, "title": title, "elapsedSeconds": 12.5,
 		},
@@ -44,14 +44,12 @@ func dashboardDocument(title, sha, conclusion, status string) map[string]any {
 				"status": "planned", "planStatus": "planned", "targets": []string{"build"}, "taskCount": 1,
 				"affectedProjects": []string{"web-dashboard"}, "affectedProjectCount": 1,
 				"affectedProjectsKnown": true, "affectedProjectsTruncated": false,
-				"e2eWebStatus": "applicable", "e2eBffStatus": "not-applicable-no-tasks",
 			},
 			"cumulative": map[string]any{
 				"mode": "affected", "base": strings.Repeat("a", 40), "head": sha, "reason": "pr-cumulative",
 				"status": "planned", "planStatus": "planned", "targets": []string{"test:coverage"}, "taskCount": 1,
 				"affectedProjects": []string{"web-dashboard"}, "affectedProjectCount": 1,
 				"affectedProjectsKnown": true, "affectedProjectsTruncated": false,
-				"e2eWebStatus": nil, "e2eBffStatus": nil,
 			},
 			"overlap": map[string]any{
 				"available": true, "overlapProjectCount": 1, "cumulativeOnlyProjectCount": 0,
@@ -116,7 +114,7 @@ func TestAssembleSitePublishesDashboardOnlyReportAndLandingMetadata(t *testing.T
 		Output:    output,
 		Kind:      "pr",
 		PRNumber:  9,
-		RunURL:    "https://github.com/peterjokumsen/memorywell/actions/runs/100",
+		RunURL:    "https://github.com/example-org/example-app/actions/runs/100",
 		UpdatedAt: time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC),
 	}); err != nil {
 		t.Fatal(err)

@@ -67,8 +67,6 @@ export interface DashboardScopeSide {
   affectedProjectCount: number | null;
   affectedProjectsKnown: boolean;
   affectedProjectsTruncated: boolean;
-  e2eWebStatus: string | null;
-  e2eBffStatus: string | null;
 }
 
 export interface DashboardScopeOverlap {
@@ -507,8 +505,6 @@ function validateScopeSide(value: unknown, path: string, errors: string[]): Dash
     affectedProjectCount: null,
     affectedProjectsKnown: false,
     affectedProjectsTruncated: false,
-    e2eWebStatus: null,
-    e2eBffStatus: null,
   };
   if (!isRecord(value)) {
     errors.push(`${path} must be an object`);
@@ -527,8 +523,6 @@ function validateScopeSide(value: unknown, path: string, errors: string[]): Dash
     'affectedProjectCount',
     'affectedProjectsKnown',
     'affectedProjectsTruncated',
-    'e2eWebStatus',
-    'e2eBffStatus',
   ] as const;
   if (!requireKeys(value, required, path, errors)) return fallback;
   for (const key of ['mode', 'base', 'head', 'reason', 'status', 'planStatus'] as const) {
@@ -553,8 +547,6 @@ function validateScopeSide(value: unknown, path: string, errors: string[]): Dash
   for (const key of ['affectedProjectsKnown', 'affectedProjectsTruncated'] as const) {
     if (typeof value[key] !== 'boolean') errors.push(`${path}.${key} must be boolean`);
   }
-  checkNullableString(value['e2eWebStatus'], `${path}.e2eWebStatus`, errors, 100);
-  checkNullableString(value['e2eBffStatus'], `${path}.e2eBffStatus`, errors, 100);
   return value as unknown as DashboardScopeSide;
 }
 

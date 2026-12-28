@@ -121,6 +121,22 @@ describe('dashboard report contract', () => {
     }
   });
 
+  it('does not require consumer-specific e2e fields in scope sides', () => {
+    expect('e2eWebStatus' in GREEN_DASHBOARD_FIXTURE.scope.incremental).toBe(false);
+    expect('e2eBffStatus' in GREEN_DASHBOARD_FIXTURE.scope.incremental).toBe(false);
+
+    const withConsumerField = makeDashboardFixture({
+      scope: {
+        incremental: { consumerE2eStatus: 'synthetic-consumer-status' },
+      },
+    });
+    const result = validateDashboardReport(withConsumerField);
+    expect(result.valid, result.errors.join('; ')).toBe(true);
+    expect(
+      (result.report?.scope.incremental as unknown as Record<string, unknown>)['consumerE2eStatus'],
+    ).toBe('synthetic-consumer-status');
+  });
+
   it('pins the versioned public contract identity', () => {
     expect(GREEN_DASHBOARD_FIXTURE.schemaVersion).toBe(DASHBOARD_SCHEMA_VERSION);
     expect(GREEN_DASHBOARD_FIXTURE.kind).toBe(DASHBOARD_KIND);

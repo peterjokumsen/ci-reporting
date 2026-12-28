@@ -34,7 +34,7 @@ describe('report provenance overview', () => {
       manifest({
         current: {
           runId: 123,
-          runUrl: 'https://github.com/peterjokumsen/memorywell/actions/runs/123',
+          runUrl: 'https://github.com/example-org/example-app/actions/runs/123',
           commit: 'abc1234',
           branch: 'main',
           pullRequest: 42,

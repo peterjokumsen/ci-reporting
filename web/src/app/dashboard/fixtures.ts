@@ -9,14 +9,14 @@ function dashboardBase(): DashboardReport {
     schemaVersion: DASHBOARD_SCHEMA_VERSION,
     kind: DASHBOARD_KIND,
     generatedAt: '2026-12-25T10:00:00Z',
-    repository: 'peterjokumsen/memorywell',
+    repository: 'example-org/example-app',
     status: 'success',
     reportingStatus: 'complete',
     noAffected: false,
     run: {
       id: 51279026798,
       attempt: 1,
-      url: 'https://github.com/peterjokumsen/memorywell/actions/runs/51279026798',
+      url: 'https://github.com/example-org/example-app/actions/runs/51279026798',
       event: 'pull_request',
       workflow: 'ci',
       status: 'completed',
@@ -26,7 +26,7 @@ function dashboardBase(): DashboardReport {
     },
     candidate: {
       sha: SHA,
-      ref: 'feat/349-ci-dashboard',
+      ref: 'feature/dashboard-report',
       baseRef: 'main',
       baseSha: BASE,
       pullRequest: 343,
@@ -53,8 +53,6 @@ function dashboardBase(): DashboardReport {
         affectedProjectCount: 3,
         affectedProjectsKnown: true,
         affectedProjectsTruncated: false,
-        e2eWebStatus: 'applicable',
-        e2eBffStatus: 'not-applicable',
       },
       cumulative: {
         mode: 'affected',
@@ -69,8 +67,6 @@ function dashboardBase(): DashboardReport {
         affectedProjectCount: 3,
         affectedProjectsKnown: true,
         affectedProjectsTruncated: false,
-        e2eWebStatus: null,
-        e2eBffStatus: null,
       },
       overlap: {
         available: true,
@@ -370,10 +366,10 @@ function dashboardBase(): DashboardReport {
       status: 'success',
       gateStatus: 'OK',
       analysisId: '0fa6ac27-2d3d-4701-9b60-93b69d2164b9',
-      projectKey: 'peterjokumsen_memorywell',
+      projectKey: 'example-org_example-app',
       reason: null,
       dashboardUrl:
-        'https://sonarcloud.io/dashboard?id=peterjokumsen_memorywell&analysisId=0fa6ac27-2d3d-4701-9b60-93b69d2164b9',
+        'https://sonarcloud.io/dashboard?id=example-org_example-app&analysisId=0fa6ac27-2d3d-4701-9b60-93b69d2164b9',
     },
     visual: {
       status: 'compared',
@@ -385,7 +381,7 @@ function dashboardBase(): DashboardReport {
         reason: null,
         provenance: {
           runId: 100,
-          runUrl: 'https://github.com/peterjokumsen/memorywell/actions/runs/100',
+          runUrl: 'https://github.com/example-org/example-app/actions/runs/100',
           commit: '86217e874ad6932c3656b8d6ba2f372d2d760d5b',
           branch: 'main',
           pullRequest: null,
@@ -415,14 +411,14 @@ function dashboardBase(): DashboardReport {
           name: 'E2E (web)',
           conclusion: 'success',
           durationSeconds: 356,
-          url: 'https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158401862453',
+          url: 'https://github.com/example-org/example-app/actions/runs/51279026798/job/158401862453',
         },
         {
           id: 158401862566,
           name: 'Validate workspace',
           conclusion: 'success',
           durationSeconds: 301,
-          url: 'https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158401862566',
+          url: 'https://github.com/example-org/example-app/actions/runs/51279026798/job/158401862566',
         },
       ],
     },
@@ -430,17 +426,17 @@ function dashboardBase(): DashboardReport {
     links: [
       {
         label: 'Workflow run',
-        url: 'https://github.com/peterjokumsen/memorywell/actions/runs/51279026798',
+        url: 'https://github.com/example-org/example-app/actions/runs/51279026798',
         kind: 'run',
       },
       {
         label: 'Screenshot gallery',
-        url: 'https://peterjokumsen.github.io/memorywell/pr/343/',
+        url: 'https://example-org.github.io/example-app/pr/343/',
         kind: 'pages',
       },
       {
         label: 'SonarCloud dashboard',
-        url: 'https://sonarcloud.io/dashboard?id=peterjokumsen_memorywell&analysisId=0fa6ac27-2d3d-4701-9b60-93b69d2164b9',
+        url: 'https://sonarcloud.io/dashboard?id=example-org_example-app&analysisId=0fa6ac27-2d3d-4701-9b60-93b69d2164b9',
         kind: 'check',
       },
     ],
@@ -632,12 +628,12 @@ export const NO_SCREENSHOT_DASHBOARD_FIXTURE = makeDashboardFixture({
   links: [
     {
       label: 'Workflow run',
-      url: 'https://github.com/peterjokumsen/memorywell/actions/runs/51279026798',
+      url: 'https://github.com/example-org/example-app/actions/runs/51279026798',
       kind: 'run',
     },
     {
       label: 'CI dashboard',
-      url: 'https://peterjokumsen.github.io/memorywell/pr/455/',
+      url: 'https://example-org.github.io/example-app/pr/455/',
       kind: 'pages',
     },
   ],
