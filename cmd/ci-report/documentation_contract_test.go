@@ -119,6 +119,11 @@ func TestDocumentationCoversCLIAndWorkflowBehavior(t *testing.T) {
 		"expected-coverage.json",
 	)
 
+	legacyTokens := []string{
+		"memory" + "well",
+		"mem" + "well",
+		"apps/" + "ci-dashboard",
+	}
 	for relative, content := range map[string]string{
 		"README.md":                        readme,
 		"docs/cli.md":                      cliDoc,
@@ -130,12 +135,13 @@ func TestDocumentationCoversCLIAndWorkflowBehavior(t *testing.T) {
 		"CONTRIBUTING.md":                  readContractFile(t, root, "CONTRIBUTING.md"),
 		"examples/consumer-repo/README.md": exampleReadme,
 	} {
-		if strings.Contains(strings.ToLower(content), "memorywell") ||
-			strings.Contains(strings.ToLower(content), "memwell") ||
-			strings.Contains(content, "apps/ci-dashboard") {
-			t.Errorf("%s contains removed repository-specific assumptions", relative)
+		lower := strings.ToLower(content)
+		for _, token := range legacyTokens {
+			if strings.Contains(lower, token) {
+				t.Errorf("%s contains removed repository-specific assumptions", relative)
+			}
 		}
-		if strings.Contains(content, "@latest") {
+		if strings.Contains(content, "@"+"latest") {
 			t.Errorf("%s contains a floating latest reference", relative)
 		}
 	}

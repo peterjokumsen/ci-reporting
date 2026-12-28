@@ -26,7 +26,7 @@ Guidance for AI agents and contributors working in `peterjokumsen/ci-reporting`.
   `version.json`, manifest schema); never use floating latest references in
   workflows or documentation.
 - Publishing workflow assembly is artifact-based; deployment remains
-  consumer-managed (no `publish_pages`/Pages deployment inside the reusable
+  consumer-managed (no Pages deployment input or deployment inside the reusable
   workflow).
 - Update docs when CLI flags, workflow inputs/outputs or report contracts change
   (`README.md`, `docs/cli.md`, `docs/workflows.md`, `docs/release.md`,
