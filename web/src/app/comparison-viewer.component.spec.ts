@@ -397,7 +397,7 @@ describe('ComparisonViewerComponent', () => {
 
     component.onImageError(changed, 'previous');
     fixture.detectChanges();
-    expect(dialog.textContent).toContain('Previous image unavailable');
+    expect(dialog.textContent).toContain('Baseline image unavailable');
 
     expect(component.isImageFailed(changed, 'previous')).toBe(true);
     component.onImageLoad(changed, 'previous', {

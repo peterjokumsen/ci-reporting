@@ -319,7 +319,7 @@ describe('AppComponent viewer', () => {
     expect(viewer(element).textContent).toContain('800×1200px');
     viewerComponent(fixture).onImageError(changed, 'previous');
     fixture.detectChanges();
-    expect(viewer(element).textContent).toContain('Previous image unavailable');
+    expect(viewer(element).textContent).toContain('Baseline image unavailable');
   });
 
   it('toggles user-controlled blink and respects reduced motion', async () => {
@@ -1117,7 +1117,7 @@ describe('AppComponent viewer', () => {
     fixture.detectChanges();
     viewerComponent(fixture).onImageError(longEntry, 'previous');
     fixture.detectChanges();
-    expect(viewer(element).textContent).toContain('Previous image unavailable');
+    expect(viewer(element).textContent).toContain('Baseline image unavailable');
     expect(viewer(element).querySelector('.image-fallback')).not.toBeNull();
   });
 

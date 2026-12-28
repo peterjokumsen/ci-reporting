@@ -441,9 +441,11 @@ type ReportMeta struct {
 	GeneratedAt    string  `json:"generatedAt,omitempty"`
 	Title          string  `json:"title,omitempty"`
 	CandidateSha   string  `json:"candidateSha,omitempty"`
+	CandidateRef   string  `json:"candidateRef,omitempty"`
 	Conclusion     string  `json:"conclusion,omitempty"`
 	Status         string  `json:"status,omitempty"`
 	RunAttempt     int     `json:"runAttempt,omitempty"`
+	RunID          int64   `json:"runId,omitempty"`
 	RunURL         string  `json:"runUrl,omitempty"`
 	HasScreenshots bool    `json:"hasScreenshots,omitempty"`
 	Summary        Summary `json:"summary"`
@@ -496,11 +498,20 @@ func loadReportMeta(reportDir string) ReportMeta {
 	if err == nil {
 		var meta ReportMeta
 		if json.Unmarshal(data, &meta) == nil {
-			// Older snapshots predate repository metadata in meta.json; keep
+			// Older snapshots predate repository/run metadata in meta.json; keep
 			// reading authoritative dashboard.json so identity stays available.
-			if meta.Repository == "" {
-				if dashboard, _, dashboardErr := loadDashboardMeta(reportDir); dashboardErr == nil && dashboard != nil {
+			if dashboard, _, dashboardErr := loadDashboardMeta(reportDir); dashboardErr == nil && dashboard != nil {
+				if meta.Repository == "" {
 					meta.Repository = dashboard.Repository
+				}
+				if meta.CandidateRef == "" {
+					meta.CandidateRef = dashboard.CandidateRef
+				}
+				if meta.RunID == 0 {
+					meta.RunID = dashboard.RunID
+				}
+				if meta.RunURL == "" {
+					meta.RunURL = dashboard.RunURL
 				}
 			}
 			return meta

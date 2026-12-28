@@ -198,6 +198,20 @@ overall group coverage. Missing, partial or non-applicable evidence renders
 neutral unavailable/N/A states instead of inferred zero or success values.
 Actions link to the check matrix, Tests & quality and screenshot changes.
 
+## Metadata readability and progressive disclosure
+
+Candidate and baseline commits render as shortened IDs with an accessible
+`Full SHA` disclosure containing the exact, selectable commit ID. Timestamps
+display readable UTC text (`Dec 28, 2026, 17:47 UTC`) with the exact original
+ISO value preserved in `<time datetime>`, `title` and an `Exact UTC` disclosure.
+Baseline/current provenance layouts stay compact; secondary technical detail
+(run state, scope bases and report status details) lives behind native
+`<details>` disclosures while gate/baseline warnings remain visible. Report
+links are grouped into workflow/checks, reports/artifacts and
+analysis/documentation groups. Comparison views consistently use Baseline and
+Current labels, and copied-link mutability warnings use one concise shared
+notice component.
+
 ## Shared theme and compatibility
 
 - Theme preference is stored under

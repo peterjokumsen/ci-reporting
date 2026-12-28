@@ -159,20 +159,20 @@
         @case ('side-by-side') {
           <div class="viewer-compare-grid">
             <figure class="viewer-figure">
-              <figcaption>Previous</figcaption>
+              <figcaption>Baseline</figcaption>
               @if (current.images.previous && !isImageFailed(current, 'previous')) {
                 <img
                   class="viewer-image"
                   [class.viewer-image--actual]="actualSize()"
                   [style.transform]="viewerTransform()"
                   [src]="current.images.previous"
-                  [alt]="'Previous screenshot of ' + current.app + ' ' + current.state"
+                  [alt]="'Baseline screenshot of ' + current.app + ' ' + current.state"
                   draggable="false"
                   (load)="onImageLoad(current, 'previous', $event)"
                   (error)="onImageError(current, 'previous')"
                 />
               } @else {
-                <p class="image-fallback">Previous image unavailable</p>
+                <p class="image-fallback">Baseline image unavailable</p>
               }
             </figure>
             <figure class="viewer-figure">
@@ -330,9 +330,6 @@
         Copy manually: <code>{{ fallbackUrl }}</code>
       </p>
     }
-    <p class="url-mutability-note">
-      <strong>Latest report link — mutable:</strong> this link tracks the latest published report
-      and is not an immutable historical snapshot. Current run context: {{ runContextLabel() }}.
-    </p>
+    <ci-mutable-link-notice [runContextLabel]="runContextLabel()" />
   </div>
 </dialog>

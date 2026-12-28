@@ -145,3 +145,22 @@ describe('DashboardQualityComponent', () => {
     expect(element.textContent).toContain('Main Sonar runs separately');
   });
 });
+
+describe('DashboardQualityComponent metadata readability', () => {
+  it('renders compact baseline provenance with readable timestamps, short SHA disclosure and grouped links', async () => {
+    const fixture = await renderQuality();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('.visual-card code.commit-short')?.textContent).toContain(
+      '86217e874ad6',
+    );
+    expect(element.querySelector('.visual-card details.commit-details code')?.textContent?.trim()).toBe(
+      '86217e874ad6932c3656b8d6ba2f372d2d760d5b',
+    );
+    expect(element.querySelector('time[datetime="2026-12-22T09:44:15Z"]')?.textContent).toContain(
+      'Dec 22, 2026, 09:44 UTC',
+    );
+    expect(element.querySelector('[data-link-group="workflow"]')?.textContent).toContain(
+      'SonarCloud dashboard',
+    );
+  });
+});
