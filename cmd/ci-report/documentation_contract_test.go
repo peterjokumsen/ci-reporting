@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/peterjokumsen/ci-reporting/internal/reporting"
 )
 
 func TestDocumentationCoversCLIAndWorkflowBehavior(t *testing.T) {
@@ -151,8 +153,10 @@ func TestExampleConsumerFilesArePresentAndIndependent(t *testing.T) {
 	root := repoRoot(t)
 	for _, relative := range []string{
 		"examples/consumer-repo/.github/workflows/ci-report.yml",
+		"examples/consumer-repo/.github/workflows/minimal-report.yml",
 		"examples/consumer-repo/.github/ci-report/expected-coverage.json",
 		"examples/consumer-repo/.github/ci-report/dashboard.json",
+		"examples/consumer-repo/.github/ci-report/report-config.json",
 		"examples/consumer-repo/scripts/generate-example-screenshots.sh",
 		"examples/consumer-repo/README.md",
 	} {
@@ -160,4 +164,61 @@ func TestExampleConsumerFilesArePresentAndIndependent(t *testing.T) {
 			t.Errorf("example consumer file missing: %s: %v", relative, err)
 		}
 	}
+}
+
+func TestMinimalConsumerExampleAndProgressiveConfig(t *testing.T) {
+	root := repoRoot(t)
+	minimal := readContractFile(t, root, "examples/consumer-repo/.github/workflows/minimal-report.yml")
+	requireText(t, "minimal example workflow", minimal,
+		"on:",
+		"workflow_run:",
+		"workflows: [ci]",
+		"types: [completed]",
+		"permissions:\n      contents: read\n      actions: read\n      checks: read",
+		"uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.3.0",
+	)
+	rejectText(t, "minimal example workflow", minimal,
+		"@latest",
+		"actions/checkout",
+		"scripts/",
+		"secrets.",
+		"pages: write",
+		"id-token: write",
+	)
+
+	configText := readContractFile(t, root, "examples/consumer-repo/.github/ci-report/report-config.json")
+	config, err := reporting.ParseConfig([]byte(configText))
+	if err != nil {
+		t.Fatalf("example report-config.json is invalid: %v", err)
+	}
+	if len(config.Artifacts) == 0 || len(config.Tests) == 0 || len(config.Coverage) == 0 || config.Sonar == nil || config.Visual == nil || len(config.Extension) == 0 {
+		t.Fatalf("example report config should demonstrate progressive features: %+v", config)
+	}
+
+	exampleReadme := readContractFile(t, root, "examples/consumer-repo/README.md")
+	requireText(t, "examples/consumer-repo/README.md", exampleReadme,
+		"minimal-report.yml",
+		"report-config.json",
+		"Minimal workflow",
+		"Progressive enhancements",
+		"Advanced prebuilt-report path",
+		"R0",
+		"Before/after caller complexity",
+	)
+	migration := readContractFile(t, root, "docs/migration.md")
+	requireText(t, "docs/migration.md", migration,
+		"reusable-report.yml@v0.3.0",
+		"report_config_artifact_name",
+		"trusted_branch",
+		"R0",
+		"post-release",
+	)
+	readme := readContractFile(t, root, "README.md")
+	requireText(t, "README.md", readme,
+		"reusable-report.yml@v0.3.0",
+		"post-release validation",
+		"Progressive enhancements",
+		"R0",
+		"docs/dogfooding.md",
+	)
 }
