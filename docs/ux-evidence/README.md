@@ -12,7 +12,7 @@ JPEG-compressed and very tall full-page captures are capped at 2600px height.
 
 | Issue | Evidence | What it demonstrates |
 |---|---|---|
-| #69 | `69-repository-identity/` | Consumer repository identity in index/dashboard headers, single consistent header and theme placement |
+| #69 | `69-repository-identity/` | Consumer repository identity in index/dashboard headers, single consistent header and theme placement, compact mobile header spacing |
 | #70 | `70-navigation/` | Report-index return link, persistent section navigation and active section state |
 | #71 | `71-capability-aware-sections/` | Explicitly non-applicable Nx/affected sections hidden in the non-Nx dogfooding report |
 | #72 | `72-overview-summary/` | Top CI results summary, coverage bars and actionable links |
