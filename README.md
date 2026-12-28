@@ -129,6 +129,16 @@ ci-report assemble \
   --kind nightly
 ```
 
+## Self-hosted dogfooding reports
+
+This repository consumes its own tooling: `ci` emits real test/coverage/visual
+evidence, `dogfood-report.yml` builds candidate-source reports (artifact-only
+for PRs) and publishes trusted `main`/scheduled reports to consumer-managed
+GitHub Pages, and `dogfood-released.yml` exercises the exact checksum-verified
+released CLI/viewer plus the pinned reusable publishing workflow. See
+[docs/dogfooding.md](docs/dogfooding.md) for report locations, retention,
+Pages setup, rollback and local reproduction.
+
 ## Documentation
 
 - [CLI reference](docs/cli.md) — commands, options, defaults and failure modes.

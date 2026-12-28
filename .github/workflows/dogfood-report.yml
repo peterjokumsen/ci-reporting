@@ -4,6 +4,8 @@ name: dogfood-report
   workflow_run:
     workflows: [ci]
     types: [completed]
+  schedule:
+    - cron: '23 3 * * *'
   workflow_dispatch:
     inputs:
       run_id:
@@ -67,6 +69,8 @@ jobs:
       checks: read
       pull-requests: read
     timeout-minutes: 20
+    outputs:
+      report_state: ${{ steps.report.outputs.report_state }}
     steps:
       - name: Checkout trusted workflow tooling
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -308,6 +312,7 @@ jobs:
           COMPARE_RESULT: ${{ steps.report.outputs.compare_result }}
           BASELINE_STATUS: ${{ steps.report.outputs.baseline_status }}
           BASELINE_REASON: ${{ steps.report.outputs.baseline_reason }}
+          TRIGGER_EVENT: ${{ github.event_name }}
           ARTIFACT_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}#artifacts
         run: |
           set -euo pipefail
@@ -323,7 +328,7 @@ jobs:
           {
             echo "## CI report dogfooding — source lane"
             echo ""
-            echo "- Source CI run: [ci #${RUN_ID} attempt ${RUN_ATTEMPT}](${RUN_URL}) — event \`${EVENT}\`, conclusion \`${CONCLUSION}\`"
+            echo "- Source CI run: [ci #${RUN_ID} attempt ${RUN_ATTEMPT}](${RUN_URL}) — event \`${EVENT}\`, conclusion \`${CONCLUSION}\`; report trigger \`${TRIGGER_EVENT}\`"
             echo "- Candidate commit: \`${HEAD_SHA}\` (\`${HEAD_REF}\`)"
             echo "- Trusted main/scheduled provenance: \`${TRUSTED}\`"
             echo "- Candidate source report: \`${report_state}\` (candidate CLI and viewer artifacts from the tested commit)"
@@ -332,6 +337,151 @@ jobs:
             if [[ -n "$PR_NUMBER" ]]; then
               echo "- Pull request #${PR_NUMBER}: artifact-only, least privilege, no deployment credentials or Pages write."
             else
-              echo "- Main/source lane: nightly-kind site artifact; trusted publish job (when present) consumes only trusted main/scheduled artifacts."
+              echo "- Main/source lane: nightly-kind site artifact; trusted publish job consumes only trusted main/scheduled artifacts."
             fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish-pages:
+    needs: [resolve, source-report]
+    if: >-
+      needs.source-report.result == 'success' &&
+      needs.source-report.outputs.report_state == 'built' &&
+      needs.resolve.outputs.trusted == 'true' &&
+      needs.resolve.outputs.conclusion == 'success' &&
+      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: ci-report-pages-publish
+      cancel-in-progress: false
+    timeout-minutes: 20
+    steps:
+      - name: Checkout trusted workflow tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download candidate source CLI from trusted CI run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ needs.resolve.outputs.run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/candidate
+          gh run download "$SOURCE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name candidate-tools --dir dist/candidate
+          chmod +x dist/candidate/ci-report
+          test -x dist/candidate/ci-report
+      - name: Download source report from this workflow run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-report-source-report
+          path: dist/report
+      - name: Resolve previous trusted Pages snapshot
+        id: snapshot
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          bash scripts/resolve-pages-snapshot.sh \
+            "$GITHUB_REPOSITORY" "$CURRENT_RUN_ID" "ci-report-pages-snapshot" "$GITHUB_OUTPUT"
+      - name: Download previous trusted Pages snapshot
+        if: steps.snapshot.outputs.snapshot_status == 'found'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-report-pages-snapshot
+          path: dist/existing-site
+          run-id: ${{ steps.snapshot.outputs.snapshot_run_id }}
+          github-token: ${{ github.token }}
+      - name: Validate restored snapshot is trusted static Pages content
+        if: steps.snapshot.outputs.snapshot_status == 'found'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f dist/existing-site/index.html
+          if [[ -e dist/existing-site/pr ]]; then
+            echo "Refusing to restore a snapshot containing pull request content." >&2
+            exit 1
+          fi
+          if find dist/existing-site -type l -print -quit | grep -q .; then
+            echo "Refusing to restore a snapshot containing symbolic links." >&2
+            exit 1
+          fi
+      - name: Assemble trusted nightly snapshot
+        shell: bash
+        env:
+          SNAPSHOT_STATUS: ${{ steps.snapshot.outputs.snapshot_status }}
+          RUN_URL: ${{ needs.resolve.outputs.run_url }}
+        run: |
+          set -euo pipefail
+          args=(assemble --report dist/report --output dist/site --kind nightly --max-prs 5 --run-url "$RUN_URL")
+          if [[ "$SNAPSHOT_STATUS" == "found" ]]; then
+            args+=(--site dist/existing-site)
+          fi
+          dist/candidate/ci-report "${args[@]}"
+          test -f dist/site/nightly/index.html
+          if [[ -e dist/site/pr ]]; then
+            echo "Trusted Pages snapshot unexpectedly contains pull request content." >&2
+            exit 1
+          fi
+          if find dist/site -type l -print -quit | grep -q .; then
+            echo "Trusted Pages snapshot unexpectedly contains symbolic links." >&2
+            exit 1
+          fi
+      - name: Upload bounded trusted Pages snapshot artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-pages-snapshot
+          path: dist/site/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: dist/site
+      - name: Deploy trusted report to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - name: Append trusted Pages summary
+        if: always()
+        shell: bash
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+          SNAPSHOT_STATUS: ${{ steps.snapshot.outputs.snapshot_status }}
+          SNAPSHOT_REASON: ${{ steps.snapshot.outputs.snapshot_reason }}
+          SNAPSHOT_RUN_ID: ${{ steps.snapshot.outputs.snapshot_run_id }}
+          RUN_ID: ${{ needs.resolve.outputs.run_id }}
+          RUN_ATTEMPT: ${{ needs.resolve.outputs.run_attempt }}
+          RUN_URL: ${{ needs.resolve.outputs.run_url }}
+          EVENT: ${{ needs.resolve.outputs.event }}
+          CONCLUSION: ${{ needs.resolve.outputs.conclusion }}
+          TRIGGER_EVENT: ${{ github.event_name }}
+          ARTIFACT_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}#artifacts
+        run: |
+          set -euo pipefail
+          page_url="${PAGE_URL:-}"
+          {
+            echo ""
+            echo "### Trusted GitHub Pages publication"
+            echo ""
+            if [[ -n "$page_url" ]]; then
+              root="${page_url%/}/"
+              echo "- Deployed report: [nightly report](${root}nightly/) and [report dashboard](${root})"
+            else
+              echo "- Pages deployment did not produce a page URL (deployment step did not complete)."
+            fi
+            echo "- Provenance: \`nightly\` site snapshot from trusted main CI event \`${EVENT}\` conclusion \`${CONCLUSION}\` (CI run #${RUN_ID} attempt ${RUN_ATTEMPT}, [source run](${RUN_URL})); report workflow trigger \`${TRIGGER_EVENT}\`."
+            echo "- Existing trusted snapshot: \`${SNAPSHOT_STATUS:-unknown}\` (\`${SNAPSHOT_REASON:-unavailable}\`, run \`${SNAPSHOT_RUN_ID:-none}\`); bounded snapshot retention is 14 days and PR retention remains 5."
+            echo "- PR reports remain artifact-only and were not restored into or hosted on Pages."
+            echo "- Workflow artifacts: [run artifacts](${ARTIFACT_URL})"
           } >> "$GITHUB_STEP_SUMMARY"

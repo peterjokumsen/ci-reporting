@@ -47,6 +47,8 @@ func TestDogfoodReportWorkflowContracts(t *testing.T) {
 		"workflow_run:",
 		"workflows: [ci]",
 		"types: [completed]",
+		"schedule:",
+		"cron: '23 3 * * *'",
 		"workflow_dispatch:",
 		"permissions:\n      contents: read\n      actions: read",
 		"permissions:\n      contents: read\n      actions: read\n      checks: read\n      pull-requests: read",
@@ -55,6 +57,7 @@ func TestDogfoodReportWorkflowContracts(t *testing.T) {
 		"scripts/fetch-ci-artifacts.sh",
 		"scripts/fetch-sonar-evidence.sh",
 		"scripts/write-dogfood-context.sh",
+		"scripts/resolve-pages-snapshot.sh",
 		"go build -o dist/tools/ci-dogfood ./cmd/ci-dogfood",
 		"evidence/candidate-tools/ci-report",
 		"evidence/candidate-viewer",
@@ -82,20 +85,57 @@ func TestDogfoodReportWorkflowContracts(t *testing.T) {
 		"GITHUB_STEP_SUMMARY",
 		"artifact-only",
 		"run artifacts",
+		"publish-pages:",
+		"needs: [resolve, source-report]",
+		"needs.source-report.outputs.report_state == 'built'",
+		"needs.resolve.outputs.trusted == 'true'",
+		"needs.resolve.outputs.conclusion == 'success'",
+		"github.ref == 'refs/heads/main'",
+		"permissions:\n      contents: read\n      actions: read\n      pages: write\n      id-token: write",
+		"environment:\n      name: github-pages\n      url: ${{ steps.deployment.outputs.page_url }}",
+		"concurrency:\n      group: ci-report-pages-publish\n      cancel-in-progress: false",
+		"actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+		"run-id: ${{ steps.snapshot.outputs.snapshot_run_id }}",
+		"gh run download \"$SOURCE_RUN_ID\" --repo \"$GITHUB_REPOSITORY\" --name candidate-tools --dir dist/candidate",
+		"chmod +x dist/candidate/ci-report",
+		"name: ci-report-pages-snapshot",
+		"--site dist/existing-site",
+		"test -f dist/site/nightly/index.html",
+		"test -f dist/existing-site/index.html",
+		"dist/existing-site/pr",
+		"-type l",
+		"actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d",
+		"actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf",
+		"actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346",
+		"Deployed report:",
+		"nightly report",
+		"Existing trusted snapshot:",
+		"PR reports remain artifact-only",
+		"report workflow trigger",
 	)
 	rejectText(t, "dogfood-report.yml", workflow,
 		"pull_request_target",
 		"secrets.",
-		"pages: write",
-		"id-token: write",
 		"contents: write",
 		"actions: write",
 		"ref: ${{ github.event.workflow_run",
 		"github.event.workflow_run.head_sha",
 		"@latest",
 	)
-	if strings.Contains(workflow, "permissions:\n      contents: write") {
-		t.Fatal("dogfood-report must not request write permissions")
+	permissionParts := strings.Split(workflow, "  publish-pages:")
+	if len(permissionParts) != 2 {
+		t.Fatal("dogfood-report.yml must define a separate publish-pages job")
+	}
+	sourcePart := permissionParts[0]
+	checkoutRef := regexp.MustCompile(`(?m)^\s+ref:\s*`)
+	if checkoutRef.MatchString(sourcePart) {
+		t.Fatal("source-report must not check out pull request refs")
+	}
+	if strings.Contains(sourcePart, "pages: write") || strings.Contains(sourcePart, "id-token: write") {
+		t.Fatal("Pages permissions must be limited to the trusted publish-pages job")
+	}
+	if checkoutRef.MatchString(workflow) {
+		t.Fatal("dogfood-report must not check out event-specific refs")
 	}
 	uploads := strings.Count(workflow, "uses: actions/upload-artifact@")
 	retentions := strings.Count(workflow, "retention-days:")
@@ -104,18 +144,6 @@ func TestDogfoodReportWorkflowContracts(t *testing.T) {
 	}
 	if topLevelPermissions.MatchString(workflow) {
 		t.Fatal("workflow-level permissions must be moved to individual jobs")
-	}
-	checkoutBlocks := strings.Count(workflow, "uses: actions/checkout@")
-	if checkoutBlocks != 2 {
-		t.Fatalf("expected trusted default-branch checkouts only, got %d", checkoutBlocks)
-	}
-	if strings.Contains(workflow, "ref:") {
-		// Output names may contain head_ref/base_ref, but checkout must not
-		// check out untrusted event refs. Check for git checkout refs only.
-		checkoutRef := regexp.MustCompile(`uses: actions/checkout@[^\n]+\n(?:[ \t]+[^\n]*\n){0,4}?[ \t]+ref:`)
-		if checkoutRef.MatchString(workflow) {
-			t.Fatal("dogfood-report must not check out untrusted PR refs")
-		}
 	}
 }
 
@@ -205,6 +233,16 @@ func TestDogfoodDocumentationContracts(t *testing.T) {
 		"artifact-only",
 		"blocked summary",
 		"no fallback",
+		"publish-pages",
+		"ci-report-pages-snapshot",
+		"14 days",
+		"7 days",
+		"main` CI push run",
+		"expired snapshots",
+		"gh workflow run dogfood-report.yml",
+		"GitHub Actions",
+		"public visibility",
+		"pull_request_target",
 	)
 	releaseDoc := readContractFile(t, root, "docs/release.md")
 	requireText(t, "docs/release.md", releaseDoc,

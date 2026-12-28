@@ -44,6 +44,14 @@ func TestResolveDogfoodSourceWorkflowRunAndDispatch(t *testing.T) {
 	writeExecutable(t, filepath.Join(mockDir, "gh"), `#!/usr/bin/env bash
 set -euo pipefail
 if [[ "$1" == "api" ]]; then
+  if [[ "$*" == *"/actions/workflows/ci.yml/runs?"* ]]; then
+    if [[ "${MOCK_EMPTY_RUNS:-}" == "1" ]]; then
+      echo '{"workflow_runs":[]}'
+    else
+      jq -n --argjson run "$(cat "$MOCK_DIR/run.json")" '{workflow_runs: [$run]}'
+    fi
+    exit 0
+  fi
   cat "$MOCK_DIR/run.json"
   exit 0
 fi
@@ -74,6 +82,18 @@ exit 1
 		if !strings.Contains(output, want) {
 			t.Errorf("workflow_dispatch output missing %q:\n%s", want, output)
 		}
+	}
+	output, err = runScript(t, root, "resolve-dogfood-source.sh", []string{pathEnv, mockEnv, "GH_TOKEN=token"}, "schedule", "", "", "o/r")
+	if err != nil {
+		t.Fatalf("schedule resolve failed: %v\n%s", err, output)
+	}
+	for _, want := range []string{"run_id=700", "trusted=true", "event=push", "conclusion=success"} {
+		if !strings.Contains(output, want) {
+			t.Errorf("schedule output missing %q:\n%s", want, output)
+		}
+	}
+	if _, err := runScript(t, root, "resolve-dogfood-source.sh", []string{pathEnv, mockEnv, "GH_TOKEN=token", "MOCK_EMPTY_RUNS=1"}, "schedule", "", "", "o/r"); err == nil {
+		t.Fatal("schedule without successful main run should fail")
 	}
 	for _, args := range [][]string{
 		{"workflow_run", "", "", "o/r"},
@@ -172,6 +192,101 @@ exit 1
 		{"bad", "v0.1.0", filepath.Join(dir, "out")},
 	} {
 		if _, err := runScript(t, root, "check-release-availability.sh", []string{"PATH=" + dir + ":" + os.Getenv("PATH")}, args...); err == nil {
+			t.Errorf("expected validation failure for %v", args)
+		}
+	}
+}
+
+func TestResolvePagesSnapshotSelectsOnlyTrustedRuns(t *testing.T) {
+	root := repoRoot(t)
+	dir := t.TempDir()
+	writeJSONFixture(t, filepath.Join(dir, "runs.json"), map[string]any{"workflow_runs": []any{
+		map[string]any{"id": 11, "event": "pull_request", "conclusion": "success", "head_branch": "feat/x", "path": ".github/workflows/dogfood-report.yml"},
+		map[string]any{"id": 12, "event": "push", "conclusion": "failure", "head_branch": "main", "path": ".github/workflows/dogfood-report.yml"},
+		map[string]any{"id": 13, "event": "push", "conclusion": "success", "head_branch": "main", "path": ".github/workflows/dogfood-report.yml"},
+		map[string]any{"id": 10, "event": "push", "conclusion": "success", "head_branch": "main", "path": ".github/workflows/dogfood-report.yml"},
+		map[string]any{"id": 9, "event": "schedule", "conclusion": "success", "head_branch": "main", "path": ".github/workflows/dogfood-report.yml"},
+	}})
+	artifacts := map[string]any{
+		"11": map[string]any{"artifacts": []any{map[string]any{"id": 111, "name": "ci-report-pages-snapshot", "expired": false, "created_at": "2026-12-28T10:00:00Z"}}},
+		"12": map[string]any{"artifacts": []any{map[string]any{"id": 121, "name": "ci-report-pages-snapshot", "expired": false, "created_at": "2026-12-28T10:00:00Z"}}},
+		"13": map[string]any{"artifacts": []any{map[string]any{"id": 131, "name": "ci-report-pages-snapshot", "expired": false, "created_at": "2026-12-28T10:00:00Z"}}},
+		"10": map[string]any{"artifacts": []any{map[string]any{"id": 101, "name": "ci-report-pages-snapshot", "expired": true, "created_at": "2026-12-27T10:00:00Z"}}},
+		"9":  map[string]any{"artifacts": []any{map[string]any{"id": 91, "name": "ci-report-pages-snapshot", "expired": false, "created_at": "2026-12-26T10:00:00Z"}}},
+	}
+	for runID, artifactsJSON := range artifacts {
+		writeJSONFixture(t, filepath.Join(dir, "artifacts-"+runID+".json"), artifactsJSON)
+	}
+	writeExecutable(t, filepath.Join(dir, "gh"), `#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$1" != "api" ]]; then exit 1; fi
+url="$2"
+if [[ "${MOCK_LIST_FAIL:-}" == "1" && "$url" == *"/workflows/dogfood-report.yml/runs"* ]]; then
+  echo "HTTP 500" >&2; exit 1
+fi
+if [[ "$url" == *"/workflows/dogfood-report.yml/runs"* ]]; then
+  if [[ "$url" == *"page=2"* ]]; then echo '{"workflow_runs":[]}'; else cat "$MOCK_DIR/runs.json"; fi
+  exit 0
+fi
+if [[ "$url" =~ /actions/runs/([0-9]+)/artifacts ]]; then
+  run_id="${BASH_REMATCH[1]}"
+  cat "$MOCK_DIR/artifacts-${run_id}.json"
+  exit 0
+fi
+echo "unexpected api ${url}" >&2
+exit 1
+`)
+	outputFile := filepath.Join(dir, "output.txt")
+	output, err := runScript(t, root, "resolve-pages-snapshot.sh", []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "MOCK_DIR=" + dir}, "o/r", "13", "ci-report-pages-snapshot", outputFile)
+	if err != nil {
+		t.Fatalf("resolve failed: %v\n%s", err, output)
+	}
+	data, err := os.ReadFile(outputFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	for _, want := range []string{"snapshot_status=found", "snapshot_run_id=9", "snapshot_artifact_id=91", "snapshot_created_at=2026-12-26T10:00:00Z", "snapshot_reason=trusted-snapshot-found"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("snapshot output missing %q:\n%s", want, text)
+		}
+	}
+	// Only an expired trusted snapshot exists -> clean fresh deployment.
+	writeJSONFixture(t, filepath.Join(dir, "runs.json"), map[string]any{"workflow_runs": []any{
+		map[string]any{"id": 10, "event": "push", "conclusion": "success", "head_branch": "main", "path": ".github/workflows/dogfood-report.yml"},
+	}})
+	outputFile = filepath.Join(dir, "output-expired.txt")
+	output, err = runScript(t, root, "resolve-pages-snapshot.sh", []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "MOCK_DIR=" + dir}, "o/r", "20", "ci-report-pages-snapshot", outputFile)
+	if err != nil {
+		t.Fatalf("expired resolve failed: %v\n%s", err, output)
+	}
+	data, _ = os.ReadFile(outputFile)
+	if !strings.Contains(string(data), "snapshot_status=none") || !strings.Contains(string(data), "snapshot_reason=expired-snapshot") {
+		t.Fatalf("expected expired snapshot to be reported cleanly: %s", data)
+	}
+	// No snapshot at all.
+	writeJSONFixture(t, filepath.Join(dir, "runs.json"), map[string]any{"workflow_runs": []any{
+		map[string]any{"id": 11, "event": "pull_request", "conclusion": "success", "head_branch": "feat/x", "path": ".github/workflows/dogfood-report.yml"},
+	}})
+	outputFile = filepath.Join(dir, "output-none.txt")
+	output, err = runScript(t, root, "resolve-pages-snapshot.sh", []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "MOCK_DIR=" + dir}, "o/r", "20", "ci-report-pages-snapshot", outputFile)
+	if err != nil {
+		t.Fatalf("none resolve failed: %v\n%s", err, output)
+	}
+	data, _ = os.ReadFile(outputFile)
+	if !strings.Contains(string(data), "snapshot_status=none") || !strings.Contains(string(data), "snapshot_reason=no-snapshot") {
+		t.Fatalf("expected no-snapshot output: %s", data)
+	}
+	if _, err := runScript(t, root, "resolve-pages-snapshot.sh", []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "MOCK_DIR=" + dir, "MOCK_LIST_FAIL=1"}, "o/r", "20", "ci-report-pages-snapshot", filepath.Join(dir, "fail.txt")); err == nil {
+		t.Fatal("API list failure should fail closed")
+	}
+	for _, args := range [][]string{
+		{"bad", "1", "ci-report-pages-snapshot", filepath.Join(dir, "o")},
+		{"o/r", "bad", "ci-report-pages-snapshot", filepath.Join(dir, "o")},
+		{"o/r", "1", "bad artifact!", filepath.Join(dir, "o")},
+		{"o/r", "1", "ci-report-pages-snapshot", ""},
+	} {
+		if _, err := runScript(t, root, "resolve-pages-snapshot.sh", nil, args...); err == nil {
 			t.Errorf("expected validation failure for %v", args)
 		}
 	}
