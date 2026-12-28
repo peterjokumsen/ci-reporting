@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -416,15 +418,35 @@ func (builder *dashboardBuilder) checkMatchesCommit(check CheckRun) bool {
 	return strings.EqualFold(check.HeadSHA, builder.evidence.Run.HeadSHA)
 }
 
-func (builder *dashboardBuilder) findCheckForJob(job Job) (CheckRun, bool) {
-	for _, check := range builder.evidence.CheckRuns {
-		if check.Name != job.Name || !strings.Contains(check.DetailsURL, "/job/") || !builder.checkMatchesCommit(check) {
+func checkRunJobDetails(detailsURL string) (int64, int64, bool) {
+	parsed, err := url.Parse(strings.TrimSpace(detailsURL))
+	if err != nil {
+		return 0, 0, false
+	}
+	segments := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+	for index := 0; index+4 < len(segments); index++ {
+		if segments[index] != "actions" || segments[index+1] != "runs" || segments[index+3] != "job" {
 			continue
 		}
-		if strings.Contains(check.DetailsURL, fmt.Sprintf("/runs/%d/", builder.evidence.Run.ID)) &&
-			strings.HasSuffix(strings.TrimRight(check.DetailsURL, "/"), fmt.Sprintf("/job/%d", job.ID)) {
-			return check, true
+		runID, runErr := strconv.ParseInt(segments[index+2], 10, 64)
+		jobID, jobErr := strconv.ParseInt(segments[index+4], 10, 64)
+		if runErr == nil && jobErr == nil && runID > 0 && jobID > 0 {
+			return runID, jobID, true
 		}
+	}
+	return 0, 0, false
+}
+
+func (builder *dashboardBuilder) findCheckForJob(job Job) (CheckRun, bool) {
+	for _, check := range builder.evidence.CheckRuns {
+		if check.Name != job.Name || !builder.checkMatchesCommit(check) {
+			continue
+		}
+		runID, jobID, ok := checkRunJobDetails(check.DetailsURL)
+		if !ok || runID != builder.evidence.Run.ID || jobID != job.ID {
+			continue
+		}
+		return check, true
 	}
 	return CheckRun{}, false
 }
@@ -432,6 +454,10 @@ func (builder *dashboardBuilder) findCheckForJob(job Job) (CheckRun, bool) {
 func (builder *dashboardBuilder) findLooseCheck(name string) (CheckRun, bool) {
 	for _, check := range builder.evidence.CheckRuns {
 		if check.Name != name || !builder.checkMatchesCommit(check) {
+			continue
+		}
+		runID, _, ok := checkRunJobDetails(check.DetailsURL)
+		if !ok || runID != builder.evidence.Run.ID {
 			continue
 		}
 		return check, true
