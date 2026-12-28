@@ -80,9 +80,9 @@ func TestPublishingWorkflowContracts(t *testing.T) {
 		"--max-prs",
 	)
 
-	release := readContractFile(t, root, ".github/workflows/release.yml")
-	rejectText(t, "release.yml", release, "@"+"latest")
-	requireText(t, "release.yml", release,
+	release := readContractFile(t, root, ".github/workflows/publish-release.yml")
+	rejectText(t, "publish-release.yml", release, "@"+"latest")
+	requireText(t, "publish-release.yml", release,
 		"scripts/package-viewer.sh",
 		"scripts/verify-release-assets.sh",
 		"internal/version.Version",
@@ -100,19 +100,36 @@ func TestReleaseAutomationContracts(t *testing.T) {
 	release := readContractFile(t, root, ".github/workflows/release.yml")
 	requireText(t, "release.yml", release,
 		"workflow_run:",
-		"workflow_dispatch:",
 		"googleapis/release-please-action@",
 		"actions/create-github-app-token@",
 		"secrets.RELEASE_APP_ID",
 		"secrets.RELEASE_APP_PRIVATE_KEY",
 		"release-please-config.json",
 		".release-please-manifest.json",
+		"dispatches",
+		"client_payload",
+		"publish-release",
+	)
+	rejectText(t, "release.yml", release,
+		"actions/checkout",
+		"workflow_dispatch:",
+		"softprops/action-gh-release",
+		"tags:\n      - 'v*'",
+	)
+
+	publish := readContractFile(t, root, ".github/workflows/publish-release.yml")
+	requireText(t, "publish-release.yml", publish,
+		"repository_dispatch:",
+		"workflow_dispatch:",
+		"actions/checkout@",
 		"ci-success",
 		"gh release upload",
 		"gh release edit",
 		"--draft=false",
+		"steps.target.outputs.mode",
 	)
-	rejectText(t, "release.yml", release,
+	rejectText(t, "publish-release.yml", publish,
+		"workflow_run:",
 		"softprops/action-gh-release",
 		"tags:\n      - 'v*'",
 	)
@@ -182,6 +199,7 @@ func TestWorkflowActionsArePinnedToCommitSHAs(t *testing.T) {
 	paths := []string{
 		".github/workflows/ci.yml",
 		".github/workflows/release.yml",
+		".github/workflows/publish-release.yml",
 		".github/workflows/reusable-publish.yml",
 		".github/actions/publish-report/action.yml",
 		"examples/consumer-repo/.github/workflows/ci-report.yml",

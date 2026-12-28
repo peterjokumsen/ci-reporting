@@ -38,11 +38,16 @@ Each release PR also updates `CHANGELOG.md` (release-please default sections),
 
 ## Release automation
 
-`.github/workflows/release.yml` runs in two modes.
+Release automation uses two workflows:
+
+- `.github/workflows/release.yml` runs release-please and never checks out
+  repository code.
+- `.github/workflows/publish-release.yml` validates a release target, checks
+  out the release commit, builds/verifies assets, and publishes the release.
 
 ### Stable releases (push to `main` after CI success)
 
-1. A `workflow_run` trigger starts the workflow only after the `ci` workflow
+1. A `workflow_run` trigger starts `release.yml` only after the `ci` workflow
    completes successfully for a `push` to `main` (so `ci-success` has passed).
 2. `release-please-action` runs in manifest mode with
    `release-please-config.json` and `.release-please-manifest.json`, using a
@@ -55,8 +60,11 @@ Each release PR also updates `CHANGELOG.md` (release-please default sections),
    on that PR. A maintainer merges the release PR manually.
 4. After the release PR merge is followed by a successful `ci` run on `main`,
    release-please creates a **draft** GitHub release and tag (`draft: true`,
-   `force-tag-creation: true`).
-5. The same workflow's `publish` job checks out the release commit and:
+   `force-tag-creation: true`), then `release.yml` dispatches
+   `publish-release.yml` with the tag and release commit.
+5. `publish-release.yml` validates that the tag points at the release commit on
+   `main`, the commit has a successful `ci-success` check run, and the release
+   is a draft. It then checks out the release commit and:
    - runs Go build/tests and Angular install/test/build;
    - builds the CLI with `-X internal/version.Version=<tag>` and verifies
      `ci-report version` prints `ci-report <tag>`;
@@ -89,8 +97,8 @@ release PRs and refuses to add labels that do not exist. The default
 
 ### Pre-releases and republishing (manual dispatch)
 
-Run the `release` workflow manually from `main` with the `version` input set to
-an exact tag:
+Run the `publish-release` workflow manually from `main` with the `version` input
+set to an exact tag:
 
 - **Existing tag with a release (republish)**: verifies the tag/release commit
   is on `main` and has a successful `ci-success` check, then rebuilds, verifies

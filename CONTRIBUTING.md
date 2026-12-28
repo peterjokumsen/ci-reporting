@@ -93,9 +93,9 @@ asset references.
 Releases are automated with release-please. Use Conventional Commits (`fix:`,
 `feat:`, `!`/`BREAKING CHANGE:`) so the release PR contains the expected
 version bump and changelog entry, then merge the release PR when ready. Do not
-push `v*` tags manually; pre-releases and asset republishing use the `release`
-workflow's manual dispatch. See [docs/release.md](docs/release.md) for details
-and required GitHub App secrets.
+push `v*` tags manually; pre-releases and asset republishing use the
+`publish-release` workflow's manual dispatch. See [docs/release.md](docs/release.md)
+for details and required GitHub App secrets.
 
 ## Stacked PRs
 
