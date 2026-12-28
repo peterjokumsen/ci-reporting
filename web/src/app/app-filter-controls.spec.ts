@@ -74,6 +74,6 @@ describe('AppComponent filter controls integration', () => {
     element.querySelector<HTMLButtonElement>('[data-testid="filter-empty"] button')!.click();
     fixture.detectChanges();
     expect(fixture.componentInstance.filters().search).toBe('');
-    expect(element.querySelector('.entry-list li')).not.toBeNull();
+    expect(element.querySelector('.entry-card')).not.toBeNull();
   });
 });

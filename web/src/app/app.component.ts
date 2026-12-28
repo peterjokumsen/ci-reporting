@@ -11,19 +11,22 @@ import { resolveExpectedCoverage } from './expected-coverage';
 import type { ScreenshotManifest, ScreenshotStatus } from './manifest';
 import { ReportDataService } from './report-data.service';
 import { ReportFilterToolbarComponent } from './report-filter-toolbar.component';
+import { ReportGalleryComponent } from './report-gallery.component';
 import {
   activeFilterChips,
   defaultFilters,
   filterEntries,
   filterOptions,
   filteredAppCounts,
+  groupEntries,
+  groupEntriesByApp,
   hasActiveFilters,
   type ActiveFilterChip,
   type FilterField,
   type ReportFilters,
 } from './report-filters';
 import { ReportHeaderComponent } from './report-header.component';
-import { metricLabel, sortEntries, type ReportSortKey } from './report-metrics';
+import { sortEntries, type ReportSortKey } from './report-metrics';
 import { ReportOverviewComponent } from './report-overview.component';
 import type { ReportThemePreference } from './report-theme';
 import { ReportThemeService } from './report-theme.service';
@@ -40,6 +43,7 @@ import {
   imports: [
     AppShellComponent,
     ReportFilterToolbarComponent,
+    ReportGalleryComponent,
     ReportHeaderComponent,
     ReportOverviewComponent,
   ],
@@ -63,6 +67,8 @@ export class AppComponent implements OnInit {
   readonly urlNotices = signal<readonly string[]>([]);
   readonly copyStatus = signal<string | null>(null);
   readonly copyFallbackUrl = signal<string | null>(null);
+  readonly collapsedGroups = signal<ReadonlySet<string>>(new Set());
+  readonly showUnchangedInChanges = signal(false);
 
   readonly entries = computed(() => this.manifest()?.entries ?? []);
   readonly summary = computed(() => this.manifest()?.summary ?? null);
@@ -84,6 +90,22 @@ export class AppComponent implements OnInit {
     filterEntries(this.entries(), this.filters(), this.manifest()?.expected),
   );
   readonly sortedEntries = computed(() => sortEntries(this.filteredEntries(), this.sortKey()));
+  readonly changeEntries = computed(() =>
+    this.sortedEntries().filter((entry) => entry.status !== 'unchanged'),
+  );
+  readonly unchangedEntries = computed(() =>
+    this.sortedEntries().filter((entry) => entry.status === 'unchanged'),
+  );
+  readonly viewEntries = computed(() =>
+    this.reportView() === 'changes' && !this.showUnchangedInChanges()
+      ? this.changeEntries()
+      : this.sortedEntries(),
+  );
+  readonly orderedGalleryEntries = computed(() => {
+    if (this.sortKey() !== 'default') return this.viewEntries();
+    return groupEntries(this.viewEntries()).flatMap((group) => group.entries);
+  });
+  readonly galleryGroups = computed(() => groupEntriesByApp(this.orderedGalleryEntries()));
   readonly appCounts = computed(() =>
     filteredAppCounts(this.entries(), this.filters(), this.manifest()?.expected),
   );
@@ -98,7 +120,6 @@ export class AppComponent implements OnInit {
     if (returnValue?.pullRequest) parts.push(`PR #${returnValue.pullRequest}`);
     return parts.length > 0 ? parts.join(' · ') : 'run/commit context unavailable';
   });
-  readonly metricLabel = metricLabel;
   readonly showShellThemeControl = computed(() => !this.manifest());
 
   ngOnInit(): void {
@@ -219,6 +240,27 @@ export class AppComponent implements OnInit {
   resetFilters(): void {
     this.filters.set(defaultFilters());
     this.syncUrl('push');
+  }
+
+  toggleGroup(platform: string, app: string): void {
+    const key = `${platform}/${app}`;
+    this.collapsedGroups.update((current) => {
+      const next = new Set(current);
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  }
+
+  toggleUnchangedInChanges(): void {
+    this.showUnchangedInChanges.update((value) => !value);
+  }
+
+  openEntry(): void {
+    // The comparison viewer integration is added in a later stack layer.
   }
 
   async copyFilteredViewLink(): Promise<void> {
