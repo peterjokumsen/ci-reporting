@@ -20,8 +20,9 @@ flowchart LR
 |---|---|---|
 | Source CI execution | Reads run/job/check metadata and configured artifacts through the GitHub API | Runs its normal CI workflow and publishes optional evidence artifacts |
 | Generic evidence and dashboard | `reusable-report.yml` / `ci-report collect` + `dashboard` generate `dashboard.json` automatically | Nothing in basic mode; optional evidence/config for progressive mode; advanced custom prebuilt reports may supply their own `dashboard.json` |
-| Screenshots and visual reporting | Baseline selection, comparison, manifest/report/viewer rendering | Optionally captures screenshots and supplies expected coverage/config |
-| Publication assembly | Builds report sites, updates `nightly/` or `pr/<number>/`, prunes PRs, generates the root index/theme | Nothing in basic mode; advanced callers provide a prebuilt report artifact |
+| Screenshots and visual reporting | Baseline selection, comparison, manifest/report and responsive gallery/comparison rendering | Optionally captures screenshots and supplies expected coverage/config |
+| Angular viewer | Renders repository identity, URL-backed section navigation, overview summary/coverage meters, capability-aware sections, readable metadata disclosures, responsive gallery/comparison layouts and shared themes | Supplies optional dashboard/visual data (and screenshots when enabled); no viewer code required |
+| Publication assembly | Builds report sites, updates `nightly/` or `pr/<number>/`, prunes PRs, generates responsive root index cards with repository/candidate metadata and theme | Nothing in basic mode; advanced callers provide a prebuilt report artifact |
 | Hosting and deployment | Never deploys or requests Pages/OIDC credentials | Owns hosting, permissions, environments and credentials in a separate job |
 | Releases | Publishes versioned CLI/viewer archives, checksums and compatibility metadata | Pins one exact matching release tag; reusable workflows verify assets |
 
@@ -58,12 +59,15 @@ boundaries.
 - `internal/visualdiff` — visual comparison results and diff rendering.
 - `internal/release` and `cmd/ci-release` — release resolution, validation,
   reconciliation and publication.
-- `web` — Angular report viewer and report contracts.
-- `e2e` — Playwright production-build pipeline and browser validation.
+- `web` — Angular report viewer, report contracts and UX behavior (see
+  [web/README.md](../web/README.md) and [UX evidence](ux-evidence/README.md)).
+- `e2e` — Playwright production-build pipeline and browser validation of
+  responsive gallery/comparison layouts, deep links, capability-aware sections,
+  metadata readability and shared theme persistence.
 - `examples/consumer-repo` — minimal, progressive and advanced consumer
   configurations.
 - `scripts` — packaging, verification and dogfooding helpers.
 - `.github/workflows` and `.github/actions` — CI, reusable report/publish,
   release and dogfooding workflows and the composite publish action.
 - `docs` — quickstart, architecture, CLI/workflow/migration/release/dogfooding
-  references.
+  references and before/after UX evidence in `docs/ux-evidence/`.
