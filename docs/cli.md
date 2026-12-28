@@ -78,6 +78,24 @@ Retention and preservation rules:
   or missing report inputs, invalid kind/PR number, invalid timestamps, or
   same source/output paths fail with exit `1`.
 
+### `ci-report compare`
+
+Compares current Playwright screenshots against a baseline directory, writes
+pixel-diff assets and a comparison HTML report, and emits machine-readable
+`results.json` consumed by `ci-report build --results`.
+
+| Flag | Default | Description |
+|---|---|---|
+| `--current` | `dist/.playwright/screenshots` | Current screenshots directory (`<app>/<device>/<state>.png`). |
+| `--baseline` | `""` | Baseline screenshots directory (typically downloaded with `ci-report baseline`). |
+| `--output` | `dist/.playwright/visual-diff` | Output directory for diff assets and the HTML comparison report. |
+| `--results` | `<output>/results.json` | Machine-readable results JSON path. |
+| `--baseline-label` | baseline directory or `none (no baseline found)` | Label recorded for the baseline. |
+
+Missing screenshot directories are treated as empty, so a missing baseline marks
+current screenshots as new. Invalid PNGs or write failures exit `1`. Missing or
+unknown flags exit `2`.
+
 ### `ci-report baseline`
 
 Selects and downloads the latest successful baseline screenshot artifact from

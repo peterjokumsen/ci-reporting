@@ -11,6 +11,7 @@ import (
 
 	"github.com/peterjokumsen/ci-reporting/internal/screenshotreport"
 	"github.com/peterjokumsen/ci-reporting/internal/version"
+	"github.com/peterjokumsen/ci-reporting/internal/visualdiff"
 )
 
 func main() {
@@ -25,6 +26,8 @@ func main() {
 		runAssemble(os.Args[2:])
 	case "baseline":
 		runBaseline(os.Args[2:])
+	case "compare":
+		runCompare(os.Args[2:])
 	case "version", "--version", "-version":
 		runVersion(os.Stdout)
 	default:
@@ -34,7 +37,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "Usage: ci-report build|assemble|baseline|version [options]")
+	fmt.Fprintln(os.Stderr, "Usage: ci-report build|assemble|baseline|compare|version [options]")
 }
 
 func runVersion(out io.Writer) {
@@ -117,6 +120,28 @@ func runAssemble(args []string) {
 		UpdatedAt: updated,
 		RunURL:    *runURL,
 		Out:       os.Stdout,
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func runCompare(args []string) {
+	fs := flag.NewFlagSet("compare", flag.ExitOnError)
+	current := fs.String("current", "dist/.playwright/screenshots", "current screenshots dir")
+	baseline := fs.String("baseline", "", "baseline screenshots dir")
+	output := fs.String("output", "dist/.playwright/visual-diff", "visual diff output dir")
+	results := fs.String("results", "", "visual diff results JSON output path")
+	baselineLabel := fs.String("baseline-label", "", "baseline label")
+	fs.Parse(args)
+	err := visualdiff.Compare(visualdiff.CompareOptions{
+		Current:       *current,
+		Baseline:      *baseline,
+		Output:        *output,
+		Results:       *results,
+		BaselineLabel: *baselineLabel,
+		Out:           os.Stdout,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

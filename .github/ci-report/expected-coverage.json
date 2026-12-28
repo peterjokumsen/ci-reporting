@@ -1,0 +1,88 @@
+{
+  "expected": [
+    {
+      "platform": "web",
+      "app": "ci-report-viewer",
+      "device": "desktop-1280",
+      "state": "overview-light",
+      "theme": "light"
+    },
+    {
+      "platform": "web",
+      "app": "ci-report-viewer",
+      "device": "desktop-1280",
+      "state": "overview-dark",
+      "theme": "dark"
+    },
+    {
+      "platform": "web",
+      "app": "ci-report-viewer",
+      "device": "desktop-1280",
+      "state": "matrix-light",
+      "theme": "light"
+    },
+    {
+      "platform": "web",
+      "app": "ci-report-viewer",
+      "device": "desktop-1280",
+      "state": "matrix-dark",
+      "theme": "dark"
+    },
+    {
+      "platform": "web",
+      "app": "ci-report-viewer",
+      "device": "desktop-1280",
+      "state": "comparison-light",
+      "theme": "light"
+    },
+    {
+      "platform": "web",
+      "app": "ci-report-viewer",
+      "device": "desktop-1280",
+      "state": "comparison-dark",
+      "theme": "dark"
+    },
+    {
+      "platform": "web",
+      "app": "ci-report-viewer",
+      "device": "mobile-390",
+      "state": "overview-light",
+      "theme": "light"
+    },
+    {
+      "platform": "web",
+      "app": "ci-report-viewer",
+      "device": "mobile-390",
+      "state": "overview-dark",
+      "theme": "dark"
+    },
+    {
+      "platform": "web",
+      "app": "ci-report-viewer",
+      "device": "mobile-390",
+      "state": "matrix-light",
+      "theme": "light"
+    },
+    {
+      "platform": "web",
+      "app": "ci-report-viewer",
+      "device": "mobile-390",
+      "state": "matrix-dark",
+      "theme": "dark"
+    },
+    {
+      "platform": "web",
+      "app": "ci-report-viewer",
+      "device": "mobile-390",
+      "state": "comparison-light",
+      "theme": "light"
+    },
+    {
+      "platform": "web",
+      "app": "ci-report-viewer",
+      "device": "mobile-390",
+      "state": "comparison-dark",
+      "theme": "dark"
+    }
+  ]
+}

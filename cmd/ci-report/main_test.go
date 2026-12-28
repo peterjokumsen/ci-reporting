@@ -136,3 +136,24 @@ func TestRunVersion(t *testing.T) {
 		t.Fatalf("runVersion() = %q", got)
 	}
 }
+
+func TestRunCompareWritesResultsAndReport(t *testing.T) {
+	root := t.TempDir()
+	current := filepath.Join(root, "current")
+	writeTestScreenshot(t, filepath.Join(current, "consumer-app", "desktop", "ready.png"))
+	output := filepath.Join(root, "diff")
+	results := filepath.Join(root, "results.json")
+	runCompare([]string{
+		"--current", current,
+		"--baseline", filepath.Join(root, "missing-baseline"),
+		"--output", output,
+		"--results", results,
+		"--baseline-label", "test baseline",
+	})
+	if _, err := os.Stat(results); err != nil {
+		t.Fatalf("comparison results missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(output, "index.html")); err != nil {
+		t.Fatalf("comparison report missing: %v", err)
+	}
+}

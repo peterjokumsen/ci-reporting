@@ -41,3 +41,48 @@ func TestRunDashboardCLI(t *testing.T) {
 		t.Fatalf("dashboard output missing: %v", err)
 	}
 }
+
+func TestRunVisualCLI(t *testing.T) {
+	dir := t.TempDir()
+	write := func(relative string, value any) {
+		t.Helper()
+		data, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, relative)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("baseline.json", map[string]any{"status": "awaiting-baseline", "label": "none (first run)", "reason": "no-prior-baseline"})
+	write("expected.json", map[string]any{"expected": []any{
+		map[string]any{"platform": "web", "app": "viewer", "device": "desktop", "state": "overview"},
+	}})
+	screenshot := filepath.Join(dir, "screenshots", "viewer", "desktop", "overview.png")
+	if err := os.MkdirAll(filepath.Dir(screenshot), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(screenshot, []byte("png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	metadata := filepath.Join(dir, "metadata.json")
+	evidence := filepath.Join(dir, "visual-evidence.json")
+	runVisual([]string{
+		"--baseline-selection", filepath.Join(dir, "baseline.json"),
+		"--expected-coverage", filepath.Join(dir, "expected.json"),
+		"--screenshots", filepath.Join(dir, "screenshots"),
+		"--capture-result", "success",
+		"--metadata-output", metadata,
+		"--evidence-output", evidence,
+	})
+	if _, err := os.Stat(metadata); err != nil {
+		t.Fatalf("metadata output missing: %v", err)
+	}
+	if _, err := os.Stat(evidence); err != nil {
+		t.Fatalf("visual evidence output missing: %v", err)
+	}
+}

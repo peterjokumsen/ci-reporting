@@ -127,6 +127,42 @@ test.beforeAll(async () => {
       comparison: { status: 'compared', complete: true },
     }),
   );
+  const comparisonDir = join(tempRoot, 'comparison');
+  const changedAssetDir = join(comparisonDir, 'changes', 'consumer-app', 'desktop', 'ready');
+  mkdirSync(changedAssetDir, { recursive: true });
+  writeFileSync(join(changedAssetDir, 'previous.png'), png);
+  writeFileSync(join(changedAssetDir, 'current.png'), png);
+  writeFileSync(join(changedAssetDir, 'diff.png'), png);
+  const resultsPath = join(comparisonDir, 'results.json');
+  writeFileSync(
+    resultsPath,
+    JSON.stringify({
+      baseline: { label: 'e2e baseline', directory: null, screenshotCount: 1 },
+      current: { directory: currentDir, screenshotCount: 2 },
+      scope: { apps: ['consumer-app'] },
+      summary: { changed: 1, new: 0, removed: 0, unchanged: 1, current: 2, baseline: 1 },
+      changed: [
+        {
+          app: 'consumer-app',
+          device: 'desktop',
+          state: 'ready',
+          key: 'consumer-app/desktop/ready',
+          anchor: 'change-consumer-app-desktop-ready',
+          diffPixels: 1,
+          comparisonPixels: 1,
+          previous: { width: 1, height: 1 },
+          current: { width: 1, height: 1 },
+          assets: {
+            previous: 'changes/consumer-app/desktop/ready/previous.png',
+            current: 'changes/consumer-app/desktop/ready/current.png',
+            diff: 'changes/consumer-app/desktop/ready/diff.png',
+          },
+        },
+      ],
+      newScreenshots: [],
+      removed: [],
+    }),
+  );
 
   run('pnpm', ['--dir', join(repoRoot, 'web'), 'build']);
   const releaseTag = 'v0.1.0-e2e';
@@ -155,6 +191,10 @@ test.beforeAll(async () => {
     'build',
     '--current',
     currentDir,
+    '--results',
+    resultsPath,
+    '--diff-dir',
+    comparisonDir,
     '--app-dir',
     appDir,
     '--expected-coverage',
@@ -203,6 +243,120 @@ test.afterAll(async () => {
     server.close(() => resolveClose());
   });
   if (tempRoot) rmSync(tempRoot, { recursive: true, force: true });
+});
+
+test('captures deterministic viewer states across viewports and themes', async () => {
+  const screenshotRoot = join(repoRoot, 'dist', '.playwright', 'screenshots');
+  rmSync(screenshotRoot, { recursive: true, force: true });
+  const expectedCoverage = JSON.parse(
+    readFileSync(join(repoRoot, '.github', 'ci-report', 'expected-coverage.json'), 'utf8'),
+  ) as {
+    expected: Array<{
+      platform: string;
+      app: string;
+      device: string;
+      state: string;
+      theme: 'light' | 'dark';
+    }>;
+  };
+  const devices = [
+    { name: 'desktop-1280', viewport: { width: 1280, height: 900 } },
+    { name: 'mobile-390', viewport: { width: 390, height: 844 } },
+  ];
+  const states = ['overview', 'matrix', 'comparison'] as const;
+  const themes = ['light', 'dark'] as const;
+  const expectedKeys = new Set(
+    expectedCoverage.expected.map(
+      (scenario) => `${scenario.app}/${scenario.device}/${scenario.state}/${scenario.theme}`,
+    ),
+  );
+  for (const device of devices) {
+    for (const theme of themes) {
+      for (const state of states) {
+        const stateName = `${state}-${theme}`;
+        const context = await browser.newContext({
+          viewport: device.viewport,
+          deviceScaleFactor: 1,
+          locale: 'en-US',
+          timezoneId: 'UTC',
+          colorScheme: theme,
+          reducedMotion: 'reduce',
+        });
+        await context.addInitScript(
+          ({ key, value }: { key: string; value: string }) => {
+            localStorage.setItem(key, value);
+          },
+          { key: themeStorageKey, value: theme },
+        );
+        const capturePage = await context.newPage();
+        if (state === 'overview') {
+          await capturePage.goto(`${baseUrl}/pr/42/`);
+          await capturePage.waitForSelector('#dashboard-overview-title');
+        } else if (state === 'matrix') {
+          await capturePage.goto(`${baseUrl}/pr/42/?view=matrix`);
+          await capturePage.waitForSelector('#dashboard-overview-title');
+          await capturePage.locator('[data-testid="nav-screenshots"]').click();
+          await capturePage.waitForSelector('.matrix-table');
+        } else {
+          await capturePage.goto(
+            `${baseUrl}/pr/42/?shot=web%2Fconsumer-app%2Fdesktop%2Fready&mode=side-by-side`,
+          );
+          await capturePage.waitForSelector('#dashboard-overview-title');
+          await capturePage.locator('[data-testid="nav-screenshots"]').click();
+          await capturePage.waitForSelector('[data-testid="lightbox"]');
+          await expect
+            .poll(() =>
+              capturePage
+                .locator('[data-testid="lightbox"] img')
+                .first()
+                .evaluate((image) => (image as HTMLImageElement).naturalWidth),
+            )
+            .toBeGreaterThan(0);
+        }
+        await expect
+          .poll(() =>
+            capturePage.evaluate(() =>
+              document.documentElement.getAttribute('data-report-theme'),
+            ),
+          )
+          .toBe(theme);
+        await capturePage.evaluate(() => document.fonts.ready);
+        await capturePage.addStyleTag({
+          content:
+            '*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; }',
+        });
+        const target = join(
+          screenshotRoot,
+          'ci-report-viewer',
+          device.name,
+          `${stateName}.png`,
+        );
+        mkdirSync(dirname(target), { recursive: true });
+        await capturePage.screenshot({
+          path: target,
+          fullPage: state !== 'comparison',
+          animations: 'disabled',
+          caret: 'hide',
+          scale: 'css',
+        });
+        const key = `ci-report-viewer/${device.name}/${stateName}/${theme}`;
+        expect(expectedKeys.has(key)).toBe(true);
+        await context.close();
+      }
+    }
+  }
+  for (const scenario of expectedCoverage.expected) {
+    expect(
+      existsSync(
+        join(
+          screenshotRoot,
+          scenario.app,
+          scenario.device,
+          `${scenario.state}.png`,
+        ),
+      ),
+    ).toBe(true);
+  }
 });
 
 test('renders the assembled production report and shares theme storage with the landing page', async () => {

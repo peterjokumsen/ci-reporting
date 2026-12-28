@@ -9,3 +9,10 @@ Playwright end-to-end validation for the real publication pipeline:
 4. Serve the assembled site, render it in Chromium and verify matrix coverage,
    the screenshot gallery/viewer and shared theme persistence with the Go
    landing page.
+5. Capture deterministic production viewer screenshots for
+   `dist/.playwright/screenshots/ci-report-viewer/<device>/<state>.png` across
+   desktop (`desktop-1280`) and mobile (`mobile-390`) viewports and light/dark
+   themes for the dashboard overview, coverage matrix and comparison viewer.
+   The expected matrix is `.github/ci-report/expected-coverage.json`; the
+   capture runs with fixed locale/timezone, device scale factor 1, reduced
+   motion and disabled animations/transitions.
