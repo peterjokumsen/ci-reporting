@@ -108,12 +108,15 @@ describe('DashboardOverviewComponent context and notices', () => {
     );
 
     const noElapsed = await renderOverview(
-      makeDashboardFixture({ timings: { elapsedSeconds: null, reason: '' } }),
+      makeDashboardFixture({
+        run: { elapsedSeconds: null },
+        timings: { elapsedSeconds: null, reason: '' },
+      }),
     );
     expect(noElapsed.componentInstance.elapsedLabel()).toBe('unavailable');
     expect(noElapsed.componentInstance.stackContext()).toBe('Targets main');
 
-    const unknown = await renderOverview(PARTIAL_DASHBOARD_FIXTURE);
+    const unknown = await renderOverview(makeDashboardFixture({ noAffected: null }));
     expect(unknown.componentInstance.noAffectedLabel()).toContain('Unknown');
   });
 
