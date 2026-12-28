@@ -1,5 +1,5 @@
 name: dogfood-minimal
-run-name: Dogfood minimal report (${{ github.event_name }}${{ github.event.action && format('/{0}', github.event.action) }}) for ${{ github.event.workflow_run.display_title || (inputs.run_id && format('CI run {0}', inputs.run_id)) || (github.event.workflow_run.id && format('CI run {0}', github.event.workflow_run.id)) || 'manual replay' }}
+run-name: Dogfood minimal report (${{ github.event.workflow_run.event || github.event_name }}) for ${{ github.event.workflow_run.display_title || (inputs.run_id && format('CI run {0}', inputs.run_id)) || (github.event.workflow_run.id && format('CI run {0}', github.event.workflow_run.id)) || 'manual replay' }}
 
 # Minimal dogfooding lane for the public reusable-report workflow. It uses the
 # same-revision local workflow and explicitly trusted pre-release candidate
