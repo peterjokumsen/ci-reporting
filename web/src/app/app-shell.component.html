@@ -1,5 +1,10 @@
 <header class="app-shell">
   <div class="app-shell__intro">
+    @if (indexHref(); as href) {
+      <a class="shell-index-link" data-testid="report-index-link" [href]="href">
+        <span aria-hidden="true">←</span> Report index
+      </a>
+    }
     <p class="eyebrow">CI Report</p>
     <h1 class="shell-title">{{ repositoryName() }}</h1>
     <p class="shell-subtitle">
@@ -26,9 +31,10 @@
         [class.is-active]="activeSection() === section.id"
         [attr.aria-current]="activeSection() === section.id ? 'page' : null"
         [attr.data-testid]="'nav-' + section.id"
+        [attr.aria-label]="label(section.id)"
         (click)="selectSection(section.id)"
       >
-        {{ section.label }}
+        {{ label(section.id) }}
         @if (!sectionAvailable(section.id)) {
           <span class="shell-nav__state">unavailable</span>
         }

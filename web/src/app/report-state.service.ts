@@ -33,6 +33,7 @@ import {
   sortOptionLabel,
   type ReportSortKey,
 } from './report-metrics';
+import { mergeScreenshotSearchParams } from './report-navigation';
 import { resolveReportOverview } from './report-provenance';
 import {
   REPORT_VIEWS,
@@ -533,14 +534,19 @@ export class ReportStateService {
   private buildShareableUrl(includeScreenshot: boolean): string {
     if (typeof window === 'undefined') return '';
     const url = new URL(window.location.href);
-    url.search = serializeReportUrlState(this.urlSnapshot(includeScreenshot), this.defaultView());
+    const serialized = serializeReportUrlState(
+      this.urlSnapshot(includeScreenshot),
+      this.defaultView(),
+    );
+    url.search = mergeScreenshotSearchParams(window.location.search, serialized);
     url.hash = '';
     return url.toString();
   }
 
   private syncUrl(mode: 'push' | 'replace'): void {
     if (typeof window === 'undefined' || typeof window.history?.pushState !== 'function') return;
-    const search = serializeReportUrlState(this.urlSnapshot(true), this.defaultView());
+    const serialized = serializeReportUrlState(this.urlSnapshot(true), this.defaultView());
+    const search = mergeScreenshotSearchParams(window.location.search, serialized);
     if (window.location.search === search) return;
     const url = new URL(window.location.href);
     url.search = search;

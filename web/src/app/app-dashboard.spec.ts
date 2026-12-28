@@ -52,6 +52,9 @@ async function render(
 }
 
 afterEach(() => {
+  window.history.replaceState(null, '', '/');
+  document.title = 'CI Report Dashboard';
+  TestBed.resetTestingModule();
   vi.unstubAllGlobals();
 });
 
