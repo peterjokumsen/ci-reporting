@@ -23,6 +23,8 @@ func main() {
 		runDashboard(os.Args[2:])
 	case "visual":
 		runVisual(os.Args[2:])
+	case "compare":
+		runCompare(os.Args[2:])
 	case "version", "--version", "-version":
 		fmt.Println("ci-dogfood dev")
 	default:
@@ -32,7 +34,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "Usage: ci-dogfood dashboard|visual [options]")
+	fmt.Fprintln(os.Stderr, "Usage: ci-dogfood dashboard|visual|compare [options]")
 }
 
 func runDashboard(args []string) {
@@ -98,4 +100,26 @@ func runVisual(args []string) {
 		os.Exit(1)
 	}
 	fmt.Printf("visual: status=%s baseline=%s capture=%s comparison=%s\n", evidence.Status, evidence.Baseline.Status, evidence.Capture.Status, evidence.Comparison.Status)
+}
+
+func runCompare(args []string) {
+	fs := flag.NewFlagSet("compare", flag.ExitOnError)
+	current := fs.String("current", "dist/.playwright/screenshots", "current screenshots dir")
+	baseline := fs.String("baseline", "", "baseline screenshots dir")
+	output := fs.String("output", "dist/.playwright/visual-diff", "visual diff output dir")
+	results := fs.String("results", "", "visual diff results JSON output path")
+	baselineLabel := fs.String("baseline-label", "", "baseline label")
+	fs.Parse(args)
+	err := dogfood.RunCompare(dogfood.CompareOptions{
+		Current:       *current,
+		Baseline:      *baseline,
+		Output:        *output,
+		Results:       *results,
+		BaselineLabel: *baselineLabel,
+		Out:           os.Stdout,
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 }

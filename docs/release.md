@@ -312,6 +312,23 @@ Failures before publishing keep the release as a recoverable draft; logs
 include release ID, tag, commit SHA and the failed invariant without printing
 tokens or credentials.
 
+## Dogfooding the released consumer contract
+
+The repository's `dogfood-released.yml` workflow is a real consumer of the
+released assets. It pins one exact tag (`v0.1.0`) for the downloaded CLI,
+viewer and reusable publishing workflow (`ci_report_version` and workflow
+`@v0.1.0` reference). It verifies availability, SHA-256 checksums, archive
+contents, viewer `version.json` and CLI `ci-report version` before using the
+assets. If the pinned release is missing, still a draft or missing any of the
+four required assets, the workflow records an explicit blocked summary and skips
+the released lane instead of falling back to candidate source or a floating
+`latest` reference. This is independent of the source reporting lane and never
+writes to GitHub Releases.
+
+When upgrading the released consumer pin, update the `CI_REPORT_VERSION` value,
+the workflow reference and the `ci_report_version` input together and run the
+workflow contract tests. See [`docs/dogfooding.md`](dogfooding.md) for details.
+
 ## Compatibility and upgrade rules
 
 - Pin `ci_report_version` and any viewer download to an exact release tag; do

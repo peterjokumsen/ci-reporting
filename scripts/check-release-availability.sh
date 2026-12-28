@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# -ne 3 ]]; then
+  echo "Usage: $0 <repository> <tag> <output-file>" >&2
+  exit 2
+fi
+
+repo="$1"
+tag="$2"
+output="$3"
+
+if [[ ! "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+  echo "Invalid repository: $repo" >&2
+  exit 2
+fi
+if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+  echo "Release tag must be an exact semantic version (received: $tag)." >&2
+  exit 2
+fi
+if [[ -z "$output" ]]; then
+  echo "Output file path is required." >&2
+  exit 2
+fi
+
+viewer="ci-report-viewer-${tag}.tar.gz"
+cli="ci-report-cli-${tag}-linux-amd64.tar.gz"
+required=("$viewer" "${viewer}.sha256" "$cli" "${cli}.sha256")
+
+release_json=""
+page=1
+while :; do
+  if ! page_json="$(gh api "repos/${repo}/releases?per_page=100&page=${page}")"; then
+    echo "Failed to list releases for ${repo}." >&2
+    exit 1
+  fi
+  release_json="$(jq -c --arg tag "$tag" '.[] | select(.tag_name == $tag)' <<<"$page_json" | head -n1 || true)"
+  if [[ -n "$release_json" ]]; then
+    break
+  fi
+  count="$(jq 'length' <<<"$page_json")"
+  if (( count < 100 )); then
+    break
+  fi
+  page=$((page + 1))
+done
+
+write_outputs() {
+  local available="$1" reason="$2" release_id="$3" release_url="$4"
+  {
+    echo "available=${available}"
+    echo "reason=${reason}"
+    echo "release_id=${release_id}"
+    echo "release_url=${release_url}"
+    echo "release_tag=${tag}"
+  } >>"$output"
+}
+
+if [[ -z "$release_json" ]]; then
+  write_outputs "false" "release-not-found" "" ""
+  echo "Released consumer lane BLOCKED: release ${tag} was not found in ${repo}."
+  exit 0
+fi
+
+release_id="$(jq -r '.id // empty' <<<"$release_json")"
+release_url="$(jq -r '.html_url // empty' <<<"$release_json")"
+draft="$(jq -r '.draft // false' <<<"$release_json")"
+if [[ "$draft" == "true" ]]; then
+  write_outputs "false" "release-draft" "$release_id" "$release_url"
+  echo "Released consumer lane BLOCKED: release ${tag} (ID ${release_id}) is still a draft."
+  exit 0
+fi
+
+missing=()
+for asset in "${required[@]}"; do
+  if ! jq -e --arg name "$asset" '(.assets // [])[]? | select(.name == $name)' <<<"$release_json" >/dev/null 2>&1; then
+    missing+=("$asset")
+  fi
+done
+if (( ${#missing[@]} > 0 )); then
+  IFS=,
+  reason="missing-release-assets:${missing[*]}"
+  write_outputs "false" "$reason" "$release_id" "$release_url"
+  echo "Released consumer lane BLOCKED: release ${tag} is missing required assets: ${missing[*]}"
+  exit 0
+fi
+
+write_outputs "true" "verified-assets-present" "$release_id" "$release_url"
+echo "Released consumer lane assets are available for ${tag} (release ID ${release_id})."
