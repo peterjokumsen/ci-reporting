@@ -16,9 +16,9 @@
       <h2>Unable to load the screenshot report</h2>
       <p>{{ error() }}</p>
     </div>
-  } @else if (manifest()) {
+  } @else if (manifest(); as report) {
     <ci-report-header
-      [baselineLabel]="manifest()?.baseline?.label ?? null"
+      [baselineLabel]="report.baseline?.label ?? null"
       [summary]="summary()"
       [themePreference]="themePreference()"
       [selectedStatuses]="filters().statuses"
@@ -35,9 +35,26 @@
       </output>
     }
 
-    <ci-report-overview [manifest]="manifest()" />
+    <ci-report-overview [manifest]="report" />
 
-    @if (manifest(); as report) {
+    @if (entries().length === 0 && !matrixAvailable()) {
+      <section class="state-message report-empty">
+        <h2>
+          {{
+            overview()?.captureStatus === 'failed'
+              ? 'Capture failed'
+              : 'No screenshots in this report'
+          }}
+        </h2>
+        <p>
+          {{
+            overview()?.captureStatus === 'failed'
+              ? 'The capture job failed and produced zero screenshots. Check the source run before treating this as an empty capture.'
+              : 'This manifest has zero screenshot entries. Review the capture and comparison status above for the recorded outcome.'
+          }}
+        </p>
+      </section>
+    } @else {
       <ci-report-filter-toolbar
         [entriesCount]="report.entries.length"
         [displayedCount]="filteredEntries().length"
@@ -68,7 +85,23 @@
         </p>
       }
 
-      @if (sortedEntries().length === 0) {
+      @if (reportView() === 'matrix') {
+        @if (matrixGroups().length === 0) {
+          <section class="state-message filter-empty">
+            <h2>No screenshots or expected coverage match the current search and filters.</h2>
+            <button type="button" class="reset-button" (click)="resetFilters()">
+              Clear all filters
+            </button>
+          </section>
+        } @else {
+          <ci-report-matrix
+            [groups]="matrixGroups()"
+            [collapsedGroups]="collapsedGroups()"
+            (groupToggle)="toggleGroup($event.platform, $event.app)"
+            (openEntry)="openEntry($event)"
+          />
+        }
+      } @else if (sortedEntries().length === 0) {
         <section class="state-message filter-empty" data-testid="filter-empty">
           <h2>No screenshots match the current search and filters</h2>
           <p>Adjust the search or clear all filters to see screenshots again.</p>
@@ -86,7 +119,7 @@
           [showUnchangedInChanges]="showUnchangedInChanges()"
           (toggleUnchanged)="toggleUnchangedInChanges()"
           (groupToggle)="toggleGroup($event.platform, $event.app)"
-          (openEntry)="openEntry()"
+          (openEntry)="openEntry($event)"
         />
       }
     }
