@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -49,16 +50,22 @@ func TestDocumentationLinksAndAnchors(t *testing.T) {
 		"examples/consumer-repo/README.md",
 		"e2e/README.md",
 	}
-	docFiles, err := filepath.Glob(filepath.Join(root, "docs", "*.md"))
-	if err != nil {
-		t.Fatalf("glob docs: %v", err)
-	}
-	for _, absolute := range docFiles {
+	err := filepath.WalkDir(filepath.Join(root, "docs"), func(absolute string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() || filepath.Ext(absolute) != ".md" {
+			return nil
+		}
 		relative, err := filepath.Rel(root, absolute)
 		if err != nil {
-			t.Fatalf("relative path for %s: %v", absolute, err)
+			return err
 		}
 		files = append(files, filepath.ToSlash(relative))
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk docs: %v", err)
 	}
 	sort.Strings(files)
 	anchorCache := map[string]map[string]bool{}
