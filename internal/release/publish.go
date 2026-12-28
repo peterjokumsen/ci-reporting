@@ -319,10 +319,28 @@ type uploadRetryState struct {
 	transientFailures int
 }
 
+type draftAssetReconciler struct {
+	client    *Client
+	releaseID int64
+	tag       string
+	name      string
+	local     []byte
+	opts      PublishOptions
+	retry     uploadRetryState
+}
+
 func reconcileDraftAsset(ctx context.Context, client *Client, releaseID int64, tag, name string, local []byte, opts PublishOptions) error {
-	retry := &uploadRetryState{maxAttempts: client.maxAttempts()}
+	reconciler := &draftAssetReconciler{
+		client:    client,
+		releaseID: releaseID,
+		tag:       tag,
+		name:      name,
+		local:     local,
+		opts:      opts,
+		retry:     uploadRetryState{maxAttempts: client.maxAttempts()},
+	}
 	for step := 0; step < 25; step++ {
-		done, err := reconcileDraftAssetStep(ctx, client, releaseID, tag, name, local, opts, retry)
+		done, err := reconciler.step(ctx)
 		if err != nil {
 			return err
 		}
@@ -333,26 +351,26 @@ func reconcileDraftAsset(ctx context.Context, client *Client, releaseID int64, t
 	return fmt.Errorf("could not reconcile remote asset %s on draft release ID %d after retries", name, releaseID)
 }
 
-func reconcileDraftAssetStep(ctx context.Context, client *Client, releaseID int64, tag, name string, local []byte, opts PublishOptions, retry *uploadRetryState) (bool, error) {
-	current, err := client.GetReleaseByID(ctx, releaseID)
+func (r *draftAssetReconciler) step(ctx context.Context) (bool, error) {
+	current, err := r.client.GetReleaseByID(ctx, r.releaseID)
 	if err != nil {
-		return false, fmt.Errorf("failed to read draft release ID %d while reconciling %s: %w", releaseID, name, err)
+		return false, fmt.Errorf("failed to read draft release ID %d while reconciling %s: %w", r.releaseID, r.name, err)
 	}
 	if !current.Draft {
 		return false, errAlreadyPublished
 	}
-	grouped, err := groupRemoteAssets(tag, current.Assets)
+	grouped, err := groupRemoteAssets(r.tag, current.Assets)
 	if err != nil {
-		return false, fmt.Errorf("draft release ID %d has invalid assets: %w", releaseID, err)
+		return false, fmt.Errorf("draft release ID %d has invalid assets: %w", r.releaseID, err)
 	}
-	group := grouped[name]
+	group := grouped[r.name]
 	if len(group) > 1 {
-		return false, deleteDuplicateDraftAssets(ctx, client, name, group, opts.Out)
+		return false, deleteDuplicateDraftAssets(ctx, r.client, r.name, group, r.opts.Out)
 	}
 	if len(group) == 1 {
-		return reconcileExistingDraftAsset(ctx, client, group[0], name, local, opts)
+		return reconcileExistingDraftAsset(ctx, r.client, group[0], r.name, r.local, r.opts)
 	}
-	return uploadDraftAsset(ctx, client, current, name, local, opts, retry)
+	return uploadDraftAsset(ctx, r.client, current, r.name, r.local, r.opts, &r.retry)
 }
 
 func reconcileExistingDraftAsset(ctx context.Context, client *Client, asset Asset, name string, local []byte, opts PublishOptions) (bool, error) {
