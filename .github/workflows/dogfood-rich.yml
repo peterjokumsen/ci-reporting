@@ -1,4 +1,5 @@
 name: dogfood-rich
+run-name: Dogfood rich report (${{ github.event_name }}${{ github.event.action && format('/{0}', github.event.action) }}) for ${{ format('CI run {0}', inputs.run_id) }}
 
 # Opt-in rich dogfooding lane for the reusable-report workflow. It reads the
 # source run's report-config artifact and evidence artifacts to exercise the
