@@ -84,7 +84,7 @@ permissions and add the secrets to the repository:
 
 | Secret | Value |
 |---|---|
-| `RELEASE_APP_ID` | GitHub App ID |
+| `RELEASE_APP_ID` | GitHub App ID or Client ID (passed to the action's `client-id` input) |
 | `RELEASE_APP_PRIVATE_KEY` | GitHub App private key (PEM) |
 
 Required App permissions: **Contents** read/write, **Issues** read/write,

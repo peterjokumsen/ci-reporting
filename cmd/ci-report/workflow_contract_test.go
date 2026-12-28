@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -99,10 +100,11 @@ func TestReleaseAutomationContracts(t *testing.T) {
 	root := repoRoot(t)
 	release := readContractFile(t, root, ".github/workflows/release.yml")
 	requireText(t, "release.yml", release,
+		"run-name: Release automation",
 		"workflow_run:",
 		"googleapis/release-please-action@",
 		"actions/create-github-app-token@",
-		"secrets.RELEASE_APP_ID",
+		"client-id: ${{ secrets.RELEASE_APP_ID }}",
 		"secrets.RELEASE_APP_PRIVATE_KEY",
 		"release-please-config.json",
 		".release-please-manifest.json",
@@ -111,6 +113,7 @@ func TestReleaseAutomationContracts(t *testing.T) {
 		"publish-release",
 	)
 	rejectText(t, "release.yml", release,
+		"app-id:",
 		"actions/checkout",
 		"workflow_dispatch:",
 		"softprops/action-gh-release",
@@ -119,6 +122,7 @@ func TestReleaseAutomationContracts(t *testing.T) {
 
 	publish := readContractFile(t, root, ".github/workflows/publish-release.yml")
 	requireText(t, "publish-release.yml", publish,
+		"run-name: Publish release",
 		"repository_dispatch:",
 		"workflow_dispatch:",
 		"actions/checkout@",
@@ -148,11 +152,34 @@ func TestReleaseAutomationContracts(t *testing.T) {
 		`"type": "generic"`,
 	)
 	manifest := readContractFile(t, root, ".release-please-manifest.json")
-	requireText(t, ".release-please-manifest.json", manifest, `".": "0.0.0"`)
+	var manifestVersions map[string]string
+	if err := json.Unmarshal([]byte(manifest), &manifestVersions); err != nil {
+		t.Fatalf(".release-please-manifest.json is not valid JSON: %v", err)
+	}
+	version, ok := manifestVersions["."]
+	if !ok {
+		t.Fatal(".release-please-manifest.json is missing the root package version")
+	}
+	if !regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`).MatchString(version) {
+		t.Errorf(".release-please-manifest.json root version is not semantic: %q", version)
+	}
+
 	versionFile := readContractFile(t, root, "internal/version/version.go")
-	requireText(t, "internal/version/version.go", versionFile, "x-release-please-version")
+	requireText(t, "internal/version/version.go", versionFile,
+		"x-release-please-version",
+		`const FallbackVersion = "v`+version+`"`,
+	)
+
 	packageJSON := readContractFile(t, root, "web/package.json")
-	requireText(t, "web/package.json", packageJSON, `"version": "0.0.0"`)
+	var webPackage struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal([]byte(packageJSON), &webPackage); err != nil {
+		t.Fatalf("web/package.json is not valid JSON: %v", err)
+	}
+	if webPackage.Version != version {
+		t.Errorf("web/package.json version = %q, want manifest version %q", webPackage.Version, version)
+	}
 }
 
 func TestConsumerExampleContracts(t *testing.T) {
