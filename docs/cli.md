@@ -12,7 +12,9 @@ Use an explicit published release tag and keep CLI and viewer on the same tag;
 see [release.md](release.md). The generic `reusable-report.yml` workflow
 installs and verifies the CLI automatically, so consumers using it need not run
 these commands. Viewer UX behavior and report schemas are documented in
-[web/README.md](../web/README.md).
+[web/README.md](../web/README.md); viewer/index UX enhancements merged on `main`
+target the upcoming `v0.4.0` release, and published `v0.3.0` assets predate
+them.
 
 ## Commands
 

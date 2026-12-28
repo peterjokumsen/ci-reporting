@@ -37,7 +37,9 @@ Pin an exact published release tag, never a branch or `latest`.
 workflow reference, verifies release assets, checksums, CLI version and viewer
 metadata, and rejects floating or mismatched references. `v0.3.0` is published
 with all four matching assets and contains `reusable-report.yml`; see
-[release verification](release.md#verification-and-extraction).
+[release verification](release.md#verification-and-extraction). The merged
+viewer UX changes target the upcoming `v0.4.0` release; published `v0.3.0`
+assets predate them.
 
 The callback job automatically:
 
@@ -46,14 +48,15 @@ The callback job automatically:
 - collects attempt-scoped run, job, check and artifact metadata;
 - generates `dashboard.json`, builds the viewer report and assembles the site
   snapshot;
-- renders the Angular viewer with repository identity, URL-backed section
-  navigation, overview summary/coverage meters, capability-aware sections,
-  readable metadata disclosures and responsive gallery/comparison layouts;
+- renders the Angular viewer (the upcoming `v0.4.0` viewer adds repository
+  identity, URL-backed section navigation, overview summary/coverage meters,
+  capability-aware sections, readable metadata disclosures and responsive
+  gallery/comparison layouts; published `v0.3.0` predates them);
 - uploads bounded-retention report and site artifacts, returning their names,
   IDs and URLs plus dashboard/gate/visual/baseline states as outputs and in the
   run summary.
 
-Before/after UX/UI captures are in
+Before/after UX/UI captures for the upcoming `v0.4.0` viewer are in
 [UX evidence](ux-evidence/README.md); viewer behavior lives in
 [web/README.md](../web/README.md).
 
@@ -91,14 +94,21 @@ config, unsafe artifacts, provenance errors and release mismatches fail closed.
 ## 3. Optional consumer-managed deployment
 
 The reusable workflow only produces artifacts; it never requests deployment
-permissions. Add a separate job with the hosting permissions you choose. A
-GitHub Pages example (matching
+permissions. Add a separate job with the hosting permissions you choose and
+deploy only trusted successful same-repository reports. A GitHub Pages example
+(matching
 [`examples/consumer-repo/.github/workflows/minimal-report.yml`](../examples/consumer-repo/.github/workflows/minimal-report.yml)):
 
 ```yaml
 deploy-pages:
   needs: report
-  if: github.event_name == 'workflow_run' && needs.report.outputs.kind == 'nightly'
+  if: >-
+    github.event_name == 'workflow_run' &&
+    github.ref == 'refs/heads/main' &&
+    github.event.workflow_run.head_repository.full_name == github.repository &&
+    needs.report.outputs.kind == 'nightly' &&
+    needs.report.outputs.conclusion == 'success' &&
+    needs.report.outputs.head_ref == 'main'
   runs-on: ubuntu-latest
   permissions:
     pages: write
@@ -118,6 +128,12 @@ deploy-pages:
     - id: deployment
       uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 ```
+
+Adjust the `refs/heads/main` and `head_ref == 'main'` branch checks if your
+trusted branch differs from `main`. The condition verifies the deployment
+workflow runs from the trusted branch, the source run belongs to this repository
+(not a fork), the report is a non-PR nightly report with a successful
+conclusion, and the source run was on the trusted branch.
 
 For another host, download `site_artifact_name` and deploy with that provider's
 credentials. Deployment is never inside `ci-reporting`.
