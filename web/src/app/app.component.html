@@ -16,6 +16,14 @@
       <p>{{ error() }}</p>
     </div>
   } @else if (manifest()) {
+    @if (urlNotices().length > 0) {
+      <output class="url-notices" aria-live="polite" aria-label="URL restoration notices">
+        @for (notice of urlNotices(); track notice) {
+          <span class="url-notice">{{ notice }}</span>
+        }
+      </output>
+    }
+
     <ci-report-overview [manifest]="manifest()" />
 
     @if (manifest(); as report) {

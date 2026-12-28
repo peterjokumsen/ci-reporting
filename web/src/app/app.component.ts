@@ -1,4 +1,11 @@
-import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  OnInit,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 import { AppShellComponent, type DashboardSection } from './app-shell.component';
 import { resolveExpectedCoverage } from './expected-coverage';
 import type { ScreenshotManifest } from './manifest';
@@ -14,6 +21,12 @@ import { metricLabel, sortEntries, type ReportSortKey } from './report-metrics';
 import { ReportOverviewComponent } from './report-overview.component';
 import type { ReportThemePreference } from './report-theme';
 import { ReportThemeService } from './report-theme.service';
+import {
+  REPORT_VIEWS,
+  parseReportUrlState,
+  serializeReportUrlState,
+  type ReportView,
+} from './report-url';
 
 @Component({
   selector: 'ci-ci-dashboard-root',
@@ -35,6 +48,8 @@ export class AppComponent implements OnInit {
   readonly error = signal<string | null>(null);
   readonly filters = signal<ReportFilters>(defaultFilters());
   readonly sortKey = signal<ReportSortKey>('default');
+  readonly reportView = signal<ReportView>('gallery');
+  readonly urlNotices = signal<readonly string[]>([]);
 
   readonly entries = computed(() => this.manifest()?.entries ?? []);
   readonly summary = computed(() => this.manifest()?.summary ?? null);
@@ -51,15 +66,11 @@ export class AppComponent implements OnInit {
           result.outcome !== 'unsupported',
       ).length,
   );
-  readonly options = computed(() =>
-    filterOptions(this.entries(), this.manifest()?.expected),
-  );
+  readonly options = computed(() => filterOptions(this.entries(), this.manifest()?.expected));
   readonly filteredEntries = computed(() =>
     filterEntries(this.entries(), this.filters(), this.manifest()?.expected),
   );
-  readonly sortedEntries = computed(() =>
-    sortEntries(this.filteredEntries(), this.sortKey()),
-  );
+  readonly sortedEntries = computed(() => sortEntries(this.filteredEntries(), this.sortKey()));
   readonly metricLabel = metricLabel;
 
   ngOnInit(): void {
@@ -92,31 +103,36 @@ export class AppComponent implements OnInit {
           return { ...current, statuses: values as ReportFilters['statuses'] };
       }
     });
+    this.syncUrl('push');
   }
 
   updateSort(value: string): void {
-    const allowed: readonly ReportSortKey[] = [
-      'default',
-      'largest-change',
-      'smallest-change',
-      'app',
-      'device',
-      'status',
-    ];
-    if ((allowed as readonly string[]).includes(value)) {
+    const allowed = ['default', 'largest-change', 'smallest-change', 'app', 'device', 'status'];
+    if (allowed.includes(value)) {
       this.sortKey.set(value as ReportSortKey);
+      this.syncUrl('push');
+    }
+  }
+
+  updateView(value: string): void {
+    if ((REPORT_VIEWS as readonly string[]).includes(value)) {
+      this.reportView.set(value as ReportView);
+      this.syncUrl('push');
     }
   }
 
   resetFilters(): void {
     this.filters.set(defaultFilters());
+    this.syncUrl('push');
   }
 
   private async loadManifest(): Promise<void> {
     this.loading.set(true);
     this.error.set(null);
     try {
-      this.manifest.set(await this.reportData.load());
+      const manifest = await this.reportData.load();
+      this.manifest.set(manifest);
+      this.restoreFromLocation();
     } catch (error) {
       this.error.set(
         error instanceof Error ? error.message : 'Could not load screenshot manifest.',
@@ -124,5 +140,44 @@ export class AppComponent implements OnInit {
     } finally {
       this.loading.set(false);
     }
+  }
+
+  private restoreFromLocation(): void {
+    if (typeof window === 'undefined') return;
+    const manifest = this.manifest();
+    if (!manifest) return;
+    const parsed = parseReportUrlState(window.location.search, {
+      entries: manifest.entries,
+      options: filterOptions(manifest.entries, manifest.expected),
+    });
+    this.filters.set(parsed.filters);
+    this.sortKey.set(parsed.sortKey);
+    this.reportView.set(parsed.view);
+    this.urlNotices.set(parsed.notices);
+  }
+
+  private syncUrl(mode: 'push' | 'replace'): void {
+    if (typeof window === 'undefined' || typeof window.history?.pushState !== 'function') return;
+    const search = serializeReportUrlState(
+      {
+        filters: this.filters(),
+        sortKey: this.sortKey(),
+        view: this.reportView(),
+        screenshot: null,
+        viewerMode: null,
+      },
+      'gallery',
+    );
+    if (window.location.search === search) return;
+    const url = new URL(window.location.href);
+    url.search = search;
+    url.hash = '';
+    const target = `${url.pathname}${url.search}`;
+    if (mode === 'push') {
+      window.history.pushState(null, '', target);
+    } else {
+      window.history.replaceState(null, '', target);
+    }
+    this.urlNotices.set([]);
   }
 }

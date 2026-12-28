@@ -47,6 +47,7 @@ const manifest: ScreenshotManifest = {
 };
 
 afterEach(() => {
+  window.history.replaceState(null, '', '/');
   TestBed.resetTestingModule();
   vi.restoreAllMocks();
 });
