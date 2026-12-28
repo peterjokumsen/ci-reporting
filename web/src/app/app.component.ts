@@ -11,6 +11,7 @@ import { AppShellComponent, type DashboardSection } from './app-shell.component'
 import { ComparisonViewerComponent } from './comparison-viewer.component';
 import { DashboardAffectedComponent } from './dashboard/dashboard-affected.component';
 import { DashboardDataService } from './dashboard/dashboard-data.service';
+import { DashboardNxComponent } from './dashboard/dashboard-nx.component';
 import { DashboardOverviewComponent } from './dashboard/dashboard-overview.component';
 import { resolveExpectedCoverage } from './expected-coverage';
 import { isMatrixSuitable } from './report-matrix';
@@ -32,6 +33,7 @@ import type { ViewerMode } from './report-url';
     AppShellComponent,
     ComparisonViewerComponent,
     DashboardAffectedComponent,
+    DashboardNxComponent,
     DashboardOverviewComponent,
     ReportFilterToolbarComponent,
     ReportGalleryComponent,

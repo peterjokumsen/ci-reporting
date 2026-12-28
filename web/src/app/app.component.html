@@ -162,6 +162,9 @@
         @case ('affected') {
           <ci-dashboard-affected [report]="report" />
         }
+        @case ('nx') {
+          <ci-dashboard-nx [report]="report" />
+        }
         @default {
           <section class="state-message">
             <h2>{{ activeSection() }}</h2>
