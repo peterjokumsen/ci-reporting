@@ -2,46 +2,218 @@ name: reusable-publish-report
 on:
   workflow_call:
     inputs:
-      report_dir:
-        required: true
+      report_artifact_name:
+        description: Artifact containing the generated report directory.
+        required: false
         type: string
+        default: ci-report
+      report_dir:
+        description: Directory where the report artifact is extracted.
+        required: false
+        type: string
+        default: dist/ci-report/report
       output_dir:
+        description: Directory where the assembled site snapshot is written.
         required: false
         type: string
         default: dist/ci-report/site
+      site_artifact_name:
+        description: Artifact name used to upload the assembled site snapshot.
+        required: false
+        type: string
+        default: ci-report-site
+      existing_site_artifact_name:
+        description: Optional existing site artifact to copy and retain before adding the new report.
+        required: false
+        type: string
+        default: ''
+      existing_site_run_id:
+        description: Workflow run ID containing the existing site artifact; defaults to the current run.
+        required: false
+        type: string
+        default: ''
+      existing_site_dir:
+        description: Directory where the existing site artifact is extracted.
+        required: false
+        type: string
+        default: dist/ci-report/existing-site
       kind:
+        description: Report kind, either pr or nightly.
         required: false
         type: string
         default: pr
       pr_number:
+        description: Pull request number required when kind is pr.
         required: false
         type: string
         default: ''
-      publish_pages:
+      max_prs:
+        description: Maximum number of PR reports retained after publishing.
         required: false
-        type: boolean
-        default: true
+        type: string
+        default: '5'
+      run_url:
+        description: Optional source workflow run URL recorded in report metadata.
+        required: false
+        type: string
+        default: ''
+      updated_at:
+        description: Optional RFC3339 report update timestamp.
+        required: false
+        type: string
+        default: ''
+      ci_report_version:
+        description: Exact released tag of ci-reporting and its compatible viewer asset.
+        required: false
+        type: string
+        default: v0.1.0
+    outputs:
+      site_artifact_name:
+        description: Name of the uploaded site artifact.
+        value: ${{ jobs.publish.outputs.site_artifact_name }}
 jobs:
   publish:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      site_artifact_name: ${{ steps.metadata.outputs.site_artifact_name }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Validate inputs
+        shell: bash
+        env:
+          CI_REPORT_VERSION: ${{ inputs.ci_report_version }}
+          KIND: ${{ inputs.kind }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          MAX_PRS: ${{ inputs.max_prs }}
+          REPORT_ARTIFACT_NAME: ${{ inputs.report_artifact_name }}
+          SITE_ARTIFACT_NAME: ${{ inputs.site_artifact_name }}
+          REPORT_DIR: ${{ inputs.report_dir }}
+          OUTPUT_DIR: ${{ inputs.output_dir }}
+          EXISTING_SITE_ARTIFACT_NAME: ${{ inputs.existing_site_artifact_name }}
+          EXISTING_SITE_RUN_ID: ${{ inputs.existing_site_run_id }}
+          EXISTING_SITE_DIR: ${{ inputs.existing_site_dir }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$CI_REPORT_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]]; then
+            echo "ci_report_version must be an exact semantic release tag such as v0.1.0 (received: $CI_REPORT_VERSION)." >&2
+            exit 1
+          fi
+          if [[ "$KIND" != "pr" && "$KIND" != "nightly" ]]; then
+            echo "kind must be pr or nightly (received: $KIND)." >&2
+            exit 1
+          fi
+          if [[ "$KIND" == "pr" && ! "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+            echo "pr_number must be a positive integer when kind is pr (received: $PR_NUMBER)." >&2
+            exit 1
+          fi
+          if [[ ! "$MAX_PRS" =~ ^[1-9][0-9]*$ ]]; then
+            echo "max_prs must be a positive integer (received: $MAX_PRS)." >&2
+            exit 1
+          fi
+          if [[ -z "$REPORT_ARTIFACT_NAME" || -z "$SITE_ARTIFACT_NAME" ]]; then
+            echo "report_artifact_name and site_artifact_name must not be empty." >&2
+            exit 1
+          fi
+          if [[ -z "$REPORT_DIR" || -z "$OUTPUT_DIR" || "$REPORT_DIR" == "$OUTPUT_DIR" ]]; then
+            echo "report_dir and output_dir must be non-empty and different." >&2
+            exit 1
+          fi
+          if [[ -n "$EXISTING_SITE_ARTIFACT_NAME" && "$EXISTING_SITE_ARTIFACT_NAME" == "$SITE_ARTIFACT_NAME" && -z "$EXISTING_SITE_RUN_ID" ]]; then
+            echo "existing_site_artifact_name cannot equal site_artifact_name in the current run." >&2
+            exit 1
+          fi
+          if [[ -n "$EXISTING_SITE_RUN_ID" && ! "$EXISTING_SITE_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "existing_site_run_id must be a positive integer when provided." >&2
+            exit 1
+          fi
+          if [[ -n "$EXISTING_SITE_ARTIFACT_NAME" && "$EXISTING_SITE_DIR" == "$OUTPUT_DIR" ]]; then
+            echo "existing_site_dir and output_dir must be different." >&2
+            exit 1
+          fi
+      - name: Download report artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.report_artifact_name }}
+          path: ${{ inputs.report_dir }}
+      - name: Download existing site artifact from current run
+        if: ${{ inputs.existing_site_artifact_name != '' && inputs.existing_site_run_id == '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.existing_site_artifact_name }}
+          path: ${{ inputs.existing_site_dir }}
+      - name: Download existing site artifact from previous run
+        if: ${{ inputs.existing_site_artifact_name != '' && inputs.existing_site_run_id != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.existing_site_artifact_name }}
+          path: ${{ inputs.existing_site_dir }}
+          run-id: ${{ inputs.existing_site_run_id }}
+          github-token: ${{ github.token }}
+      - name: Download versioned ci-report CLI
+        shell: bash
+        env:
+          CI_REPORT_VERSION: ${{ inputs.ci_report_version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cli_dir="dist/ci-report/cli"
+          mkdir -p "$cli_dir"
+          gh release download "$CI_REPORT_VERSION" \
+            --repo peterjokumsen/ci-reporting \
+            --dir "$cli_dir" \
+            --pattern "ci-report-cli-${CI_REPORT_VERSION}-linux-amd64.tar.gz" \
+            --pattern "ci-report-cli-${CI_REPORT_VERSION}-linux-amd64.tar.gz.sha256"
+          (
+            cd "$cli_dir"
+            sha256sum -c "ci-report-cli-${CI_REPORT_VERSION}-linux-amd64.tar.gz.sha256"
+          )
+          tar -xzf "$cli_dir/ci-report-cli-${CI_REPORT_VERSION}-linux-amd64.tar.gz" -C "$cli_dir"
+          echo "$PWD/$cli_dir" >> "$GITHUB_PATH"
+          installed_version="$("$cli_dir/ci-report" version)"
+          if [[ "$installed_version" != "ci-report ${CI_REPORT_VERSION}" ]]; then
+            echo "Installed ci-report version '${installed_version}' does not match requested ${CI_REPORT_VERSION}." >&2
+            exit 1
+          fi
       - name: Assemble site
+        shell: bash
         env:
           REPORT_DIR: ${{ inputs.report_dir }}
           OUTPUT_DIR: ${{ inputs.output_dir }}
           KIND: ${{ inputs.kind }}
           PR_NUMBER: ${{ inputs.pr_number }}
+          MAX_PRS: ${{ inputs.max_prs }}
+          EXISTING_SITE_ARTIFACT_NAME: ${{ inputs.existing_site_artifact_name }}
+          EXISTING_SITE_DIR: ${{ inputs.existing_site_dir }}
+          RUN_URL: ${{ inputs.run_url }}
+          UPDATED_AT: ${{ inputs.updated_at }}
         run: |
           set -euo pipefail
-          go install github.com/peterjokumsen/ci-reporting/cmd/ci-report@latest
-          args=(assemble --report "$REPORT_DIR" --output "$OUTPUT_DIR" --kind "$KIND")
-          if [ -n "$PR_NUMBER" ]; then
+          args=(assemble --report "$REPORT_DIR" --output "$OUTPUT_DIR" --kind "$KIND" --max-prs "$MAX_PRS")
+          if [[ "$KIND" == "pr" ]]; then
             args+=(--pr-number "$PR_NUMBER")
           fi
+          if [[ -n "$EXISTING_SITE_ARTIFACT_NAME" ]]; then
+            args+=(--site "$EXISTING_SITE_DIR")
+          fi
+          if [[ -n "$RUN_URL" ]]; then
+            args+=(--run-url "$RUN_URL")
+          fi
+          if [[ -n "$UPDATED_AT" ]]; then
+            args+=(--updated-at "$UPDATED_AT")
+          fi
           ci-report "${args[@]}"
-      - name: Upload artifact
+      - name: Upload site artifact
+        id: upload-site
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ci-report-site
+          name: ${{ inputs.site_artifact_name }}
           path: ${{ inputs.output_dir }}
+          if-no-files-found: error
+      - name: Record output
+        id: metadata
+        shell: bash
+        env:
+          SITE_ARTIFACT_NAME: ${{ inputs.site_artifact_name }}
+        run: echo "site_artifact_name=${SITE_ARTIFACT_NAME}" >> "$GITHUB_OUTPUT"

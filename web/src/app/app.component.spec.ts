@@ -15,14 +15,14 @@ import { REPORT_THEME_ATTRIBUTE, REPORT_THEME_STORAGE_KEY } from './report-theme
 
 const changed: ScreenshotManifestEntry = {
   platform: 'web',
-  app: 'web-dashboard',
+  app: 'consumer-dashboard',
   device: 'desktop-chrome',
   state: 'populated',
   status: 'changed',
   images: {
-    current: 'images/current/web-dashboard/desktop-chrome/populated.png',
-    previous: 'images/previous/web-dashboard/desktop-chrome/populated.png',
-    diff: 'images/diff/web-dashboard/desktop-chrome/populated.png',
+    current: 'images/current/consumer-dashboard/desktop-chrome/populated.png',
+    previous: 'images/previous/consumer-dashboard/desktop-chrome/populated.png',
+    diff: 'images/diff/consumer-dashboard/desktop-chrome/populated.png',
   },
   diffPixels: 25,
   comparisonPixels: 100,
@@ -32,11 +32,11 @@ const entries: ScreenshotManifestEntry[] = [
   changed,
   {
     platform: 'web',
-    app: 'web-shell',
+    app: 'consumer-shell',
     device: 'desktop-chrome',
     state: 'ready',
     status: 'unchanged',
-    images: { current: 'images/current/web-shell/desktop-chrome/ready.png' },
+    images: { current: 'images/current/consumer-shell/desktop-chrome/ready.png' },
   },
   {
     platform: 'mobile',
@@ -48,11 +48,11 @@ const entries: ScreenshotManifestEntry[] = [
   },
   {
     platform: 'web',
-    app: 'web-timeline',
+    app: 'consumer-timeline',
     device: 'pixel-7',
     state: 'removed',
     status: 'removed',
-    images: { previous: 'images/previous/web-timeline/pixel-7/removed.png' },
+    images: { previous: 'images/previous/consumer-timeline/pixel-7/removed.png' },
   },
 ];
 
@@ -224,12 +224,12 @@ describe('AppComponent viewer', () => {
 
     dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     fixture.detectChanges();
-    expect(viewer(element).textContent).toContain('web-shell');
+    expect(viewer(element).textContent).toContain('consumer-shell');
 
     dialog = viewer(element);
     dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
     fixture.detectChanges();
-    expect(viewer(element).textContent).toContain('web-dashboard');
+    expect(viewer(element).textContent).toContain('consumer-dashboard');
 
     dialog = viewer(element);
     dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -251,7 +251,7 @@ describe('AppComponent viewer', () => {
     clickButton(dialog, 'Next');
     fixture.detectChanges();
     expect(viewer(element).textContent).toContain('mobile-app');
-    expect(viewer(element).textContent).not.toContain('web-shell');
+    expect(viewer(element).textContent).not.toContain('consumer-shell');
   });
 
   it('supports zoom, pan on pointer drag, actual size and fit reset', async () => {
@@ -363,7 +363,7 @@ describe('AppComponent viewer', () => {
     fixture.detectChanges();
     const dialog = viewer(element);
     expect(
-      dialog.querySelector('a[download="web-dashboard-desktop-chrome-populated-current.png"]'),
+      dialog.querySelector('a[download="consumer-dashboard-desktop-chrome-populated-current.png"]'),
     ).not.toBeNull();
     clickButton(dialog, 'Full screen');
     expect(requestFullscreen).toHaveBeenCalled();
@@ -400,7 +400,7 @@ describe('AppComponent viewer', () => {
     const small = {
       ...changed,
       state: 'small-change',
-      app: 'web-timeline',
+      app: 'consumer-timeline',
       diffPixels: 1,
       comparisonPixels: 100,
     };
@@ -537,7 +537,7 @@ describe('AppComponent viewer', () => {
           status: 'succeeded',
           scope: 'affected',
           complete: true,
-          apps: ['web-dashboard'],
+          apps: ['consumer-dashboard'],
         },
         comparison: { status: 'unavailable', complete: false },
       }),
@@ -684,7 +684,7 @@ describe('AppComponent viewer', () => {
     );
     fixture.detectChanges();
     clickButton(viewer(element), 'Next');
-    expect(viewer(element).textContent).toContain('web-dashboard');
+    expect(viewer(element).textContent).toContain('consumer-dashboard');
     clickButton(viewer(element), 'Full screen');
     await Promise.resolve();
     expect(requestFullscreen).toHaveBeenCalled();
@@ -700,23 +700,23 @@ describe('AppComponent viewer', () => {
       state: 'populated-dark',
       status: 'unchanged',
       images: {
-        current: 'images/current/web-dashboard/desktop-chrome/populated-dark.png',
+        current: 'images/current/consumer-dashboard/desktop-chrome/populated-dark.png',
       },
       diffPixels: undefined,
       comparisonPixels: undefined,
     };
     const all = [changed, dark];
     visit(
-      '/pr/42/?app=web-dashboard&theme=light&status=changed&sort=largest-change&view=changes&shot=web%2Fweb-dashboard%2Fdesktop-chrome%2Fpopulated&mode=overlay',
+      '/pr/42/?app=consumer-dashboard&theme=light&status=changed&sort=largest-change&view=changes&shot=web%2Fconsumer-dashboard%2Fdesktop-chrome%2Fpopulated&mode=overlay',
     );
     const fixture = await render(async () =>
       makeManifest({ entries: all, summary: summarizeEntries(all) }),
     );
     const element = fixture.nativeElement as HTMLElement;
     expect(window.location.pathname).toBe('/pr/42/');
-    expect(window.location.search).toContain('shot=web%2Fweb-dashboard');
+    expect(window.location.search).toContain('shot=web%2Fconsumer-dashboard');
     expect(fixture.componentInstance.filters()).toMatchObject({
-      apps: ['web-dashboard'],
+      apps: ['consumer-dashboard'],
       themes: ['light'],
       statuses: ['changed'],
     });
@@ -729,7 +729,7 @@ describe('AppComponent viewer', () => {
     ).toBe('true');
     const dialog = viewer(element);
     expect(dialog.querySelector('.viewer-image')?.getAttribute('src')).toBe(
-      'images/previous/web-dashboard/desktop-chrome/populated.png',
+      'images/previous/consumer-dashboard/desktop-chrome/populated.png',
     );
     expect(dialog.querySelector('.viewer-image')?.getAttribute('src')?.startsWith('/')).toBe(false);
   });
@@ -750,7 +750,7 @@ describe('AppComponent viewer', () => {
     );
     fixture.detectChanges();
     const screenshotUrl = `${window.location.pathname}${window.location.search}`;
-    expect(window.location.search).toContain('shot=web%2Fweb-dashboard');
+    expect(window.location.search).toContain('shot=web%2Fconsumer-dashboard');
     expect(pushSpy.mock.calls.some((call) => String(call[2]).includes('shot='))).toBe(true);
 
     window.history.replaceState(null, '', filteredUrl);
@@ -763,7 +763,7 @@ describe('AppComponent viewer', () => {
     window.history.replaceState(null, '', screenshotUrl);
     window.dispatchEvent(new PopStateEvent('popstate'));
     fixture.detectChanges();
-    expect(viewer(element).textContent).toContain('web-dashboard');
+    expect(viewer(element).textContent).toContain('consumer-dashboard');
     expect(fixture.componentInstance.filters().statuses).toEqual(['changed', 'new', 'removed']);
   });
 
@@ -822,7 +822,7 @@ describe('AppComponent viewer', () => {
       const screenshotUrl = new URL(String(writeText.mock.calls[1][0]));
       expect(screenshotUrl.pathname).toBe('/nightly/');
       const shot = screenshotUrl.searchParams.get('shot');
-      expect(shot).toBe('web/web-dashboard/desktop-chrome/populated');
+      expect(shot).toBe('web/consumer-dashboard/desktop-chrome/populated');
       expect(screenshotUrl.searchParams.get('mode')).toBe('overlay');
       expect(screenshotUrl.searchParams.get('status')).toBe('changed');
       expect(viewer(element).textContent).toContain('Screenshot link copied (latest report URL).');
@@ -850,7 +850,7 @@ describe('AppComponent viewer', () => {
 
   it('shows clear fallback notices for missing linked screenshots and invalid legacy parameters', async () => {
     visit(
-      '/pr/7/?utm_source=email&status=weird&shot=web%2Fweb-dashboard%2Fdesktop-chrome%2Fmissing',
+      '/pr/7/?utm_source=email&status=weird&shot=web%2Fconsumer-dashboard%2Fdesktop-chrome%2Fmissing',
     );
     const fixture = await render();
     const element = fixture.nativeElement as HTMLElement;
@@ -866,7 +866,7 @@ describe('AppComponent viewer', () => {
       ...changed,
       state: 'populated-dark',
       status: 'unchanged',
-      images: { current: 'images/current/web-dashboard/desktop-chrome/populated-dark.png' },
+      images: { current: 'images/current/consumer-dashboard/desktop-chrome/populated-dark.png' },
       diffPixels: undefined,
       comparisonPixels: undefined,
     };
@@ -902,28 +902,28 @@ describe('AppComponent viewer', () => {
     const expected = [
       {
         platform: 'web' as const,
-        app: 'web-dashboard',
+        app: 'consumer-dashboard',
         device: 'desktop-chrome',
         state: 'populated',
         theme: 'light' as const,
       },
       {
         platform: 'web' as const,
-        app: 'web-dashboard',
+        app: 'consumer-dashboard',
         device: 'pixel-7',
         state: 'populated',
         theme: 'light' as const,
       },
       {
         platform: 'web' as const,
-        app: 'web-dashboard',
+        app: 'consumer-dashboard',
         device: 'desktop-chrome',
         state: 'populated-dark',
         theme: 'dark' as const,
       },
       {
         platform: 'web' as const,
-        app: 'web-dashboard',
+        app: 'consumer-dashboard',
         device: 'pixel-7',
         state: 'populated-dark',
         theme: 'dark' as const,
@@ -934,7 +934,7 @@ describe('AppComponent viewer', () => {
       state: 'populated-dark',
       status: 'unchanged',
       images: {
-        current: 'images/current/web-dashboard/desktop-chrome/populated-dark.png',
+        current: 'images/current/consumer-dashboard/desktop-chrome/populated-dark.png',
       },
       diffPixels: undefined,
       comparisonPixels: undefined,
@@ -952,7 +952,7 @@ describe('AppComponent viewer', () => {
     expect(fixture.componentInstance.reportView()).toBe('matrix');
     const matrixScroll = element.querySelector<HTMLElement>('.matrix-scroll');
     expect(matrixScroll?.tagName).toBe('SECTION');
-    expect(matrixScroll?.getAttribute('aria-label')).toContain('web-dashboard');
+    expect(matrixScroll?.getAttribute('aria-label')).toContain('consumer-dashboard');
     expect(element.querySelectorAll('button.matrix-cell').length).toBeGreaterThan(0);
     const headers = Array.from(element.querySelectorAll('.matrix-table thead th')).map((header) =>
       header.textContent?.trim(),
@@ -972,7 +972,7 @@ describe('AppComponent viewer', () => {
     expect(openButton?.getAttribute('aria-label')).toContain('Open populated on desktop-chrome');
     openButton!.click();
     fixture.detectChanges();
-    expect(viewer(element).textContent).toContain('web-dashboard');
+    expect(viewer(element).textContent).toContain('consumer-dashboard');
     expect(fixture.componentInstance.viewerEntry()).toBe(changed);
 
     fixture.componentInstance.updateView('gallery');
@@ -1079,7 +1079,7 @@ describe('AppComponent viewer', () => {
   it('renders long labels, status icons, broken image placeholders and theme controls for synthetic fixtures', async () => {
     const longEntry: ScreenshotManifestEntry = {
       ...changed,
-      app: 'web-dashboard-with-an-extremely-long-application-name-for-mobile-layout',
+      app: 'consumer-dashboard-with-an-extremely-long-application-name-for-mobile-layout',
       state: 'populated-with-a-very-long-state-label-that-must-wrap-without-overflowing',
       status: 'changed',
     };
@@ -1140,7 +1140,7 @@ describe('AppComponent viewer', () => {
       device: 'pixel-7',
       state: 'onboarding',
       status: 'new',
-      images: { current: 'images/current/web-dashboard/pixel-7/onboarding.png' },
+      images: { current: 'images/current/consumer-dashboard/pixel-7/onboarding.png' },
       diffPixels: undefined,
       comparisonPixels: undefined,
     };
@@ -1165,7 +1165,7 @@ describe('AppComponent viewer', () => {
     const appCounts = Array.from(element.querySelectorAll<HTMLElement>('.app-count-chip')).map(
       (chip) => chip.textContent?.replace(/\s+/g, ' ').trim(),
     );
-    expect(appCounts).toEqual(['mobile-app 1', 'web-dashboard 1', 'web-shell 1', 'web-timeline 1']);
+    expect(appCounts).toEqual(['mobile-app 1', 'consumer-dashboard 1', 'consumer-shell 1', 'consumer-timeline 1']);
 
     const search = element.querySelector<HTMLInputElement>('[data-testid="filter-search"]')!;
     search.value = 'desktop';
@@ -1183,7 +1183,7 @@ describe('AppComponent viewer', () => {
     expect(fixture.componentInstance.filters().search).toBe('');
     expect(element.querySelectorAll('.entry-card')).toHaveLength(4);
 
-    for (const app of ['web-dashboard', 'web-shell']) {
+    for (const app of ['consumer-dashboard', 'consumer-shell']) {
       const checkbox = element.querySelector<HTMLInputElement>(
         `[data-testid="filter-app"] input[value="${app}"]`,
       )!;
@@ -1191,28 +1191,28 @@ describe('AppComponent viewer', () => {
       checkbox.dispatchEvent(new Event('change'));
     }
     fixture.detectChanges();
-    expect(fixture.componentInstance.filters().apps).toEqual(['web-dashboard', 'web-shell']);
+    expect(fixture.componentInstance.filters().apps).toEqual(['consumer-dashboard', 'consumer-shell']);
     expect(element.querySelectorAll('.entry-card')).toHaveLength(2);
     expect(element.textContent).toContain('Showing 2 of 4 screenshots');
     expect(new URLSearchParams(window.location.search).getAll('app')).toEqual([
-      'web-dashboard',
-      'web-shell',
+      'consumer-dashboard',
+      'consumer-shell',
     ]);
     expect(appCountsOf(element)).toEqual([
       'mobile-app 1',
-      'web-dashboard 1',
-      'web-shell 1',
-      'web-timeline 1',
+      'consumer-dashboard 1',
+      'consumer-shell 1',
+      'consumer-timeline 1',
     ]);
 
-    element.querySelector<HTMLButtonElement>('[aria-label="Remove App: web-shell"]')!.click();
+    element.querySelector<HTMLButtonElement>('[aria-label="Remove App: consumer-shell"]')!.click();
     fixture.detectChanges();
-    expect(fixture.componentInstance.filters().apps).toEqual(['web-dashboard']);
+    expect(fixture.componentInstance.filters().apps).toEqual(['consumer-dashboard']);
     expect(appCountsOf(element)).toEqual([
       'mobile-app 1',
-      'web-dashboard 1',
-      'web-shell 1',
-      'web-timeline 1',
+      'consumer-dashboard 1',
+      'consumer-shell 1',
+      'consumer-timeline 1',
     ]);
 
     search.value = 'does-not-exist';
@@ -1274,7 +1274,7 @@ describe('AppComponent viewer', () => {
     const expected = [
       {
         platform: 'web' as const,
-        app: 'web-dashboard',
+        app: 'consumer-dashboard',
         device: 'desktop-chrome',
         state: 'populated',
         theme: 'dark' as const,

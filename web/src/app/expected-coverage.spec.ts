@@ -5,21 +5,21 @@ import { summarizeEntries, type ExpectedScreenshotScenario } from './manifest';
 const expected: ExpectedScreenshotScenario[] = [
   {
     platform: 'web',
-    app: 'web-dashboard',
+    app: 'consumer-dashboard',
     device: 'desktop-chrome',
     state: 'populated',
     theme: 'light',
   },
   {
     platform: 'web',
-    app: 'web-dashboard',
+    app: 'consumer-dashboard',
     device: 'desktop-chrome',
     state: 'populated-dark',
     theme: 'dark',
   },
   {
     platform: 'web',
-    app: 'web-dashboard',
+    app: 'consumer-dashboard',
     device: 'pixel-7',
     state: 'mobile-only',
     theme: 'light',
@@ -27,7 +27,7 @@ const expected: ExpectedScreenshotScenario[] = [
   },
   {
     platform: 'web',
-    app: 'web-review',
+    app: 'consumer-review',
     device: 'desktop-chrome',
     state: 'pending',
     theme: 'light',
@@ -35,7 +35,7 @@ const expected: ExpectedScreenshotScenario[] = [
   },
   {
     platform: 'web',
-    app: 'web-chat',
+    app: 'consumer-chat',
     device: 'desktop-chrome',
     state: 'ready',
     theme: 'light',
@@ -47,11 +47,11 @@ function manifest(overrides: Partial<CoverageManifest> = {}): CoverageManifest {
   const entries = overrides.entries ?? [
     {
       platform: 'web' as const,
-      app: 'web-dashboard',
+      app: 'consumer-dashboard',
       device: 'desktop-chrome',
       state: 'populated',
       status: 'unchanged' as const,
-      images: { current: 'images/current/web-dashboard/desktop-chrome/populated.png' },
+      images: { current: 'images/current/consumer-dashboard/desktop-chrome/populated.png' },
     },
   ];
   return {
@@ -76,7 +76,7 @@ describe('expected screenshot coverage resolution', () => {
     ]);
     expect(results[0].actual?.state).toBe('populated');
     expect(manifest().entries).toHaveLength(1);
-    expect(scenarioKey(expected[0])).toBe('web/web-dashboard/desktop-chrome/populated');
+    expect(scenarioKey(expected[0])).toBe('web/consumer-dashboard/desktop-chrome/populated');
   });
 
   it('distinguishes failed, expected-missing, not-run and unknown absent scenarios', () => {
@@ -102,7 +102,7 @@ describe('expected screenshot coverage resolution', () => {
     expect(affected[1].outcome).toBe('not-run');
 
     const affectedAppOnly = resolveExpectedCoverage(
-      manifest({ capture: { status: 'succeeded', scope: 'affected', apps: ['web-dashboard'] } }),
+      manifest({ capture: { status: 'succeeded', scope: 'affected', apps: ['consumer-dashboard'] } }),
     );
     expect(affectedAppOnly[1].outcome).toBe('unknown');
 

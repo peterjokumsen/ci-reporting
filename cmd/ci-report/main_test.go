@@ -6,7 +6,10 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/peterjokumsen/ci-reporting/internal/version"
 )
 
 func writeTestScreenshot(t *testing.T, path string) {
@@ -120,5 +123,16 @@ func TestRunAssembleWithAllOptions(t *testing.T) {
 	})
 	if _, err := os.Stat(filepath.Join(nightly, "nightly", "meta.json")); err != nil {
 		t.Fatalf("nightly report missing: %v", err)
+	}
+}
+
+func TestRunVersion(t *testing.T) {
+	original := version.Version
+	t.Cleanup(func() { version.Version = original })
+	version.Version = "v9.8.7"
+	var output strings.Builder
+	runVersion(&output)
+	if got := output.String(); got != "ci-report v9.8.7\n" {
+		t.Fatalf("runVersion() = %q", got)
 	}
 }

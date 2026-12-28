@@ -7,32 +7,32 @@ import { ReportGalleryComponent } from './report-gallery.component';
 const entries: ScreenshotManifestEntry[] = [
   {
     platform: 'web',
-    app: 'web-dashboard',
+    app: 'consumer-dashboard',
     device: 'desktop-chrome',
     state: 'populated',
     status: 'changed',
     images: {
-      current: 'images/current/web-dashboard/desktop-chrome/populated.png',
-      previous: 'images/previous/web-dashboard/desktop-chrome/populated.png',
-      diff: 'images/diff/web-dashboard/desktop-chrome/populated.png',
+      current: 'images/current/consumer-dashboard/desktop-chrome/populated.png',
+      previous: 'images/previous/consumer-dashboard/desktop-chrome/populated.png',
+      diff: 'images/diff/consumer-dashboard/desktop-chrome/populated.png',
     },
     diffPixels: 25,
     comparisonPixels: 100,
   },
   {
     platform: 'web',
-    app: 'web-dashboard',
+    app: 'consumer-dashboard',
     device: 'pixel-7',
     state: 'empty',
     status: 'unchanged',
-    images: { current: 'images/current/web-dashboard/pixel-7/empty.png' },
+    images: { current: 'images/current/consumer-dashboard/pixel-7/empty.png' },
   },
 ];
 
 const groups: ReportAppGroup[] = [
   {
     platform: 'web',
-    app: 'web-dashboard',
+    app: 'consumer-dashboard',
     devices: [
       { device: 'desktop-chrome', entries: [entries[0]] },
       { device: 'pixel-7', entries: [entries[1]] },
@@ -75,12 +75,12 @@ describe('ReportGalleryComponent', () => {
     expect(element.querySelectorAll('.entry-card')).toHaveLength(2);
     const toggle = element.querySelector<HTMLButtonElement>('.group-toggle')!;
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    expect(toggle.getAttribute('aria-controls')).toBe('report-group-web-web-dashboard');
+    expect(toggle.getAttribute('aria-controls')).toBe('report-group-web-consumer-dashboard');
 
     const collapsed: unknown[] = [];
     fixture.componentInstance.groupToggle.subscribe((event) => collapsed.push(event));
     toggle.click();
-    expect(collapsed).toEqual([{ platform: 'web', app: 'web-dashboard' }]);
+    expect(collapsed).toEqual([{ platform: 'web', app: 'consumer-dashboard' }]);
 
     const opened: unknown[] = [];
     fixture.componentInstance.openEntry.subscribe((event) => opened.push(event));
@@ -90,13 +90,13 @@ describe('ReportGalleryComponent', () => {
 
   it('honors collapsed groups and renders changes summary with unchanged toggle', async () => {
     const fixture = await render({
-      collapsedGroups: new Set(['web/web-dashboard']),
+      collapsedGroups: new Set(['web/consumer-dashboard']),
       reportView: 'changes',
       showUnchangedInChanges: false,
     });
     const element = fixture.nativeElement as HTMLElement;
     expect(element.querySelector('.group-toggle')?.getAttribute('aria-expanded')).toBe('false');
-    expect(element.querySelector<HTMLElement>('#report-group-web-web-dashboard')?.hidden).toBe(
+    expect(element.querySelector<HTMLElement>('#report-group-web-consumer-dashboard')?.hidden).toBe(
       true,
     );
     expect(element.textContent).toContain('1 changed/new/removed screenshot');

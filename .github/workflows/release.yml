@@ -36,10 +36,29 @@ jobs:
       - name: Build web viewer
         working-directory: web
         run: pnpm build
-      - name: Package versioned viewer asset
+      - name: Package versioned release assets
+        shell: bash
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-        run: ./scripts/package-viewer.sh "$RELEASE_TAG" web/dist/browser dist/release
+        run: |
+          set -euo pipefail
+          platform="linux-amd64"
+          cli_stage="$(mktemp -d)"
+          trap 'rm -rf "$cli_stage"' EXIT
+          go build -trimpath -ldflags "-s -w -X github.com/peterjokumsen/ci-reporting/internal/version.Version=${RELEASE_TAG}" -o "$cli_stage/ci-report" ./cmd/ci-report
+          installed_version="$("$cli_stage/ci-report" version)"
+          if [[ "$installed_version" != "ci-report ${RELEASE_TAG}" ]]; then
+            echo "Built CLI version '${installed_version}' does not match ${RELEASE_TAG}." >&2
+            exit 1
+          fi
+          ./scripts/package-viewer.sh "$RELEASE_TAG" web/dist/browser dist/release
+          cli_asset="ci-report-cli-${RELEASE_TAG}-${platform}.tar.gz"
+          tar -C "$cli_stage" -czf "dist/release/${cli_asset}" ci-report
+          (
+            cd dist/release
+            sha256sum "$cli_asset" > "${cli_asset}.sha256"
+          )
+          ./scripts/verify-release-assets.sh "$RELEASE_TAG" dist/release
       - name: Create GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
@@ -47,3 +66,5 @@ jobs:
           files: |
             dist/release/ci-report-viewer-*.tar.gz
             dist/release/ci-report-viewer-*.tar.gz.sha256
+            dist/release/ci-report-cli-*.tar.gz
+            dist/release/ci-report-cli-*.tar.gz.sha256

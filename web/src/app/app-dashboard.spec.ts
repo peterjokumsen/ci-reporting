@@ -13,21 +13,21 @@ const manifest: ScreenshotManifest = {
   summary: summarizeEntries([
     {
       platform: 'web',
-      app: 'web-dashboard',
+      app: 'consumer-dashboard',
       device: 'desktop-chrome',
       state: 'populated',
       status: 'unchanged',
-      images: { current: 'images/current/web-dashboard/desktop-chrome/populated.png' },
+      images: { current: 'images/current/consumer-dashboard/desktop-chrome/populated.png' },
     },
   ]),
   entries: [
     {
       platform: 'web',
-      app: 'web-dashboard',
+      app: 'consumer-dashboard',
       device: 'desktop-chrome',
       state: 'populated',
       status: 'unchanged',
-      images: { current: 'images/current/web-dashboard/desktop-chrome/populated.png' },
+      images: { current: 'images/current/consumer-dashboard/desktop-chrome/populated.png' },
     },
   ],
 };

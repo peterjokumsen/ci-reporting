@@ -29,7 +29,7 @@ async function render(
   fixture.componentRef.setInput('displayedCount', 5);
   fixture.componentRef.setInput('options', {
     platforms: ['web', 'mobile'],
-    apps: ['web-dashboard'],
+    apps: ['consumer-dashboard'],
     devices: ['desktop-chrome'],
     states: ['populated'],
     themes: ['light', 'dark'],
@@ -39,7 +39,7 @@ async function render(
   fixture.componentRef.setInput(
     'appCounts',
     overrides.appCounts ?? [
-      { platform: 'web', app: 'web-dashboard', count: 3 },
+      { platform: 'web', app: 'consumer-dashboard', count: 3 },
       { platform: 'mobile', app: 'mobile-app', count: 1 },
     ],
   );
@@ -66,7 +66,7 @@ describe('ReportFilterToolbarComponent', () => {
       ...defaultFilters(),
       search: 'desktop',
       platforms: ['web'],
-      apps: ['web-dashboard'],
+      apps: ['consumer-dashboard'],
       devices: ['desktop-chrome'],
       states: ['populated'],
       themes: ['dark'],
@@ -76,7 +76,7 @@ describe('ReportFilterToolbarComponent', () => {
       filters,
       activeChips: [
         { field: 'search', value: 'desktop', label: 'Search: desktop' },
-        { field: 'app', value: 'web-dashboard', label: 'App: web-dashboard' },
+        { field: 'app', value: 'consumer-dashboard', label: 'App: consumer-dashboard' },
       ],
     });
     const element = fixture.nativeElement as HTMLElement;
@@ -103,7 +103,7 @@ describe('ReportFilterToolbarComponent', () => {
       'filter-status',
     ]);
     expect(element.querySelector('[data-testid="filter-app"]')?.textContent).toContain(
-      'web-dashboard',
+      'consumer-dashboard',
     );
     expect(
       element.querySelector('[data-testid="filter-app"] .filter-option-count')?.textContent,
@@ -113,7 +113,7 @@ describe('ReportFilterToolbarComponent', () => {
     ).toBe('Δ');
     expect(element.querySelectorAll('.app-count-chip')).toHaveLength(2);
     expect(element.querySelector('.app-count-chip.is-active')?.textContent).toContain(
-      'web-dashboard',
+      'consumer-dashboard',
     );
     expect(element.querySelectorAll('[aria-label^="Remove "]')).toHaveLength(2);
     expect(element.textContent).toContain('Latest report link — mutable');

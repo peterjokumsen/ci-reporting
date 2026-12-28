@@ -1,7 +1,8 @@
 import { chromium, expect, test, type Browser, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
-import { readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -128,7 +129,25 @@ test.beforeAll(async () => {
   );
 
   run('pnpm', ['--dir', join(repoRoot, 'web'), 'build']);
-  const appDir = join(repoRoot, 'web', 'dist', 'browser');
+  const releaseTag = 'v0.1.0-e2e';
+  const releaseDir = join(tempRoot, 'release');
+  run('bash', [
+    join(repoRoot, 'scripts', 'package-viewer.sh'),
+    releaseTag,
+    join(repoRoot, 'web', 'dist', 'browser'),
+    releaseDir,
+  ]);
+  const viewerArchive = join(releaseDir, `ci-report-viewer-${releaseTag}.tar.gz`);
+  const checksumFile = `${viewerArchive}.sha256`;
+  const checksumLine = readFileSync(checksumFile, 'utf8').trim();
+  const expectedChecksum = createHash('sha256').update(readFileSync(viewerArchive)).digest('hex');
+  expect(checksumLine).toContain(expectedChecksum);
+  const appDir = join(tempRoot, 'viewer');
+  mkdirSync(appDir, { recursive: true });
+  run('tar', ['-xzf', viewerArchive, '-C', appDir]);
+  expect(existsSync(join(appDir, 'index.html'))).toBe(true);
+  const viewerVersion = JSON.parse(readFileSync(join(appDir, 'version.json'), 'utf8'));
+  expect(viewerVersion).toEqual({ version: releaseTag, manifestSchemaVersion: 1 });
   const reportDir = join(tempRoot, 'report');
   run('go', [
     'run',
@@ -145,6 +164,10 @@ test.beforeAll(async () => {
     '--output',
     reportDir,
   ]);
+  copyFileSync(
+    join(repoRoot, 'examples', 'consumer-repo', '.github', 'ci-report', 'dashboard.json'),
+    join(reportDir, 'dashboard.json'),
+  );
   siteDir = join(tempRoot, 'site');
   run('go', [
     'run',
@@ -187,6 +210,10 @@ test('renders the assembled production report and shares theme storage with the 
   page.on('pageerror', (error) => errors.push(error.message));
 
   await page.goto(`${baseUrl}/pr/42/`);
+  await page.waitForSelector('#dashboard-overview-title');
+  await expect(page.locator('#dashboard-overview-title')).toContainText('Overview');
+  await expect(page.locator('body')).toContainText('Consumer build and tests');
+  await page.locator('[data-testid="nav-screenshots"]').click();
   await page.waitForSelector('.matrix-table');
   await expect(page.locator('.matrix-table')).toContainText('Missing');
   await expect(page.locator('[data-testid="expected-coverage-count"]')).toContainText(
@@ -210,6 +237,7 @@ test('renders the assembled production report and shares theme storage with the 
 
   await page.goto(`${baseUrl}/`);
   await expect(page.locator('a[href="pr/42/"]')).toContainText('PR #42');
+  await expect(page.locator('a[href="pr/42/"]')).toContainText('Example consumer CI report');
   await expect
     .poll(() => page.evaluate(() => document.documentElement.getAttribute('data-report-theme')))
     .toBe('dark');

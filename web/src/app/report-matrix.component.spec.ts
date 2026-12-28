@@ -6,14 +6,14 @@ import { ReportMatrixComponent } from './report-matrix.component';
 
 const entry: ScreenshotManifestEntry = {
   platform: 'web',
-  app: 'web-dashboard',
+  app: 'consumer-dashboard',
   device: 'desktop-chrome',
   state: 'populated',
   status: 'changed',
   images: {
-    current: 'images/current/web-dashboard/desktop-chrome/populated.png',
-    previous: 'images/previous/web-dashboard/desktop-chrome/populated.png',
-    diff: 'images/diff/web-dashboard/desktop-chrome/populated.png',
+    current: 'images/current/consumer-dashboard/desktop-chrome/populated.png',
+    previous: 'images/previous/consumer-dashboard/desktop-chrome/populated.png',
+    diff: 'images/diff/consumer-dashboard/desktop-chrome/populated.png',
   },
   diffPixels: 25,
   comparisonPixels: 100,
@@ -22,7 +22,7 @@ const entry: ScreenshotManifestEntry = {
 const groups: MatrixGroup[] = [
   {
     platform: 'web',
-    app: 'web-dashboard',
+    app: 'consumer-dashboard',
     devices: ['desktop-chrome', 'pixel-7'],
     rows: [
       {
@@ -30,7 +30,7 @@ const groups: MatrixGroup[] = [
         theme: 'light',
         cells: [
           {
-            key: 'web/web-dashboard/populated/desktop-chrome',
+            key: 'web/consumer-dashboard/populated/desktop-chrome',
             device: 'desktop-chrome',
             state: 'populated',
             outcome: 'changed',
@@ -39,7 +39,7 @@ const groups: MatrixGroup[] = [
             entry,
           },
           {
-            key: 'web/web-dashboard/populated/pixel-7',
+            key: 'web/consumer-dashboard/populated/pixel-7',
             device: 'pixel-7',
             state: 'populated',
             outcome: 'expected-missing',
@@ -54,7 +54,7 @@ const groups: MatrixGroup[] = [
         theme: 'dark',
         cells: [
           {
-            key: 'web/web-dashboard/populated-dark/desktop-chrome',
+            key: 'web/consumer-dashboard/populated-dark/desktop-chrome',
             device: 'desktop-chrome',
             state: 'populated-dark',
             outcome: 'not-applicable',
@@ -63,7 +63,7 @@ const groups: MatrixGroup[] = [
             entry: null,
           },
           {
-            key: 'web/web-dashboard/populated-dark/pixel-7',
+            key: 'web/consumer-dashboard/populated-dark/pixel-7',
             device: 'pixel-7',
             state: 'populated-dark',
             outcome: 'not-run',
@@ -114,17 +114,17 @@ describe('ReportMatrixComponent', () => {
   });
 
   it('collapses groups accessibly and emits toggle events', async () => {
-    const fixture = await render(new Set(['web/web-dashboard']));
+    const fixture = await render(new Set(['web/consumer-dashboard']));
     const element = fixture.nativeElement as HTMLElement;
     const toggle = element.querySelector<HTMLButtonElement>('.group-toggle')!;
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(element.querySelector<HTMLElement>('#report-group-web-web-dashboard')?.hidden).toBe(
+    expect(element.querySelector<HTMLElement>('#report-group-web-consumer-dashboard')?.hidden).toBe(
       true,
     );
     const toggled: unknown[] = [];
     fixture.componentInstance.groupToggle.subscribe((event) => toggled.push(event));
     toggle.click();
-    expect(toggled).toEqual([{ platform: 'web', app: 'web-dashboard' }]);
-    expect(element.querySelector('section')?.getAttribute('data-app')).toBe('web-dashboard');
+    expect(toggled).toEqual([{ platform: 'web', app: 'consumer-dashboard' }]);
+    expect(element.querySelector('section')?.getAttribute('data-app')).toBe('consumer-dashboard');
   });
 });

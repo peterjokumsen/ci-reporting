@@ -49,7 +49,7 @@ function dashboardBase(): DashboardReport {
         planStatus: 'planned',
         targets: ['build', 'lint', 'test:coverage'],
         taskCount: 69,
-        affectedProjects: ['web-dashboard', 'screenshot-report', 'ci-cli'],
+        affectedProjects: ['consumer-dashboard', 'report-service', 'example-cli'],
         affectedProjectCount: 3,
         affectedProjectsKnown: true,
         affectedProjectsTruncated: false,
@@ -63,7 +63,7 @@ function dashboardBase(): DashboardReport {
         planStatus: 'planned',
         targets: ['test:coverage'],
         taskCount: 21,
-        affectedProjects: ['web-dashboard', 'screenshot-report', 'ci-cli'],
+        affectedProjects: ['consumer-dashboard', 'report-service', 'example-cli'],
         affectedProjectCount: 3,
         affectedProjectsKnown: true,
         affectedProjectsTruncated: false,
@@ -82,8 +82,8 @@ function dashboardBase(): DashboardReport {
       failedJobs: [],
       results: [
         { job: 'validate', result: 'success', status: 'success', required: true, reason: null },
-        { job: 'web-e2e', result: 'success', status: 'success', required: true, reason: null },
-        { job: 'bff-e2e', result: 'success', status: 'success', required: true, reason: null },
+        { job: 'browser-e2e', result: 'success', status: 'success', required: true, reason: null },
+        { job: 'api-e2e', result: 'success', status: 'success', required: true, reason: null },
         { job: 'sonar', result: 'success', status: 'success', required: true, reason: null },
       ],
     },
@@ -109,7 +109,7 @@ function dashboardBase(): DashboardReport {
       {
         id: 'visual-baseline',
         label: 'Screenshot baseline selection',
-        producer: 'web-e2e',
+        producer: 'browser-e2e',
         required: false,
         status: 'success',
         reason: null,
@@ -180,16 +180,16 @@ function dashboardBase(): DashboardReport {
           },
           tasks: [
             {
-              id: 'screenshot-report:build',
-              project: 'screenshot-report',
+              id: 'report-service:build',
+              project: 'report-service',
               target: 'build',
               status: 'success',
               cache: 'remote-hit',
               durationSeconds: null,
             },
             {
-              id: 'web-chat:build',
-              project: 'web-chat',
+              id: 'consumer-chat:build',
+              project: 'consumer-chat',
               target: 'build',
               status: 'success',
               cache: 'miss',
@@ -200,16 +200,16 @@ function dashboardBase(): DashboardReport {
       ],
       slowestTasks: [
         {
-          id: 'web-chat:build',
-          project: 'web-chat',
+          id: 'consumer-chat:build',
+          project: 'consumer-chat',
           target: 'build',
           status: 'success',
           cache: 'miss',
           durationSeconds: 15.4,
         },
         {
-          id: 'web-shell:test:coverage',
-          project: 'web-shell',
+          id: 'consumer-shell:test:coverage',
+          project: 'consumer-shell',
           target: 'test:coverage',
           status: 'success',
           cache: 'miss',
@@ -218,8 +218,8 @@ function dashboardBase(): DashboardReport {
       ],
       failedTasks: [],
       byProject: [
-        { name: 'web-dashboard', tasks: 3, failed: 0, cacheHits: 0, cacheMisses: 3 },
-        { name: 'screenshot-report', tasks: 3, failed: 0, cacheHits: 1, cacheMisses: 2 },
+        { name: 'consumer-dashboard', tasks: 3, failed: 0, cacheHits: 0, cacheMisses: 3 },
+        { name: 'report-service', tasks: 3, failed: 0, cacheHits: 1, cacheMisses: 2 },
       ],
       byTarget: [
         { name: 'lint', tasks: 28, failed: 0, cacheHits: 1, cacheMisses: 27 },
@@ -238,7 +238,7 @@ function dashboardBase(): DashboardReport {
         reason: null,
         durationSeconds: 174,
         basis: 'nx-task-graph',
-        path: ['screenshot-report:test:coverage', 'screenshot-report:build'],
+        path: ['report-service:test:coverage', 'report-service:build'],
       },
       resourceUsage: {
         status: 'unavailable',
@@ -257,10 +257,10 @@ function dashboardBase(): DashboardReport {
     },
     tests: [
       {
-        id: 'web-e2e',
-        label: 'Web E2E tests',
+        id: 'browser-e2e',
+        label: 'Browser E2E tests',
         platform: 'angular',
-        producer: 'web-e2e',
+        producer: 'browser-e2e',
         status: 'passed',
         total: 203,
         passed: 199,
@@ -269,7 +269,7 @@ function dashboardBase(): DashboardReport {
         reason: null,
         projects: [
           {
-            project: 'web-dashboard',
+            project: 'consumer-dashboard',
             status: 'passed',
             total: 42,
             passed: 42,
@@ -279,10 +279,10 @@ function dashboardBase(): DashboardReport {
         ],
       },
       {
-        id: 'bff-e2e',
-        label: 'BFF E2E tests',
+        id: 'api-e2e',
+        label: 'API E2E tests',
         platform: 'python',
-        producer: 'bff-e2e',
+        producer: 'api-e2e',
         status: 'passed',
         total: 6,
         passed: 6,
@@ -309,10 +309,10 @@ function dashboardBase(): DashboardReport {
       reason: null,
       groups: [
         {
-          id: 'python-backend',
+          id: 'api-backend',
           label: 'Python backend',
           status: 'available',
-          source: 'ci-reports/coverage-python-backend.json',
+          source: 'ci-reports/coverage-api-backend.json',
           totals: {
             linePercent: 45.12,
             branchPercent: 36.57,
@@ -323,7 +323,7 @@ function dashboardBase(): DashboardReport {
           },
           reports: [
             {
-              name: 'backends-core',
+              name: 'api-core',
               linePercent: 80.3,
               branchPercent: 65.89,
               linesCovered: 2951,
@@ -335,7 +335,7 @@ function dashboardBase(): DashboardReport {
           reason: null,
         },
         {
-          id: 'web-agnostic',
+          id: 'shared-web',
           label: 'Web and agnostic libs',
           status: 'available',
           source: 'ci-reports/coverage-web.json',
@@ -349,7 +349,7 @@ function dashboardBase(): DashboardReport {
           },
           reports: [
             {
-              name: 'screenshot-report',
+              name: 'report-service',
               linePercent: 93.49,
               branchPercent: 84.67,
               linesCovered: 1708,
@@ -488,8 +488,8 @@ export const FAILED_DASHBOARD_FIXTURE = makeDashboardFixture({
         required: true,
         reason: 'Nx validation failed.',
       },
-      { job: 'web-e2e', result: 'success', status: 'success', required: true, reason: null },
-      { job: 'bff-e2e', result: 'success', status: 'success', required: true, reason: null },
+      { job: 'browser-e2e', result: 'success', status: 'success', required: true, reason: null },
+      { job: 'api-e2e', result: 'success', status: 'success', required: true, reason: null },
       { job: 'sonar', result: 'success', status: 'success', required: true, reason: null },
     ],
   },
@@ -557,8 +557,8 @@ export const FAILED_DASHBOARD_FIXTURE = makeDashboardFixture({
         },
         tasks: [
           {
-            id: 'web-dashboard:test:coverage',
-            project: 'web-dashboard',
+            id: 'consumer-dashboard:test:coverage',
+            project: 'consumer-dashboard',
             target: 'test:coverage',
             status: 'failure',
             cache: 'miss',
@@ -569,8 +569,8 @@ export const FAILED_DASHBOARD_FIXTURE = makeDashboardFixture({
     ],
     slowestTasks: [
       {
-        id: 'web-dashboard:test:coverage',
-        project: 'web-dashboard',
+        id: 'consumer-dashboard:test:coverage',
+        project: 'consumer-dashboard',
         target: 'test:coverage',
         status: 'failure',
         cache: 'miss',
@@ -579,8 +579,8 @@ export const FAILED_DASHBOARD_FIXTURE = makeDashboardFixture({
     ],
     failedTasks: [
       {
-        id: 'web-dashboard:test:coverage',
-        project: 'web-dashboard',
+        id: 'consumer-dashboard:test:coverage',
+        project: 'consumer-dashboard',
         target: 'test:coverage',
         status: 'failure',
         cache: 'miss',
@@ -588,8 +588,8 @@ export const FAILED_DASHBOARD_FIXTURE = makeDashboardFixture({
       },
     ],
     byProject: [
-      { name: 'web-dashboard', tasks: 3, failed: 1, cacheHits: 0, cacheMisses: 3 },
-      { name: 'screenshot-report', tasks: 3, failed: 1, cacheHits: 1, cacheMisses: 2 },
+      { name: 'consumer-dashboard', tasks: 3, failed: 1, cacheHits: 0, cacheMisses: 3 },
+      { name: 'report-service', tasks: 3, failed: 1, cacheHits: 1, cacheMisses: 2 },
     ],
   },
   diagnostics: [

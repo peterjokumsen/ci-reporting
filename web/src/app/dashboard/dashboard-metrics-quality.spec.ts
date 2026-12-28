@@ -38,7 +38,7 @@ describe('DashboardNxComponent', () => {
     expect(element.textContent).toContain('7 remote hits');
     expect(element.textContent).toContain('60 misses');
     expect(element.textContent).toContain('10.45% of 67 cacheable observed tasks');
-    expect(element.textContent).toContain('web-chat:build');
+    expect(element.textContent).toContain('consumer-chat:build');
     expect(element.textContent).toContain('15.4s');
     expect(element.textContent).toContain('Span 3m 0s');
     expect(element.textContent).toContain('estimated credits');
@@ -49,7 +49,7 @@ describe('DashboardNxComponent', () => {
     const failed = await renderNx(FAILED_DASHBOARD_FIXTURE);
     const failedElement = failed.nativeElement as HTMLElement;
     expect(failedElement.textContent).toContain('Failed tasks');
-    expect(failedElement.textContent).toContain('web-dashboard:test:coverage');
+    expect(failedElement.textContent).toContain('consumer-dashboard:test:coverage');
 
     const unavailable = makeDashboardFixture({
       nx: {
@@ -97,9 +97,9 @@ describe('DashboardQualityComponent', () => {
   it('renders tests, coverage, exact Sonar and comparable visual counts', async () => {
     const fixture = await renderQuality(GREEN_DASHBOARD_FIXTURE);
     const element = fixture.nativeElement as HTMLElement;
-    expect(element.textContent).toContain('Web E2E tests');
+    expect(element.textContent).toContain('Browser E2E tests');
     expect(element.textContent).toContain('199');
-    expect(element.textContent).toContain('web-dashboard');
+    expect(element.textContent).toContain('consumer-dashboard');
     expect(element.textContent).toContain('not-collected');
     expect(element.textContent).toContain('Lines 45.12%');
     expect(element.textContent).toContain('OK');

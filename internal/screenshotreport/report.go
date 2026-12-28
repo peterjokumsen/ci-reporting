@@ -13,12 +13,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/peterjokumsen/ci-reporting/internal/version"
 	"github.com/peterjokumsen/ci-reporting/internal/visualdiff"
 )
 
 const (
 	defaultCurrentDir = "dist/.playwright/screenshots"
-	defaultOutputDir  = "dist/screenshot-report/report"
+	defaultOutputDir  = "dist/ci-report/report"
 )
 
 // BuildOptions configures converting Playwright screenshots and visual-diff
@@ -209,6 +210,9 @@ func prepareOutput(outputDir, appDir string) error {
 	}
 	if !info.IsDir() {
 		return fmt.Errorf("report app directory is not a directory: %s", appPath)
+	}
+	if err := CheckViewerCompatibility(appPath, version.String()); err != nil {
+		return err
 	}
 	if err := os.RemoveAll(outputDir); err != nil {
 		return err

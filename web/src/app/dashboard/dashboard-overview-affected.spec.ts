@@ -84,11 +84,11 @@ describe('DashboardAffectedComponent', () => {
     const element = fixture.nativeElement as HTMLElement;
 
     const search = element.querySelector<HTMLInputElement>('[data-testid="affected-search"]')!;
-    search.value = 'web';
+    search.value = 'consumer';
     search.dispatchEvent(new Event('input'));
     fixture.detectChanges();
-    expect(element.textContent).toContain('web-dashboard');
-    expect(element.textContent).not.toContain('ci-cli');
+    expect(element.textContent).toContain('consumer-dashboard');
+    expect(element.textContent).not.toContain('example-cli');
 
      (fixture.componentInstance as any).updateTarget('build');
     fixture.detectChanges();

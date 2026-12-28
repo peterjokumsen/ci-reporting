@@ -4,11 +4,13 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/peterjokumsen/ci-reporting/internal/screenshotreport"
+	"github.com/peterjokumsen/ci-reporting/internal/version"
 )
 
 func main() {
@@ -23,6 +25,8 @@ func main() {
 		runAssemble(os.Args[2:])
 	case "baseline":
 		runBaseline(os.Args[2:])
+	case "version", "--version", "-version":
+		runVersion(os.Stdout)
 	default:
 		usage()
 		os.Exit(2)
@@ -30,7 +34,11 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "Usage: ci-report build|assemble|baseline [options]")
+	fmt.Fprintln(os.Stderr, "Usage: ci-report build|assemble|baseline|version [options]")
+}
+
+func runVersion(out io.Writer) {
+	fmt.Fprintf(out, "ci-report %s\n", version.String())
 }
 
 func runBuild(args []string) {
@@ -86,7 +94,7 @@ func runAssemble(args []string) {
 	site := fs.String("site", "", "existing site snapshot dir")
 	kind := fs.String("kind", "pr", "report kind")
 	prNumber := fs.Int("pr-number", 0, "pull request number (required for pr kind)")
-	maxPRs := fs.Int("max-prs", 0, "max PR reports to retain (0 uses default)")
+	maxPRs := fs.Int("max-prs", screenshotreport.DefaultMaxPRs, "max PR reports to retain")
 	runURL := fs.String("run-url", "", "source workflow run URL")
 	updatedAt := fs.String("updated-at", "", "report update timestamp (RFC3339)")
 	fs.Parse(args)

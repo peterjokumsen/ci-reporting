@@ -1,17 +1,32 @@
 name: publish-report
-description: Publish a ci-report Pages site snapshot
+description: Assemble a ci-report site snapshot locally; consumers own deployment and hosting
 inputs:
   report-dir:
     required: true
   site-dir:
     required: false
     default: dist/ci-report/site
+  existing-site-dir:
+    required: false
+    default: ''
   kind:
     required: false
     default: pr
   pr-number:
     required: false
     default: ''
+  max-prs:
+    required: false
+    default: '5'
+  run-url:
+    required: false
+    default: ''
+  updated-at:
+    required: false
+    default: ''
+  cli-version:
+    required: false
+    default: v0.1.0
 runs:
   using: composite
   steps:
@@ -20,11 +35,39 @@ runs:
       env:
         REPORT_DIR: ${{ inputs.report-dir }}
         SITE_DIR: ${{ inputs.site-dir }}
+        EXISTING_SITE_DIR: ${{ inputs.existing-site-dir }}
         KIND: ${{ inputs.kind }}
         PR_NUMBER: ${{ inputs.pr-number }}
+        MAX_PRS: ${{ inputs.max-prs }}
+        RUN_URL: ${{ inputs.run-url }}
+        UPDATED_AT: ${{ inputs.updated-at }}
+        CLI_VERSION: ${{ inputs.cli-version }}
       run: |
-        args=(assemble --report "$REPORT_DIR" --output "$SITE_DIR" --kind "$KIND")
-        if [ -n "$PR_NUMBER" ]; then
+        set -euo pipefail
+        if [[ ! "$CLI_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]]; then
+          echo "cli-version must be an exact semantic release tag such as v0.1.0." >&2
+          exit 1
+        fi
+        if ! command -v ci-report >/dev/null 2>&1; then
+          echo "ci-report is not on PATH; install the version-pinned CLI (for example: go install github.com/peterjokumsen/ci-reporting/cmd/ci-report@${CLI_VERSION})." >&2
+          exit 1
+        fi
+        installed_version="$(ci-report version)"
+        if [[ "$installed_version" != "ci-report ${CLI_VERSION}" ]]; then
+          echo "Installed ci-report version '${installed_version}' does not match cli-version ${CLI_VERSION}." >&2
+          exit 1
+        fi
+        args=(assemble --report "$REPORT_DIR" --output "$SITE_DIR" --kind "$KIND" --max-prs "$MAX_PRS")
+        if [[ "$KIND" == "pr" ]]; then
           args+=(--pr-number "$PR_NUMBER")
+        fi
+        if [[ -n "$EXISTING_SITE_DIR" ]]; then
+          args+=(--site "$EXISTING_SITE_DIR")
+        fi
+        if [[ -n "$RUN_URL" ]]; then
+          args+=(--run-url "$RUN_URL")
+        fi
+        if [[ -n "$UPDATED_AT" ]]; then
+          args+=(--updated-at "$UPDATED_AT")
         fi
         ci-report "${args[@]}"

@@ -42,13 +42,13 @@ func dashboardDocument(title, sha, conclusion, status string) map[string]any {
 			"incremental": map[string]any{
 				"mode": "affected", "base": strings.Repeat("a", 40), "head": sha, "reason": "pr-incremental",
 				"status": "planned", "planStatus": "planned", "targets": []string{"build"}, "taskCount": 1,
-				"affectedProjects": []string{"web-dashboard"}, "affectedProjectCount": 1,
+				"affectedProjects": []string{"consumer-dashboard"}, "affectedProjectCount": 1,
 				"affectedProjectsKnown": true, "affectedProjectsTruncated": false,
 			},
 			"cumulative": map[string]any{
 				"mode": "affected", "base": strings.Repeat("a", 40), "head": sha, "reason": "pr-cumulative",
 				"status": "planned", "planStatus": "planned", "targets": []string{"test:coverage"}, "taskCount": 1,
-				"affectedProjects": []string{"web-dashboard"}, "affectedProjectCount": 1,
+				"affectedProjects": []string{"consumer-dashboard"}, "affectedProjectCount": 1,
 				"affectedProjectsKnown": true, "affectedProjectsTruncated": false,
 			},
 			"overlap": map[string]any{
