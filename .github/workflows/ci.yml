@@ -13,8 +13,14 @@ jobs:
           go-version: '1.27'
           cache: false
       - run: go build ./...
-      - run: go test ./...
+      - name: Test with coverage
+        run: go test ./... -covermode=atomic -coverprofile=coverage.out
+      - run: go tool cover -func=coverage.out
       - run: go vet ./...
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-coverage
+          path: coverage.out
 
   go-format:
     runs-on: ubuntu-latest
@@ -33,26 +39,73 @@ jobs:
             exit 1
           fi
 
-  ts-lint:
+  web:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: TypeScript checks (only if web present)
-        run: |
-          if [ ! -f web/package.json ]; then
-            echo "No web/package.json; skipping TypeScript checks."
-            exit 0
-          fi
-          echo "web present; TypeScript checks not yet wired." 
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Install
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+      - name: Test with coverage
+        working-directory: web
+        run: pnpm test:coverage --watch=false
+      - name: Copy coverage report
+        run: cp web/coverage/ci-dashboard/lcov.info coverage-web.info
+      - name: Build
+        working-directory: web
+        run: pnpm build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-coverage
+          path: coverage-web.info
+
+  sonar:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    needs: [build, web]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: go-coverage
+          path: coverage/go
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-coverage
+          path: coverage/web
+      - name: Authenticate to SonarCloud (secretless)
+        id: auth
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
+        with:
+          project-key: peterjokumsen_ci-reporting
+      - name: SonarCloud analysis
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        with:
+          args: >
+            -Dsonar.organization=${{ steps.auth.outputs.organization }}
+            -Dsonar.projectKey=${{ steps.auth.outputs.project-key }}
 
   ci-success:
     name: ci-success
     runs-on: ubuntu-latest
-    needs: [build, go-format, ts-lint]
+    needs: [build, go-format, web, sonar]
     if: always()
     steps:
       - name: Verify all required jobs succeeded
         run: |
           if [ "${{ needs.build.result }}" != "success" ]; then echo "build: ${{ needs.build.result }}"; exit 1; fi
           if [ "${{ needs.go-format.result }}" != "success" ]; then echo "go-format: ${{ needs.go-format.result }}"; exit 1; fi
-          if [ "${{ needs.ts-lint.result }}" != "success" ] && [ "${{ needs.ts-lint.result }}" != "skipped" ]; then echo "ts-lint: ${{ needs.ts-lint.result }}"; exit 1; fi
+          if [ "${{ needs.web.result }}" != "success" ]; then echo "web: ${{ needs.web.result }}"; exit 1; fi
+          if [ "${{ needs.sonar.result }}" != "success" ]; then echo "sonar: ${{ needs.sonar.result }}"; exit 1; fi
