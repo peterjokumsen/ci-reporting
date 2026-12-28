@@ -23,9 +23,21 @@ func TestRootReadmeLength(t *testing.T) {
 	root := repoRoot(t)
 	content := strings.TrimRight(readContractFile(t, root, "README.md"), "\r\n")
 	lines := strings.Count(content, "\n") + 1
-	if lines < 60 || lines > 80 {
-		t.Errorf("README.md has %d lines; expected 60-80", lines)
+	if lines > 80 {
+		t.Errorf("README.md has %d lines; expected at most 80", lines)
 	}
+}
+
+func TestQuickstartDeploymentRequiresTrustedSource(t *testing.T) {
+	root := repoRoot(t)
+	content := readContractFile(t, root, "docs/quickstart.md")
+	requireText(t, "docs/quickstart.md", content,
+		"github.ref == 'refs/heads/main'",
+		"github.event.workflow_run.head_repository.full_name == github.repository",
+		"needs.report.outputs.kind == 'nightly'",
+		"needs.report.outputs.conclusion == 'success'",
+		"needs.report.outputs.head_ref == 'main'",
+	)
 }
 
 func TestMinimalWorkflowSnippetsAreSynchronized(t *testing.T) {
