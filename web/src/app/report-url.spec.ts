@@ -10,14 +10,14 @@ import {
 
 const baseEntry: ScreenshotManifestEntry = {
   platform: 'web',
-  app: 'web-dashboard',
+  app: 'consumer-dashboard',
   device: 'desktop-chrome',
   state: 'populated',
   status: 'changed',
   images: {
-    current: 'images/current/web-dashboard/desktop-chrome/populated.png',
-    previous: 'images/previous/web-dashboard/desktop-chrome/populated.png',
-    diff: 'images/diff/web-dashboard/desktop-chrome/populated.png',
+    current: 'images/current/consumer-dashboard/desktop-chrome/populated.png',
+    previous: 'images/previous/consumer-dashboard/desktop-chrome/populated.png',
+    diff: 'images/diff/consumer-dashboard/desktop-chrome/populated.png',
   },
   diffPixels: 25,
   comparisonPixels: 100,
@@ -115,14 +115,14 @@ describe('report URL state', () => {
       state: 'populated-dark',
     };
     const parsed = parseReportUrlState(
-      '?platform=web&platform=mobile&app=web-dashboard&app=web-dashboard&device=desktop-chrome&device=pixel-7&state=populated-dark&theme=dark&theme=light&status=unchanged&status=changed&q=+populated+',
+      '?platform=web&platform=mobile&app=consumer-dashboard&app=consumer-dashboard&device=desktop-chrome&device=pixel-7&state=populated-dark&theme=dark&theme=light&status=unchanged&status=changed&q=+populated+',
       context([baseEntry, darkMobile]),
     );
     expect(parsed.notices).toEqual([]);
     expect(parsed.filters).toEqual({
       search: 'populated',
       platforms: ['web', 'mobile'],
-      apps: ['web-dashboard'],
+      apps: ['consumer-dashboard'],
       devices: ['desktop-chrome', 'pixel-7'],
       states: ['populated-dark'],
       themes: ['dark', 'light'],
@@ -191,26 +191,26 @@ describe('report URL state', () => {
       ...baseEntry,
       state: 'removed-state',
       status: 'removed',
-      images: { previous: 'images/previous/web-dashboard/desktop-chrome/removed.png' },
+      images: { previous: 'images/previous/consumer-dashboard/desktop-chrome/removed.png' },
     };
     const removedCtx = context([baseEntry, removedEntry]);
 
     const removed = parseReportUrlState(
-      '?shot=web%2Fweb-dashboard%2Fdesktop-chrome%2Fremoved-state&mode=baseline',
+      '?shot=web%2Fconsumer-dashboard%2Fdesktop-chrome%2Fremoved-state&mode=baseline',
       removedCtx,
     );
     expect(removed.screenshotEntry).toBe(removedEntry);
     expect(removed.viewerMode).toBe('baseline');
 
     const missing = parseReportUrlState(
-      '?shot=web%2Fweb-dashboard%2Fdesktop-chrome%2Fmissing-state',
+      '?shot=web%2Fconsumer-dashboard%2Fdesktop-chrome%2Fmissing-state',
       removedCtx,
     );
     expect(missing.screenshotEntry).toBeNull();
     expect(missing.notices.join(' ')).toContain('is not present in this report');
 
     const ambiguous = parseReportUrlState(
-      '?shot=web%2Fweb-dashboard%2Fdesktop-chrome%2Fpopulated',
+      '?shot=web%2Fconsumer-dashboard%2Fdesktop-chrome%2Fpopulated',
       context([baseEntry, { ...baseEntry }]),
     );
     expect(ambiguous.screenshotEntry).toBeNull();

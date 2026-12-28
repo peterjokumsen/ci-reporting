@@ -8,14 +8,14 @@ import {
 
 const changed: ScreenshotManifestEntry = {
   platform: 'web',
-  app: 'web-dashboard',
+  app: 'consumer-dashboard',
   device: 'desktop-chrome',
   state: 'populated',
   status: 'changed',
   images: {
-    current: 'images/current/web-dashboard/desktop-chrome/populated.png',
-    previous: 'images/previous/web-dashboard/desktop-chrome/populated.png',
-    diff: 'images/diff/web-dashboard/desktop-chrome/populated.png',
+    current: 'images/current/consumer-dashboard/desktop-chrome/populated.png',
+    previous: 'images/previous/consumer-dashboard/desktop-chrome/populated.png',
+    diff: 'images/diff/consumer-dashboard/desktop-chrome/populated.png',
   },
   diffPixels: 25,
   comparisonPixels: 100,
@@ -62,8 +62,8 @@ describe('ReportScreenshotCardComponent', () => {
         status,
         images:
           status === 'removed'
-            ? { previous: 'images/previous/web-dashboard/desktop-chrome/removed.png' }
-            : { current: 'images/current/web-dashboard/desktop-chrome/state.png' },
+            ? { previous: 'images/previous/consumer-dashboard/desktop-chrome/removed.png' }
+            : { current: 'images/current/consumer-dashboard/desktop-chrome/state.png' },
         diffPixels: undefined,
         comparisonPixels: undefined,
       };

@@ -19,33 +19,33 @@ import {
 const entries: ScreenshotManifestEntry[] = [
   {
     platform: 'web',
-    app: 'web-dashboard',
+    app: 'consumer-dashboard',
     device: 'pixel-7',
     state: 'error',
     status: 'removed',
-    images: { previous: 'images/previous/web-dashboard/pixel-7/error.png' },
+    images: { previous: 'images/previous/consumer-dashboard/pixel-7/error.png' },
   },
   {
     platform: 'web',
-    app: 'web-dashboard',
+    app: 'consumer-dashboard',
     device: 'desktop-chrome',
     state: 'populated',
     status: 'changed',
     images: {
-      current: 'images/current/web-dashboard/desktop-chrome/populated.png',
-      previous: 'images/previous/web-dashboard/desktop-chrome/populated.png',
-      diff: 'images/diff/web-dashboard/desktop-chrome/populated.png',
+      current: 'images/current/consumer-dashboard/desktop-chrome/populated.png',
+      previous: 'images/previous/consumer-dashboard/desktop-chrome/populated.png',
+      diff: 'images/diff/consumer-dashboard/desktop-chrome/populated.png',
     },
     diffPixels: 10,
     comparisonPixels: 100,
   },
   {
     platform: 'web',
-    app: 'web-shell',
+    app: 'consumer-shell',
     device: 'desktop-chrome',
     state: 'populated',
     status: 'unchanged',
-    images: { current: 'images/current/web-shell/desktop-chrome/populated.png' },
+    images: { current: 'images/current/consumer-shell/desktop-chrome/populated.png' },
   },
   {
     platform: 'mobile',
@@ -77,17 +77,17 @@ describe('report filters', () => {
       filterEntries(entries, { ...defaultFilters(), platforms: ['web', 'mobile'] }),
     ).toHaveLength(4);
     expect(
-      filterEntries(entries, { ...defaultFilters(), apps: ['mobile-app', 'web-shell'] }).map(
+      filterEntries(entries, { ...defaultFilters(), apps: ['mobile-app', 'consumer-shell'] }).map(
         (entry) => entry.app,
       ),
-    ).toEqual(['web-shell', 'mobile-app']);
+    ).toEqual(['consumer-shell', 'mobile-app']);
     expect(
       filterEntries(entries, {
         ...defaultFilters(),
         devices: ['desktop-chrome'],
         statuses: ['changed', 'unchanged'],
       }).map((entry) => `${entry.app}/${entry.status}`),
-    ).toEqual(['web-dashboard/changed', 'web-shell/unchanged']);
+    ).toEqual(['consumer-dashboard/changed', 'consumer-shell/unchanged']);
     expect(
       filterEntries(entries, { ...defaultFilters(), states: ['populated', 'error'] }).map(
         (entry) => entry.state,
@@ -101,18 +101,18 @@ describe('report filters', () => {
   });
 
   it('applies search terms as AND within matching identity fields, combined with filters', () => {
-    expect(matchesSearch(entries[1], 'web-dashboard')).toBe(true);
+    expect(matchesSearch(entries[1], 'consumer-dashboard')).toBe(true);
     expect(matchesSearch(entries[1], 'DESKTOP populated')).toBe(true);
-    expect(matchesSearch(entries[1], 'web-dashboard/desktop-chrome/populated')).toBe(true);
-    expect(matchesSearch(entries[1], 'web-dashboard mobile')).toBe(false);
+    expect(matchesSearch(entries[1], 'consumer-dashboard/desktop-chrome/populated')).toBe(true);
+    expect(matchesSearch(entries[1], 'consumer-dashboard mobile')).toBe(false);
     expect(
       filterEntries(entries, { ...defaultFilters(), search: 'desktop populated' }).map(
         (entry) => entry.app,
       ),
-    ).toEqual(['web-dashboard', 'web-shell']);
+    ).toEqual(['consumer-dashboard', 'consumer-shell']);
     expect(
       filterEntries(entries, { ...defaultFilters(), search: '  ' }).map((entry) => entry.app),
-    ).toEqual(['web-dashboard', 'web-dashboard', 'web-shell', 'mobile-app']);
+    ).toEqual(['consumer-dashboard', 'consumer-dashboard', 'consumer-shell', 'mobile-app']);
     expect(matchesFilters(entries[3], { ...defaultFilters(), search: 'mobile' })).toBe(true);
   });
 
@@ -125,9 +125,9 @@ describe('report filters', () => {
       ),
     ).toEqual([
       'mobile/mobile-app/iphone-15/1',
-      'web/web-dashboard/desktop-chrome/1',
-      'web/web-dashboard/pixel-7/1',
-      'web/web-shell/desktop-chrome/1',
+      'web/consumer-dashboard/desktop-chrome/1',
+      'web/consumer-dashboard/pixel-7/1',
+      'web/consumer-shell/desktop-chrome/1',
     ]);
 
     const appGroups = groupEntriesByApp([entries[1], entries[2], entries[0], entries[3]]);
@@ -139,8 +139,8 @@ describe('report filters', () => {
         group.devices.map((device) => `${device.device}:${device.entries.length}`),
       ]),
     ).toEqual([
-      ['web', 'web-dashboard', 2, ['desktop-chrome:1', 'pixel-7:1']],
-      ['web', 'web-shell', 1, ['desktop-chrome:1']],
+      ['web', 'consumer-dashboard', 2, ['desktop-chrome:1', 'pixel-7:1']],
+      ['web', 'consumer-shell', 1, ['desktop-chrome:1']],
       ['mobile', 'mobile-app', 1, ['iphone-15:1']],
     ]);
   });
@@ -148,7 +148,7 @@ describe('report filters', () => {
   it('derives screenshot content theme from metadata first and legacy state suffix fallback', () => {
     const dark = {
       ...entries[2],
-      app: 'web-dashboard',
+      app: 'consumer-dashboard',
       device: 'desktop-chrome',
       state: 'populated-dark',
     };
@@ -158,7 +158,7 @@ describe('report filters', () => {
     const expected: ExpectedScreenshotScenario[] = [
       {
         platform: 'web',
-        app: 'web-shell',
+        app: 'consumer-shell',
         device: 'desktop-chrome',
         state: 'populated',
         theme: 'dark',
@@ -171,7 +171,7 @@ describe('report filters', () => {
       resolveEntryTheme(dark, [
         {
           platform: 'web',
-          app: 'web-dashboard',
+          app: 'consumer-dashboard',
           device: 'desktop-chrome',
           state: 'populated-dark',
           theme: 'light',
@@ -195,7 +195,7 @@ describe('report filters', () => {
   it('returns sorted unique filter options, active chips and app counts', () => {
     expect(filterOptions(entries)).toEqual({
       platforms: ['mobile', 'web'],
-      apps: ['mobile-app', 'web-dashboard', 'web-shell'],
+      apps: ['consumer-dashboard', 'consumer-shell', 'mobile-app'],
       devices: ['desktop-chrome', 'iphone-15', 'pixel-7'],
       states: ['error', 'populated', 'ready'],
       themes: ['light'],
@@ -215,10 +215,10 @@ describe('report filters', () => {
       { field: 'theme', value: 'light', label: 'Screenshot theme: light' },
       { field: 'status', value: 'changed', label: 'Status: changed' },
     ]);
-    expect(filteredAppCounts(entries, { ...defaultFilters(), apps: ['web-shell'] })).toEqual([
+    expect(filteredAppCounts(entries, { ...defaultFilters(), apps: ['consumer-shell'] })).toEqual([
       { platform: 'mobile', app: 'mobile-app', count: 1 },
-      { platform: 'web', app: 'web-dashboard', count: 2 },
-      { platform: 'web', app: 'web-shell', count: 1 },
+      { platform: 'web', app: 'consumer-dashboard', count: 2 },
+      { platform: 'web', app: 'consumer-shell', count: 1 },
     ]);
   });
 });

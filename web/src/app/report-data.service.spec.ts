@@ -10,11 +10,11 @@ const manifest = {
   entries: [
     {
       platform: 'web',
-      app: 'web-shell',
+      app: 'consumer-shell',
       device: 'desktop-chrome',
       state: 'ready',
       status: 'unchanged',
-      images: { current: 'images/current/web-shell/desktop-chrome/ready.png' },
+      images: { current: 'images/current/consumer-shell/desktop-chrome/ready.png' },
     },
   ],
 };

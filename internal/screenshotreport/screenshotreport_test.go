@@ -46,14 +46,14 @@ func writePNG(t *testing.T, target string, fill color.NRGBA) {
 func validManifest() Manifest {
 	entries := []Entry{{
 		Platform: PlatformWeb,
-		App:      "web-dashboard",
+		App:      "consumer-dashboard",
 		Device:   "desktop-chrome",
 		State:    "populated",
 		Status:   StatusChanged,
 		Images: Images{
-			Current:  "images/current/web-dashboard/desktop-chrome/populated.png",
-			Previous: "images/previous/web-dashboard/desktop-chrome/populated.png",
-			Diff:     "images/diff/web-dashboard/desktop-chrome/populated.png",
+			Current:  "images/current/consumer-dashboard/desktop-chrome/populated.png",
+			Previous: "images/previous/consumer-dashboard/desktop-chrome/populated.png",
+			Diff:     "images/diff/consumer-dashboard/desktop-chrome/populated.png",
 		},
 		DiffPixels:       4,
 		ComparisonPixels: 100,
@@ -161,12 +161,12 @@ func TestBuildWebReportEndToEnd(t *testing.T) {
 	diffOutput := filepath.Join(root, "diff")
 	resultsFile := filepath.Join(diffOutput, "results.json")
 
-	writePNG(t, filepath.Join(baseline, "web-dashboard", "desktop-chrome", "populated.png"), testWhite)
-	writePNG(t, filepath.Join(baseline, "web-dashboard", "desktop-chrome", "removed.png"), testWhite)
-	writePNG(t, filepath.Join(baseline, "web-dashboard", "desktop-chrome", "unchanged.png"), testWhite)
-	writePNG(t, filepath.Join(current, "web-dashboard", "desktop-chrome", "populated.png"), testBlack)
-	writePNG(t, filepath.Join(current, "web-dashboard", "desktop-chrome", "unchanged.png"), testWhite)
-	writePNG(t, filepath.Join(current, "web-dashboard", "desktop-chrome", "new.png"), testWhite)
+	writePNG(t, filepath.Join(baseline, "consumer-dashboard", "desktop-chrome", "populated.png"), testWhite)
+	writePNG(t, filepath.Join(baseline, "consumer-dashboard", "desktop-chrome", "removed.png"), testWhite)
+	writePNG(t, filepath.Join(baseline, "consumer-dashboard", "desktop-chrome", "unchanged.png"), testWhite)
+	writePNG(t, filepath.Join(current, "consumer-dashboard", "desktop-chrome", "populated.png"), testBlack)
+	writePNG(t, filepath.Join(current, "consumer-dashboard", "desktop-chrome", "unchanged.png"), testWhite)
+	writePNG(t, filepath.Join(current, "consumer-dashboard", "desktop-chrome", "new.png"), testWhite)
 
 	if err := visualdiff.Compare(visualdiff.CompareOptions{
 		Current:       current,
@@ -214,12 +214,12 @@ func TestBuildWebReportEndToEnd(t *testing.T) {
 	for _, image := range []string{
 		"index.html",
 		ManifestFileName,
-		"images/current/web-dashboard/desktop-chrome/populated.png",
-		"images/previous/web-dashboard/desktop-chrome/populated.png",
-		"images/diff/web-dashboard/desktop-chrome/populated.png",
-		"images/current/web-dashboard/desktop-chrome/new.png",
-		"images/current/web-dashboard/desktop-chrome/unchanged.png",
-		"images/previous/web-dashboard/desktop-chrome/removed.png",
+		"images/current/consumer-dashboard/desktop-chrome/populated.png",
+		"images/previous/consumer-dashboard/desktop-chrome/populated.png",
+		"images/diff/consumer-dashboard/desktop-chrome/populated.png",
+		"images/current/consumer-dashboard/desktop-chrome/new.png",
+		"images/current/consumer-dashboard/desktop-chrome/unchanged.png",
+		"images/previous/consumer-dashboard/desktop-chrome/removed.png",
 	} {
 		if _, err := os.Stat(filepath.Join(output, filepath.FromSlash(image))); err != nil {
 			t.Errorf("missing %s: %v", image, err)
@@ -240,7 +240,7 @@ func TestBuildWebReportEndToEnd(t *testing.T) {
 func TestBuildWebReportWithoutResultsMarksUnchanged(t *testing.T) {
 	root := t.TempDir()
 	current := filepath.Join(root, "current")
-	writePNG(t, filepath.Join(current, "web-shell", "pixel-7", "ready.png"), testWhite)
+	writePNG(t, filepath.Join(current, "consumer-shell", "pixel-7", "ready.png"), testWhite)
 	manifest, err := BuildWebReport(BuildOptions{
 		Current: current,
 		Results: filepath.Join(root, "missing", "results.json"),
@@ -521,7 +521,7 @@ func TestExpectedCoverageConsumerConfigAndValidation(t *testing.T) {
 func TestBuildWebReportIncludesOptionalProvenance(t *testing.T) {
 	root := t.TempDir()
 	current := filepath.Join(root, "current")
-	writePNG(t, filepath.Join(current, "web-shell", "desktop-chrome", "ready.png"), testWhite)
+	writePNG(t, filepath.Join(current, "consumer-shell", "desktop-chrome", "ready.png"), testWhite)
 	complete := true
 	runURL := "https://github.com/org/repo/actions/runs/123"
 	manifest, err := BuildWebReport(BuildOptions{
@@ -628,7 +628,7 @@ func TestBuildWebReportHasNoImplicitExpectedCoverage(t *testing.T) {
 func TestBuildWebReportConsumesProvenanceMetadata(t *testing.T) {
 	expected := []ExpectedScenario{{
 		Platform: PlatformWeb,
-		App:      "web-shell",
+		App:      "consumer-shell",
 		Device:   "desktop-chrome",
 		State:    "ready",
 		Theme:    "light",
@@ -645,7 +645,7 @@ func TestBuildWebReportConsumesProvenanceMetadata(t *testing.T) {
 	}{
 		{
 			name:  "valid baseline with current and previous run provenance",
-			files: map[string]bool{"web-shell/desktop-chrome/ready.png": true},
+			files: map[string]bool{"consumer-shell/desktop-chrome/ready.png": true},
 			metadata: &ReportMetadata{
 				Baseline: &Baseline{
 					Label: "nightly-e2e.yml run #100",
@@ -680,7 +680,7 @@ func TestBuildWebReportConsumesProvenanceMetadata(t *testing.T) {
 		},
 		{
 			name:  "first run awaiting baseline",
-			files: map[string]bool{"web-shell/desktop-chrome/ready.png": true},
+			files: map[string]bool{"consumer-shell/desktop-chrome/ready.png": true},
 			metadata: &ReportMetadata{
 				Baseline: &Baseline{Label: baselineAwaitingLabel},
 				Current: &RunProvenance{
@@ -701,7 +701,7 @@ func TestBuildWebReportConsumesProvenanceMetadata(t *testing.T) {
 		},
 		{
 			name:  "partial capture reports missing expected scenarios",
-			files: map[string]bool{"web-shell/desktop-chrome/ready.png": true},
+			files: map[string]bool{"consumer-shell/desktop-chrome/ready.png": true},
 			metadata: &ReportMetadata{
 				Baseline:   &Baseline{Label: "nightly-e2e.yml run #100"},
 				Capture:    &CaptureInfo{Status: "succeeded", Scope: "full"},
@@ -737,8 +737,8 @@ func TestBuildWebReportConsumesProvenanceMetadata(t *testing.T) {
 			}
 			if test.name == "partial capture reports missing expected scenarios" {
 				expected = []ExpectedScenario{
-					{Platform: PlatformWeb, App: "web-shell", Device: "desktop-chrome", State: "ready", Theme: "light"},
-					{Platform: PlatformWeb, App: "web-shell", Device: "desktop-chrome", State: "missing", Theme: "light"},
+					{Platform: PlatformWeb, App: "consumer-shell", Device: "desktop-chrome", State: "ready", Theme: "light"},
+					{Platform: PlatformWeb, App: "consumer-shell", Device: "desktop-chrome", State: "missing", Theme: "light"},
 				}
 			}
 			manifest, err := BuildWebReport(BuildOptions{
@@ -767,7 +767,7 @@ func TestBuildWebReportConsumesProvenanceMetadata(t *testing.T) {
 					manifest.Baseline.Run == nil || manifest.Baseline.Run.Commit != "base123" {
 					t.Fatalf("provenance missing: current=%+v baseline=%+v", manifest.Current, manifest.Baseline)
 				}
-				if len(manifest.Capture.Apps) != 1 || manifest.Capture.Apps[0] != "web-shell" {
+				if len(manifest.Capture.Apps) != 1 || manifest.Capture.Apps[0] != "consumer-shell" {
 					t.Fatalf("capture apps = %+v", manifest.Capture.Apps)
 				}
 			}
@@ -785,16 +785,16 @@ func TestBuildWebReportConsumesProvenanceMetadata(t *testing.T) {
 
 func TestNormalizeCaptureInfoExplicitAndUnknownStates(t *testing.T) {
 	files := map[string]screenshotFile{
-		"web-shell/desktop-chrome/ready": {
-			app: "web-shell", device: "desktop-chrome", state: "ready", path: "ready.png",
+		"consumer-shell/desktop-chrome/ready": {
+			app: "consumer-shell", device: "desktop-chrome", state: "ready", path: "ready.png",
 		},
 	}
 	expected := []ExpectedScenario{
-		{Platform: PlatformWeb, App: "web-shell", Device: "desktop-chrome", State: "ready"},
-		{Platform: PlatformWeb, App: "web-shell", Device: "desktop-chrome", State: "unsupported", Outcome: "unsupported"},
-		{Platform: PlatformWeb, App: "web-shell", Device: "desktop-chrome", State: "na", Outcome: "not-applicable"},
-		{Platform: PlatformWeb, App: "web-shell", Device: "desktop-chrome", State: "not-run", Outcome: "not-run"},
-		{Platform: PlatformWeb, App: "web-shell", Device: "desktop-chrome", State: "unknown", Outcome: "unknown"},
+		{Platform: PlatformWeb, App: "consumer-shell", Device: "desktop-chrome", State: "ready"},
+		{Platform: PlatformWeb, App: "consumer-shell", Device: "desktop-chrome", State: "unsupported", Outcome: "unsupported"},
+		{Platform: PlatformWeb, App: "consumer-shell", Device: "desktop-chrome", State: "na", Outcome: "not-applicable"},
+		{Platform: PlatformWeb, App: "consumer-shell", Device: "desktop-chrome", State: "not-run", Outcome: "not-run"},
+		{Platform: PlatformWeb, App: "consumer-shell", Device: "desktop-chrome", State: "unknown", Outcome: "unknown"},
 	}
 	complete := false
 	partial := normalizeCaptureInfo(&CaptureInfo{Status: "succeeded", Scope: "full", Complete: &complete}, expected, files)
@@ -805,7 +805,7 @@ func TestNormalizeCaptureInfoExplicitAndUnknownStates(t *testing.T) {
 	if unknown.Status != "unknown" || unknown.Complete != nil || unknown.Scope != "unknown" {
 		t.Fatalf("unknown = %+v", unknown)
 	}
-	affected := normalizeCaptureInfo(&CaptureInfo{Status: "succeeded", Scope: "affected", Apps: []string{"web-shell"}}, expected, files)
+	affected := normalizeCaptureInfo(&CaptureInfo{Status: "succeeded", Scope: "affected", Apps: []string{"consumer-shell"}}, expected, files)
 	if affected.Status != "succeeded" || affected.Complete == nil || !*affected.Complete {
 		t.Fatalf("affected = %+v", affected)
 	}

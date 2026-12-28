@@ -9,14 +9,14 @@ import {
 function makeEntry(overrides: Partial<ScreenshotManifestEntry> = {}): ScreenshotManifestEntry {
   return {
     platform: 'web',
-    app: 'web-dashboard',
+    app: 'consumer-dashboard',
     device: 'desktop-chrome',
     state: 'populated',
     status: 'changed',
     images: {
-      current: 'images/current/web-dashboard/desktop-chrome/populated.png',
-      previous: 'images/previous/web-dashboard/desktop-chrome/populated.png',
-      diff: 'images/diff/web-dashboard/desktop-chrome/populated.png',
+      current: 'images/current/consumer-dashboard/desktop-chrome/populated.png',
+      previous: 'images/previous/consumer-dashboard/desktop-chrome/populated.png',
+      diff: 'images/diff/consumer-dashboard/desktop-chrome/populated.png',
     },
     diffPixels: 12,
     comparisonPixels: 400,
@@ -212,7 +212,7 @@ describe('validateManifest', () => {
         status: 'succeeded',
         scope: 'affected',
       },
-      capture: { status: 'partial', scope: 'affected', complete: false, apps: ['web-dashboard'] },
+      capture: { status: 'partial', scope: 'affected', complete: false, apps: ['consumer-dashboard'] },
       comparison: { status: 'compared', complete: true },
     };
     const valid = validateManifest(withMetadata);
@@ -251,7 +251,7 @@ describe('validateManifest', () => {
         status: 'succeeded',
         scope: 'affected',
       },
-      capture: { status: 'partial', scope: 'affected', complete: false, apps: ['web-dashboard'] },
+      capture: { status: 'partial', scope: 'affected', complete: false, apps: ['consumer-dashboard'] },
       comparison: { status: 'compared', complete: true },
     };
     const valid = validateManifest({
@@ -297,14 +297,14 @@ describe('validateManifest', () => {
     const scenarios = [
       {
         platform: 'web' as const,
-        app: 'web-shell',
+        app: 'consumer-shell',
         device: 'pixel-7',
         state: 'mobile-overflow-open',
         theme: 'dark' as const,
       },
       {
         platform: 'web' as const,
-        app: 'web-shell',
+        app: 'consumer-shell',
         device: 'desktop-chrome',
         state: 'mobile-overflow-open',
         theme: 'dark' as const,

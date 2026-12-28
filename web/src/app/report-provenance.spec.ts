@@ -9,11 +9,11 @@ import {
 
 const entry = {
   platform: 'web' as const,
-  app: 'web-dashboard',
+  app: 'consumer-dashboard',
   device: 'desktop-chrome',
   state: 'populated',
   status: 'unchanged' as const,
-  images: { current: 'images/current/web-dashboard/desktop-chrome/populated.png' },
+  images: { current: 'images/current/consumer-dashboard/desktop-chrome/populated.png' },
 };
 
 function manifest(overrides: Partial<ScreenshotManifest> = {}): ScreenshotManifest {

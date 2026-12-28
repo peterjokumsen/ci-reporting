@@ -63,7 +63,7 @@ func (fake *fakeGh) runner(ctx context.Context, args ...string) ([]byte, error) 
 			return nil, download.err
 		}
 		for index := range download.pngs {
-			path := filepath.Join(dir, "web-dashboard", "desktop-chrome", fmt.Sprintf("state-%d.png", index))
+			path := filepath.Join(dir, "consumer-dashboard", "desktop-chrome", fmt.Sprintf("state-%d.png", index))
 			if download.topLevelOnly {
 				path = filepath.Join(dir, fmt.Sprintf("state-%d.png", index))
 			}
@@ -152,7 +152,7 @@ func TestSelectBaselineChoosesLatestValidAcrossWorkflows(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(destination, "stale", "old.png")); !os.IsNotExist(err) {
 		t.Fatalf("stale baseline file should have been removed: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(destination, "web-dashboard", "desktop-chrome", "state-0.png")); err != nil {
+	if _, err := os.Stat(filepath.Join(destination, "consumer-dashboard", "desktop-chrome", "state-0.png")); err != nil {
 		t.Fatalf("downloaded baseline missing: %v", err)
 	}
 	joinedCalls := strings.Join(fake.calls, "\n")

@@ -5,7 +5,7 @@ import { changePercent, formatChangePercent, metricLabel, sortEntries } from './
 function entry(overrides: Partial<ScreenshotManifestEntry>): ScreenshotManifestEntry {
   return {
     platform: 'web',
-    app: 'web-dashboard',
+    app: 'consumer-dashboard',
     device: 'desktop-chrome',
     state: 'populated',
     status: 'changed',
@@ -70,38 +70,38 @@ describe('change magnitude metrics', () => {
 
 describe('sortEntries', () => {
   const small = entry({
-    app: 'web-dashboard',
+    app: 'consumer-dashboard',
     state: 'small',
     diffPixels: 1,
     comparisonPixels: 100,
   });
   const large = entry({
-    app: 'web-timeline',
+    app: 'consumer-timeline',
     state: 'large',
     diffPixels: 50,
     comparisonPixels: 100,
   });
   const tieB = entry({
-    app: 'web-review',
+    app: 'consumer-review',
     state: 'tie-b',
     diffPixels: 25,
     comparisonPixels: 100,
   });
   const tieA = entry({
-    app: 'web-admin',
+    app: 'consumer-admin',
     state: 'tie-a',
     diffPixels: 25,
     comparisonPixels: 100,
   });
   const invalid = entry({
-    app: 'web-chat',
+    app: 'consumer-chat',
     state: 'invalid',
     diffPixels: 25,
     comparisonPixels: 0,
   });
-  const newly = entry({ app: 'web-shell', state: 'new', status: 'new' });
-  const removed = entry({ app: 'web-capture', state: 'removed', status: 'removed' });
-  const unchanged = entry({ app: 'web-dashboard', state: 'unchanged', status: 'unchanged' });
+  const newly = entry({ app: 'consumer-shell', state: 'new', status: 'new' });
+  const removed = entry({ app: 'consumer-capture', state: 'removed', status: 'removed' });
+  const unchanged = entry({ app: 'consumer-dashboard', state: 'unchanged', status: 'unchanged' });
   const mixed = [newly, small, removed, invalid, large, unchanged, tieB, tieA];
 
   it('sorts largest and smallest changes deterministically with unavailable entries last', () => {
@@ -116,14 +116,14 @@ describe('sortEntries', () => {
 
   it('sorts by app, device and status deterministically', () => {
     expect(sortEntries(mixed, 'app').map((item) => item.app)).toEqual([
-      'web-admin',
-      'web-capture',
-      'web-chat',
-      'web-dashboard',
-      'web-dashboard',
-      'web-review',
-      'web-shell',
-      'web-timeline',
+      'consumer-admin',
+      'consumer-capture',
+      'consumer-chat',
+      'consumer-dashboard',
+      'consumer-dashboard',
+      'consumer-review',
+      'consumer-shell',
+      'consumer-timeline',
     ]);
     expect(sortEntries(mixed, 'status').map((item) => item.status)).toEqual([
       'changed',

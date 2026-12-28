@@ -6,14 +6,14 @@ import type { ViewerMode } from './report-url';
 
 const changed: ScreenshotManifestEntry = {
   platform: 'web',
-  app: 'web-dashboard',
+  app: 'consumer-dashboard',
   device: 'desktop-chrome',
   state: 'populated',
   status: 'changed',
   images: {
-    current: 'images/current/web-dashboard/desktop-chrome/populated.png',
-    previous: 'images/previous/web-dashboard/desktop-chrome/populated.png',
-    diff: 'images/diff/web-dashboard/desktop-chrome/populated.png',
+    current: 'images/current/consumer-dashboard/desktop-chrome/populated.png',
+    previous: 'images/previous/consumer-dashboard/desktop-chrome/populated.png',
+    diff: 'images/diff/consumer-dashboard/desktop-chrome/populated.png',
   },
   diffPixels: 25,
   comparisonPixels: 100,
@@ -30,11 +30,11 @@ const newEntry: ScreenshotManifestEntry = {
 
 const removedEntry: ScreenshotManifestEntry = {
   platform: 'web',
-  app: 'web-timeline',
+  app: 'consumer-timeline',
   device: 'pixel-7',
   state: 'removed',
   status: 'removed',
-  images: { previous: 'images/previous/web-timeline/pixel-7/removed.png' },
+  images: { previous: 'images/previous/consumer-timeline/pixel-7/removed.png' },
 };
 
 async function render(
@@ -433,13 +433,13 @@ describe('ComparisonViewerComponent', () => {
     const element = fixture.nativeElement as HTMLElement;
     const dialog = element.querySelector<HTMLElement>('[data-testid="lightbox"]')!;
     expect(
-      dialog.querySelector('a[download="web-dashboard-desktop-chrome-populated-current.png"]'),
+      dialog.querySelector('a[download="consumer-dashboard-desktop-chrome-populated-current.png"]'),
     ).not.toBeNull();
     expect(
-      dialog.querySelector('a[download="web-dashboard-desktop-chrome-populated-previous.png"]'),
+      dialog.querySelector('a[download="consumer-dashboard-desktop-chrome-populated-previous.png"]'),
     ).not.toBeNull();
     expect(
-      dialog.querySelector('a[download="web-dashboard-desktop-chrome-populated-diff.png"]'),
+      dialog.querySelector('a[download="consumer-dashboard-desktop-chrome-populated-diff.png"]'),
     ).not.toBeNull();
     expect(dialog.textContent).toContain('Screenshot link copied (latest report URL).');
     expect(dialog.textContent).toContain('Copy manually: https://example.test/copy');

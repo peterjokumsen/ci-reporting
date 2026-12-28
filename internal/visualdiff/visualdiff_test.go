@@ -135,10 +135,10 @@ func TestCompareImages(t *testing.T) {
 
 func TestCollectPngs(t *testing.T) {
 	root := t.TempDir()
-	writeTestPNG(t, filepath.Join(root, "web-dashboard", "desktop-chrome", "populated.png"), 2, 2, white, nil)
+	writeTestPNG(t, filepath.Join(root, "consumer-dashboard", "desktop-chrome", "populated.png"), 2, 2, white, nil)
 	writeTestPNG(t, filepath.Join(root, "extra", "nested", "deeper", "ignored.png"), 2, 2, white, nil)
 	writeTestPNG(t, filepath.Join(root, "short.png"), 2, 2, white, nil)
-	if err := os.WriteFile(filepath.Join(root, "web-dashboard", "desktop-chrome", "readme.txt"), []byte("x"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "consumer-dashboard", "desktop-chrome", "readme.txt"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -149,8 +149,8 @@ func TestCollectPngs(t *testing.T) {
 	if len(files) != 1 {
 		t.Fatalf("files = %+v", files)
 	}
-	file, ok := files["web-dashboard/desktop-chrome/populated"]
-	if !ok || file.app != "web-dashboard" || file.device != "desktop-chrome" || file.state != "populated" {
+	file, ok := files["consumer-dashboard/desktop-chrome/populated"]
+	if !ok || file.app != "consumer-dashboard" || file.device != "desktop-chrome" || file.state != "populated" {
 		t.Fatalf("unexpected file: %+v", files)
 	}
 

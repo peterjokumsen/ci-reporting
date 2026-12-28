@@ -81,7 +81,7 @@ describe('dashboard report contract', () => {
         tests: [
           {
             ...GREEN_DASHBOARD_FIXTURE.tests[0],
-            projects: [{ project: 'web-dashboard' }],
+            projects: [{ project: 'consumer-dashboard' }],
           },
         ],
       }),
