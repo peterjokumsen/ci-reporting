@@ -1,0 +1,627 @@
+package dogfood
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+const (
+	DashboardSchemaVersion = 1
+	DashboardKind          = "ci-dashboard-report"
+)
+
+var requiredJobs = []struct {
+	id    string
+	label string
+}{
+	{"build", "Build and Go tests"},
+	{"go-format", "Go formatting"},
+	{"web", "Web tests and build"},
+	{"sonar", "SonarCloud analysis"},
+	{"e2e", "End-to-end report pipeline"},
+	{ciSuccessJob, "Required CI gate"},
+}
+
+// DashboardOptions configures generating the public dashboard document.
+type DashboardOptions struct {
+	EvidenceDir  string
+	ManifestPath string
+	OutputPath   string
+	Repository   string
+	Lane         string
+	ReleaseTag   string
+	GeneratedAt  time.Time
+}
+
+// GenerateDashboard reads real CI evidence and writes a validated-shape
+// dashboard.json. It never turns missing evidence into success or zero counts.
+func GenerateDashboard(opts DashboardOptions) (DashboardReport, error) {
+	evidence, err := LoadEvidence(opts.EvidenceDir)
+	if err != nil {
+		return DashboardReport{}, err
+	}
+	repository := strings.TrimSpace(opts.Repository)
+	if repository == "" {
+		repository = strings.TrimSpace(evidence.Context.Repository)
+	}
+	if repository == "" {
+		return DashboardReport{}, errors.New("repository is required")
+	}
+	generatedAt := opts.GeneratedAt
+	if generatedAt.IsZero() {
+		generatedAt = time.Now().UTC()
+	}
+	lane := strings.TrimSpace(opts.Lane)
+	if lane == "" {
+		lane = strings.TrimSpace(evidence.Context.Lane)
+	}
+	if lane == "" {
+		lane = "source"
+	}
+	releaseTag := strings.TrimSpace(opts.ReleaseTag)
+	if releaseTag == "" {
+		releaseTag = strings.TrimSpace(evidence.Context.ReleaseTag)
+	}
+	manifestPath := strings.TrimSpace(opts.ManifestPath)
+	if manifestPath == "" {
+		manifestPath = evidence.file("manifest.json")
+	}
+	builder := &dashboardBuilder{
+		evidence: evidence,
+		lane:     lane,
+		release:  releaseTag,
+		manifest: manifestPath,
+	}
+	report, err := builder.build(repository, generatedAt)
+	if err != nil {
+		return DashboardReport{}, err
+	}
+	if strings.TrimSpace(opts.OutputPath) != "" {
+		if err := writeJSON(opts.OutputPath, report); err != nil {
+			return DashboardReport{}, err
+		}
+	}
+	return report, nil
+}
+
+type dashboardBuilder struct {
+	evidence *Evidence
+	lane     string
+	release  string
+	manifest string
+	problems []Diagnostic
+	missing  bool
+}
+
+func (builder *dashboardBuilder) build(repository string, generatedAt time.Time) (DashboardReport, error) {
+	run := builder.evidence.Run
+	gate := builder.buildGate()
+	checks := builder.buildChecks()
+	runProvenance := builder.runProvenance()
+	tests := builder.buildTests()
+	coverage := builder.buildCoverage()
+	sonar := builder.buildSonar()
+	visual := builder.buildVisual()
+	timings := builder.buildTimings()
+	links := builder.buildLinks(sonar)
+	producers := builder.buildProducers(checks)
+	status := normalizedRunStatus(run)
+	reportingStatus := builder.reportingStatus(status)
+	if builder.lane != "" {
+		builder.addDiagnostic("info", "reporting-lane", laneMessage(builder.lane, builder.release), nil, nil)
+	}
+	if builder.evidence.Run.Attempt > 1 {
+		builder.addDiagnostic("info", "run-retry", fmt.Sprintf("This report describes attempt %d of run %d.", run.Attempt, run.ID), nil, stringPtr(run.URL))
+	}
+	return DashboardReport{
+		SchemaVersion:   DashboardSchemaVersion,
+		Kind:            DashboardKind,
+		GeneratedAt:     generatedAt.UTC().Format(time.RFC3339),
+		Repository:      repository,
+		Status:          status,
+		ReportingStatus: reportingStatus,
+		NoAffected:      nil,
+		Run:             runProvenance,
+		Candidate:       builder.candidate(),
+		Scope:           builder.scope(),
+		Gate:            gate,
+		Checks:          checks,
+		Nx:              notApplicableNx(),
+		Tests:           tests,
+		Coverage:        coverage,
+		Sonar:           sonar,
+		Visual:          visual,
+		Timings:         timings,
+		Diagnostics:     builder.problems,
+		Links:           links,
+		Producers:       producers,
+	}, nil
+}
+
+func laneMessage(lane, release string) string {
+	if lane == "released" && release != "" {
+		return "Generated from the checksum-verified released ci-report assets " + release + "."
+	}
+	if lane == "released" {
+		return "Generated from checksum-verified released ci-report assets."
+	}
+	return "Generated from candidate source built from the tested commit."
+}
+
+func (builder *dashboardBuilder) addDiagnostic(severity, code, message string, checkID, url *string) {
+	if len(builder.problems) >= 100 {
+		return
+	}
+	builder.problems = append(builder.problems, Diagnostic{
+		Severity: severity,
+		Code:     code,
+		Message:  message,
+		CheckID:  checkID,
+		URL:      url,
+	})
+	if severity == "error" || severity == "warning" {
+		builder.missing = true
+	}
+}
+
+func (builder *dashboardBuilder) reportingStatus(status string) string {
+	switch status {
+	case "cancelled", "skipped":
+		return "incomplete"
+	}
+	if builder.missing {
+		return "partial"
+	}
+	return "complete"
+}
+
+func normalizedRunStatus(run Run) string {
+	if strings.EqualFold(run.Status, "completed") {
+		return normalizeConclusion(run.Conclusion)
+	}
+	if strings.TrimSpace(run.Status) == "" {
+		return "unknown"
+	}
+	return strings.ToLower(strings.TrimSpace(run.Status))
+}
+
+func normalizeConclusion(conclusion string) string {
+	switch strings.ToLower(strings.TrimSpace(conclusion)) {
+	case "success":
+		return "success"
+	case "failure", "timed_out", "startup_failure":
+		return "failure"
+	case "cancelled":
+		return "cancelled"
+	case "skipped":
+		return "skipped"
+	case "neutral":
+		return "skipped"
+	case "":
+		return "unknown"
+	default:
+		return strings.ToLower(strings.TrimSpace(conclusion))
+	}
+}
+
+func normalizeJobStatus(job Job) string {
+	if !strings.EqualFold(job.Status, "completed") {
+		if strings.TrimSpace(job.Status) == "" {
+			return "unknown"
+		}
+		return "unknown"
+	}
+	conclusion := normalizeConclusion(job.Conclusion)
+	switch conclusion {
+	case "success":
+		return "success"
+	case "failure":
+		return "failure"
+	case "cancelled":
+		return "cancelled"
+	case "skipped":
+		return "skipped"
+	default:
+		return conclusion
+	}
+}
+
+func (builder *dashboardBuilder) buildGate() Gate {
+	run := builder.evidence.Run
+	gate := Gate{Status: "unknown", Authoritative: false, Required: true, FailedJobs: []string{}, Results: []GateResult{}}
+	if !builder.evidence.HasJobs {
+		builder.addDiagnostic("error", "missing-jobs-evidence", "Job results for this run attempt were unavailable; required gate outcomes are unknown.", nil, stringPtr(run.URL))
+	}
+	for _, required := range requiredJobs {
+		result := builder.gateJobResult(required.id, run.URL)
+		gate.Results = append(gate.Results, result)
+		if result.Status == "failure" || result.Status == "cancelled" {
+			gate.FailedJobs = append(gate.FailedJobs, required.id)
+		}
+	}
+	builder.applyGateAuthority(&gate)
+	builder.inferGateStatus(&gate, run)
+	return gate
+}
+
+func (builder *dashboardBuilder) gateJobResult(jobID, runURL string) GateResult {
+	result := GateResult{Job: jobID, Required: true}
+	job, found := builder.evidence.findJob(jobID)
+	if !found {
+		result.Result = statusNotRun
+		result.Status = statusNotRun
+		result.Reason = stringPtr("no job record for this run attempt")
+		if builder.evidence.HasJobs {
+			builder.addDiagnostic("warning", "missing-job-"+jobID, fmt.Sprintf("Required job %s is missing from the run attempt evidence.", jobID), stringPtr(jobID), stringPtr(runURL))
+		}
+		return result
+	}
+	result.Result = normalizeJobStatus(job)
+	result.Status = result.Result
+	result.Reason = jobReason(job, result.Status)
+	return result
+}
+
+func (builder *dashboardBuilder) applyGateAuthority(gate *Gate) {
+	if gateJob, found := builder.evidence.findJob(ciSuccessJob); found {
+		builder.applyGateJob(gate, gateJob)
+		return
+	}
+	if !builder.evidence.HasChecks {
+		return
+	}
+	check, found := builder.findLooseCheck(ciSuccessJob)
+	if !found {
+		return
+	}
+	gate.Status = normalizeConclusion(check.Conclusion)
+	gate.Authoritative = strings.EqualFold(check.Status, "completed")
+	if gate.Status == "failure" || gate.Status == "cancelled" {
+		gate.FailedJobs = appendUnique(gate.FailedJobs, ciSuccessJob)
+	}
+}
+
+func (builder *dashboardBuilder) applyGateJob(gate *Gate, gateJob Job) {
+	gate.Status = normalizeJobStatus(gateJob)
+	gate.Authoritative = strings.EqualFold(gateJob.Status, "completed")
+	check, found := builder.findCheckForJob(gateJob)
+	if !found {
+		return
+	}
+	checkStatus := completedCheckStatus(check)
+	if checkStatus != gate.Status {
+		builder.addDiagnostic(
+			"warning",
+			"gate-check-mismatch",
+			fmt.Sprintf("ci-success job status %s differs from check-run status %s.", gate.Status, checkStatus),
+			stringPtr(ciSuccessJob),
+			stringPtr(check.DetailsURL),
+		)
+	}
+	gate.Status = checkStatus
+}
+
+func completedCheckStatus(check CheckRun) string {
+	status := normalizeConclusion(check.Conclusion)
+	if !strings.EqualFold(check.Status, "completed") || status == "unknown" {
+		return "unknown"
+	}
+	return status
+}
+
+func (builder *dashboardBuilder) inferGateStatus(gate *Gate, run Run) {
+	if gate.Status != "unknown" {
+		return
+	}
+	if strings.EqualFold(run.Conclusion, "cancelled") {
+		gate.Status = "cancelled"
+		return
+	}
+	if strings.EqualFold(run.Conclusion, "failure") && strings.EqualFold(run.Status, "completed") {
+		gate.Status = "failure"
+		builder.addDiagnostic(
+			"warning",
+			"gate-status-inferred",
+			"ci-success evidence was unavailable; gate failure recorded from the workflow run conclusion.",
+			stringPtr(ciSuccessJob),
+			stringPtr(run.URL),
+		)
+	}
+}
+
+func jobReason(job Job, status string) *string {
+	switch status {
+	case "success":
+		return nil
+	case "skipped":
+		return stringPtr("job skipped by GitHub Actions")
+	case "cancelled":
+		return stringPtr("job cancelled")
+	case "failure":
+		conclusion := strings.ToLower(strings.TrimSpace(job.Conclusion))
+		if conclusion == "" {
+			conclusion = "failure"
+		}
+		return stringPtr("job conclusion: " + conclusion)
+	default:
+		if status == "" {
+			return stringPtr("job outcome unknown")
+		}
+		return stringPtr("job status: " + status)
+	}
+}
+
+func (builder *dashboardBuilder) findCheckForJob(job Job) (CheckRun, bool) {
+	for _, check := range builder.evidence.CheckRuns {
+		if check.Name != job.Name || !strings.Contains(check.DetailsURL, "/job/") {
+			continue
+		}
+		if strings.Contains(check.DetailsURL, fmt.Sprintf("/runs/%d/", builder.evidence.Run.ID)) &&
+			strings.HasSuffix(strings.TrimRight(check.DetailsURL, "/"), fmt.Sprintf("/job/%d", job.ID)) {
+			return check, true
+		}
+	}
+	return CheckRun{}, false
+}
+
+func (builder *dashboardBuilder) findLooseCheck(name string) (CheckRun, bool) {
+	for _, check := range builder.evidence.CheckRuns {
+		if check.Name != name {
+			continue
+		}
+		if check.HeadSHA != "" && builder.evidence.Run.HeadSHA != "" && check.HeadSHA != builder.evidence.Run.HeadSHA {
+			continue
+		}
+		return check, true
+	}
+	return CheckRun{}, false
+}
+
+func appendUnique(values []string, value string) []string {
+	for _, existing := range values {
+		if existing == value {
+			return values
+		}
+	}
+	return append(values, value)
+}
+
+func (builder *dashboardBuilder) buildChecks() []Check {
+	checks := make([]Check, 0, len(requiredJobs))
+	for _, required := range requiredJobs {
+		check := Check{ID: required.id, Label: required.label, Producer: "ci", Required: true, Status: statusNotRun, Reason: stringPtr("no job record for this run attempt")}
+		if job, found := builder.evidence.findJob(required.id); found {
+			check.Status = normalizeJobStatus(job)
+			check.Reason = jobReason(job, check.Status)
+			check.DurationSeconds = durationSeconds(job.StartedAt, job.CompletedAt)
+		} else if builder.evidence.HasJobs {
+			builder.addDiagnostic("warning", "missing-job-"+required.id, fmt.Sprintf("Required job %s is missing from the run attempt evidence.", required.id), stringPtr(required.id), stringPtr(builder.evidence.Run.URL))
+		}
+		checks = append(checks, check)
+	}
+	return checks
+}
+
+func (builder *dashboardBuilder) runProvenance() DashboardRun {
+	run := builder.evidence.Run
+	workflow := strings.TrimSpace(run.Name)
+	if workflow == "" {
+		workflow = "ci"
+	}
+	title := strings.TrimSpace(run.DisplayTitle)
+	if title == "" {
+		title = workflow
+	}
+	event := strings.TrimSpace(run.Event)
+	if event == "" {
+		event = "unknown"
+	}
+	status := strings.TrimSpace(run.Status)
+	if status == "" {
+		status = "unknown"
+	}
+	return DashboardRun{
+		ID:             run.ID,
+		Attempt:        run.Attempt,
+		URL:            run.URL,
+		Event:          event,
+		Workflow:       workflow,
+		Status:         status,
+		Conclusion:     run.Conclusion,
+		Title:          title,
+		ElapsedSeconds: runElapsedSeconds(run),
+	}
+}
+
+func runElapsedSeconds(run Run) *float64 {
+	started, ok := parseTime(run.RunStartedAt)
+	if !ok {
+		started, ok = parseTime(run.CreatedAt)
+	}
+	updated, okUpdated := parseTime(run.UpdatedAt)
+	if !ok || !okUpdated || updated.Before(started) {
+		return nil
+	}
+	elapsed := updated.Sub(started).Seconds()
+	rounded := float64(int64(elapsed*10+0.5)) / 10
+	return &rounded
+}
+
+func (builder *dashboardBuilder) candidate() Candidate {
+	run := builder.evidence.Run
+	candidate := Candidate{SHA: run.HeadSHA, Ref: run.HeadBranch}
+	if builder.evidence.HasContext {
+		applyCandidateContext(&candidate, builder.evidence.Context)
+	}
+	if candidate.PullRequest == nil {
+		candidate.PullRequest = builder.evidence.findPRNumber()
+	}
+	if candidate.BaseRef == "" {
+		applyPullRequestBase(&candidate, run.PullRequests)
+	}
+	if candidate.BaseRef == "" && run.Event == "push" {
+		candidate.BaseRef = run.HeadBranch
+	}
+	if candidate.BaseSHA == "" && candidate.BaseRef != "" && candidate.BaseRef == run.HeadBranch {
+		candidate.BaseSHA = candidate.SHA
+	}
+	return candidate
+}
+
+func applyCandidateContext(candidate *Candidate, ctx Context) {
+	if ctx.HeadSHA != "" {
+		candidate.SHA = ctx.HeadSHA
+	}
+	if ctx.Ref != "" {
+		candidate.Ref = ctx.Ref
+	}
+	candidate.BaseRef = ctx.BaseRef
+	candidate.BaseSHA = ctx.BaseSHA
+	if ctx.PullRequest != nil && *ctx.PullRequest > 0 {
+		value := *ctx.PullRequest
+		candidate.PullRequest = &value
+	}
+}
+
+func applyPullRequestBase(candidate *Candidate, pullRequests []RunPullRequest) {
+	for _, pr := range pullRequests {
+		if pr.Base.Ref == "" {
+			continue
+		}
+		candidate.BaseRef = pr.Base.Ref
+		if pr.Base.SHA != "" {
+			candidate.BaseSHA = pr.Base.SHA
+		}
+		return
+	}
+}
+
+func (builder *dashboardBuilder) scope() Scope {
+	candidate := builder.candidate()
+	head := candidate.SHA
+	base := candidate.BaseSHA
+	return Scope{
+		Mode:             "full",
+		Reason:           "repository-ci",
+		ValidationMode:   "full",
+		ValidationReason: "repository-ci",
+		Base:             base,
+		Head:             head,
+		IncrementalBase:  base,
+		CumulativeBase:   base,
+		Incremental:      notApplicableScopeSide(base, head, "no-affected-task-graph"),
+		Cumulative:       notApplicableScopeSide(base, head, "no-affected-task-graph"),
+		Overlap:          ScopeOverlap{Available: false, OverlapProjectCount: nil, CumulativeOnlyProjectCount: nil, CumulativeOnlyProjects: []string{}},
+	}
+}
+
+func notApplicableScopeSide(base, head, reason string) ScopeSide {
+	return ScopeSide{
+		Mode:                      "full",
+		Base:                      base,
+		Head:                      head,
+		Reason:                    reason,
+		Status:                    "not-applicable",
+		PlanStatus:                "not-applicable",
+		Targets:                   []string{},
+		TaskCount:                 nil,
+		AffectedProjects:          []string{},
+		AffectedProjectCount:      nil,
+		AffectedProjectsKnown:     false,
+		AffectedProjectsTruncated: false,
+	}
+}
+
+func (builder *dashboardBuilder) buildTimings() Timings {
+	run := builder.evidence.Run
+	timings := Timings{Status: "unavailable", Reason: stringPtr("job timing evidence unavailable"), Jobs: []TimingJob{}}
+	timings.ElapsedSeconds = runElapsedSeconds(run)
+	total := 0.0
+	haveDuration := false
+	for _, job := range builder.evidence.Jobs {
+		duration := durationSeconds(job.StartedAt, job.CompletedAt)
+		if duration != nil {
+			total += *duration
+			haveDuration = true
+		}
+		conclusion := strings.ToLower(strings.TrimSpace(job.Conclusion))
+		if !strings.EqualFold(job.Status, "completed") {
+			conclusion = strings.ToLower(strings.TrimSpace(job.Status))
+		}
+		timings.Jobs = append(timings.Jobs, TimingJob{
+			ID:              int64Ptr(job.ID),
+			Name:            job.Name,
+			Conclusion:      conclusion,
+			DurationSeconds: duration,
+			URL:             job.URL,
+		})
+	}
+	if haveDuration {
+		rounded := float64(int64(total*10+0.5)) / 10
+		timings.CompletedJobSeconds = &rounded
+	}
+	if timings.ElapsedSeconds != nil || timings.CompletedJobSeconds != nil {
+		timings.Status = "available"
+		timings.Reason = nil
+	} else {
+		builder.addDiagnostic("warning", "missing-timings", "GitHub Actions run and job timestamps were unavailable.", nil, stringPtr(run.URL))
+	}
+	return timings
+}
+
+func (builder *dashboardBuilder) buildLinks(sonar Sonar) []DashboardLink {
+	links := []DashboardLink{}
+	if builder.evidence.Run.URL != "" {
+		links = append(links, DashboardLink{Label: "Workflow run", URL: builder.evidence.Run.URL, Kind: "run"})
+		links = append(links, DashboardLink{Label: "Workflow run artifacts", URL: strings.TrimRight(builder.evidence.Run.URL, "/") + "#artifacts", Kind: "artifact"})
+	}
+	for _, job := range builder.evidence.Jobs {
+		if job.URL != "" {
+			links = append(links, DashboardLink{Label: "Job: " + job.Name, URL: job.URL, Kind: "job"})
+		}
+	}
+	if sonar.DashboardURL != "" {
+		links = append(links, DashboardLink{Label: "SonarCloud analysis", URL: sonar.DashboardURL, Kind: "cloud"})
+	}
+	links = append(links, DashboardLink{Label: "CI report dogfooding documentation", URL: "https://github.com/peterjokumsen/ci-reporting/blob/main/docs/dogfooding.md", Kind: "docs"})
+	return links
+}
+
+func (builder *dashboardBuilder) buildProducers(checks []Check) []Producer {
+	producers := []Producer{}
+	for _, check := range checks {
+		producers = append(producers, Producer{Producer: check.Producer, Label: check.Label, Status: check.Status})
+	}
+	producer := "source"
+	if builder.lane == "released" {
+		producer = "released"
+	}
+	if builder.release != "" {
+		producer += " " + builder.release
+	}
+	producers = append(producers, Producer{Producer: "dogfood-report", Label: "CI report producer (" + producer + ")", Status: "success"})
+	return producers
+}
+
+func writeJSON(path string, value any) error {
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o644)
+}
+
+func stringPtr(value string) *string  { return &value }
+func intPtr(value int) *int           { return &value }
+func int64Ptr(value int64) *int64     { return &value }
+func boolPtr(value bool) *bool        { return &value }
+func floatPtr(value float64) *float64 { return &value }

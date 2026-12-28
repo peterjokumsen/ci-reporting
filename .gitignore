@@ -15,6 +15,7 @@ node_modules/
 web/dist/
 web/.angular/
 web/coverage/
+web/unit-test-results.json
 coverage/
 e2e/test-results/
 e2e/playwright-report/

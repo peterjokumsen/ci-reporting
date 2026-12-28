@@ -1,0 +1,369 @@
+package dogfood
+
+const (
+	statusNotRun          = "not-run"
+	ciSuccessJob          = "ci-success"
+	sonarMissingEvidence  = "missing-sonar-evidence"
+	sonarInvalidEvidence  = "invalid-sonar-evidence"
+	sonarEvidenceMismatch = "sonar-evidence-mismatch"
+	sonarGateFailedCode   = "sonar-gate-failed"
+)
+
+// DashboardReport mirrors the public dashboard.json schema version 1.
+type DashboardReport struct {
+	SchemaVersion   int             `json:"schemaVersion"`
+	Kind            string          `json:"kind"`
+	GeneratedAt     string          `json:"generatedAt"`
+	Repository      string          `json:"repository"`
+	Status          string          `json:"status"`
+	ReportingStatus string          `json:"reportingStatus"`
+	NoAffected      *bool           `json:"noAffected"`
+	Run             DashboardRun    `json:"run"`
+	Candidate       Candidate       `json:"candidate"`
+	Scope           Scope           `json:"scope"`
+	Gate            Gate            `json:"gate"`
+	Checks          []Check         `json:"checks"`
+	Nx              Nx              `json:"nx"`
+	Tests           []TestRecord    `json:"tests"`
+	Coverage        Coverage        `json:"coverage"`
+	Sonar           Sonar           `json:"sonar"`
+	Visual          Visual          `json:"visual"`
+	Timings         Timings         `json:"timings"`
+	Diagnostics     []Diagnostic    `json:"diagnostics"`
+	Links           []DashboardLink `json:"links"`
+	Producers       []Producer      `json:"producers"`
+}
+
+// DashboardRun is the public dashboard run projection (distinct from the raw
+// GitHub Actions API evidence shape).
+type DashboardRun struct {
+	ID             int64    `json:"id"`
+	Attempt        int      `json:"attempt"`
+	URL            string   `json:"url"`
+	Event          string   `json:"event"`
+	Workflow       string   `json:"workflow"`
+	Status         string   `json:"status"`
+	Conclusion     string   `json:"conclusion"`
+	Title          string   `json:"title"`
+	ElapsedSeconds *float64 `json:"elapsedSeconds"`
+}
+
+type Candidate struct {
+	SHA         string `json:"sha"`
+	Ref         string `json:"ref"`
+	BaseRef     string `json:"baseRef"`
+	BaseSHA     string `json:"baseSha"`
+	PullRequest *int   `json:"pullRequest"`
+}
+
+type Scope struct {
+	Mode             string       `json:"mode"`
+	Reason           string       `json:"reason"`
+	ValidationMode   string       `json:"validationMode"`
+	ValidationReason string       `json:"validationReason"`
+	Base             string       `json:"base"`
+	Head             string       `json:"head"`
+	IncrementalBase  string       `json:"incrementalBase"`
+	CumulativeBase   string       `json:"cumulativeBase"`
+	Incremental      ScopeSide    `json:"incremental"`
+	Cumulative       ScopeSide    `json:"cumulative"`
+	Overlap          ScopeOverlap `json:"overlap"`
+}
+
+type ScopeSide struct {
+	Mode                      string   `json:"mode"`
+	Base                      string   `json:"base"`
+	Head                      string   `json:"head"`
+	Reason                    string   `json:"reason"`
+	Status                    string   `json:"status"`
+	PlanStatus                string   `json:"planStatus"`
+	Targets                   []string `json:"targets"`
+	TaskCount                 *int     `json:"taskCount"`
+	AffectedProjects          []string `json:"affectedProjects"`
+	AffectedProjectCount      *int     `json:"affectedProjectCount"`
+	AffectedProjectsKnown     bool     `json:"affectedProjectsKnown"`
+	AffectedProjectsTruncated bool     `json:"affectedProjectsTruncated"`
+}
+
+type ScopeOverlap struct {
+	Available                  bool     `json:"available"`
+	OverlapProjectCount        *int     `json:"overlapProjectCount"`
+	CumulativeOnlyProjectCount *int     `json:"cumulativeOnlyProjectCount"`
+	CumulativeOnlyProjects     []string `json:"cumulativeOnlyProjects"`
+}
+
+type Gate struct {
+	Status        string       `json:"status"`
+	Authoritative bool         `json:"authoritative"`
+	Required      bool         `json:"required"`
+	FailedJobs    []string     `json:"failedJobs"`
+	Results       []GateResult `json:"results"`
+}
+
+type GateResult struct {
+	Job      string  `json:"job"`
+	Result   string  `json:"result"`
+	Status   string  `json:"status"`
+	Required bool    `json:"required"`
+	Reason   *string `json:"reason"`
+}
+
+type Check struct {
+	ID              string   `json:"id"`
+	Label           string   `json:"label"`
+	Producer        string   `json:"producer"`
+	Required        bool     `json:"required"`
+	Status          string   `json:"status"`
+	Reason          *string  `json:"reason"`
+	DurationSeconds *float64 `json:"durationSeconds"`
+}
+
+type Nx struct {
+	Status          string          `json:"status"`
+	Reason          *string         `json:"reason"`
+	ExecutionMode   string          `json:"executionMode"`
+	ExecutionReason string          `json:"executionReason"`
+	Cloud           NxCloud         `json:"cloud"`
+	Aggregate       NxSummary       `json:"aggregate"`
+	Invocations     []any           `json:"invocations"`
+	SlowestTasks    []any           `json:"slowestTasks"`
+	FailedTasks     []any           `json:"failedTasks"`
+	ByProject       []any           `json:"byProject"`
+	ByTarget        []any           `json:"byTarget"`
+	Timeline        NxTimeline      `json:"timeline"`
+	CriticalPath    NxCriticalPath  `json:"criticalPath"`
+	ResourceUsage   NxResourceUsage `json:"resourceUsage"`
+	Workers         NxWorkers       `json:"workers"`
+	Credits         NxCredits       `json:"credits"`
+}
+
+type NxCloud struct {
+	State  string `json:"state"`
+	Reason string `json:"reason"`
+	RunURL string `json:"runUrl"`
+}
+
+type NxSummary struct {
+	Total                   *int     `json:"total"`
+	Passed                  *int     `json:"passed"`
+	Failed                  *int     `json:"failed"`
+	Skipped                 *int     `json:"skipped"`
+	Cancelled               *int     `json:"cancelled"`
+	Unknown                 *int     `json:"unknown"`
+	LocalCacheHits          *int     `json:"localCacheHits"`
+	RemoteCacheHits         *int     `json:"remoteCacheHits"`
+	CacheMisses             *int     `json:"cacheMisses"`
+	NonCacheable            *int     `json:"nonCacheable"`
+	UnknownCache            *int     `json:"unknownCache"`
+	CacheableObserved       *int     `json:"cacheableObserved"`
+	CacheHitRatePercent     *float64 `json:"cacheHitRatePercent"`
+	CacheHitRateDenominator string   `json:"cacheHitRateDenominator"`
+	TasksAvailable          bool     `json:"tasksAvailable"`
+	TasksTruncated          bool     `json:"tasksTruncated"`
+	IncompatibleData        bool     `json:"incompatibleData"`
+	AvailableInvocations    int      `json:"availableInvocations"`
+	UnavailableInvocations  int      `json:"unavailableInvocations"`
+	IncompleteInvocations   int      `json:"incompleteInvocations"`
+}
+
+type NxTimeline struct {
+	Status                 string   `json:"status"`
+	Reason                 *string  `json:"reason"`
+	SpanSeconds            *float64 `json:"spanSeconds"`
+	PeakConcurrency        *float64 `json:"peakConcurrency"`
+	SummedTaskSeconds      *float64 `json:"summedTaskSeconds"`
+	UnaccountedWallSeconds *float64 `json:"unaccountedWallSeconds"`
+}
+
+type NxCriticalPath struct {
+	Status          string   `json:"status"`
+	Reason          *string  `json:"reason"`
+	DurationSeconds *float64 `json:"durationSeconds"`
+	Basis           string   `json:"basis"`
+	Path            []string `json:"path"`
+}
+
+type NxResourceUsage struct {
+	Status      string  `json:"status"`
+	Mode        string  `json:"mode"`
+	Reason      *string `json:"reason"`
+	Source      string  `json:"source"`
+	SampleCount *int    `json:"sampleCount"`
+}
+
+type NxWorkers struct {
+	Requested  *int   `json:"requested"`
+	Started    *int   `json:"started"`
+	StopReason string `json:"stopReason"`
+}
+
+type NxCredits struct {
+	Measured        *float64 `json:"measured"`
+	EstimateCredits *float64 `json:"estimateCredits"`
+	EstimateKind    *string  `json:"estimateKind"`
+	Reason          *string  `json:"reason"`
+}
+
+type TestRecord struct {
+	ID       string  `json:"id"`
+	Label    string  `json:"label"`
+	Platform string  `json:"platform"`
+	Producer string  `json:"producer"`
+	Status   string  `json:"status"`
+	Total    *int    `json:"total"`
+	Passed   *int    `json:"passed"`
+	Failed   *int    `json:"failed"`
+	Skipped  *int    `json:"skipped"`
+	Reason   *string `json:"reason"`
+}
+
+type CoverageTotals struct {
+	LinePercent     *float64 `json:"linePercent"`
+	BranchPercent   *float64 `json:"branchPercent"`
+	LinesCovered    *int     `json:"linesCovered"`
+	LinesTotal      *int     `json:"linesTotal"`
+	BranchesCovered *int     `json:"branchesCovered"`
+	BranchesTotal   *int     `json:"branchesTotal"`
+}
+
+type CoverageReport struct {
+	Name string `json:"name"`
+	CoverageTotals
+}
+
+type CoverageGroup struct {
+	ID      string           `json:"id"`
+	Label   string           `json:"label"`
+	Status  string           `json:"status"`
+	Source  string           `json:"source"`
+	Totals  *CoverageTotals  `json:"totals"`
+	Reports []CoverageReport `json:"reports"`
+	Reason  *string          `json:"reason"`
+}
+
+type Coverage struct {
+	Status string          `json:"status"`
+	Reason *string         `json:"reason"`
+	Groups []CoverageGroup `json:"groups"`
+}
+
+type Sonar struct {
+	Status       string  `json:"status"`
+	GateStatus   string  `json:"gateStatus"`
+	AnalysisID   string  `json:"analysisId"`
+	ProjectKey   string  `json:"projectKey"`
+	Reason       *string `json:"reason"`
+	DashboardURL string  `json:"dashboardUrl"`
+}
+
+type VisualCounts struct {
+	Changed   int `json:"changed"`
+	New       int `json:"new"`
+	Removed   int `json:"removed"`
+	Unchanged int `json:"unchanged"`
+}
+
+type VisualProvenance struct {
+	RunID       *int64  `json:"runId"`
+	RunURL      string  `json:"runUrl"`
+	Commit      string  `json:"commit"`
+	Branch      string  `json:"branch"`
+	PullRequest *int    `json:"pullRequest"`
+	CapturedAt  *string `json:"capturedAt"`
+	Status      *string `json:"status"`
+	Scope       *string `json:"scope"`
+}
+
+type VisualBaseline struct {
+	Status     string            `json:"status"`
+	Label      string            `json:"label"`
+	Reason     *string           `json:"reason"`
+	Provenance *VisualProvenance `json:"provenance"`
+}
+
+type VisualCapture struct {
+	Status   string `json:"status"`
+	Scope    string `json:"scope"`
+	Complete *bool  `json:"complete"`
+}
+
+type VisualComparison struct {
+	Status     string        `json:"status"`
+	Complete   *bool         `json:"complete"`
+	Comparable *bool         `json:"comparable"`
+	Reason     *string       `json:"reason"`
+	Counts     *VisualCounts `json:"counts"`
+}
+
+type Visual struct {
+	Status     string           `json:"status"`
+	Scope      string           `json:"scope"`
+	Reason     *string          `json:"reason"`
+	Baseline   VisualBaseline   `json:"baseline"`
+	Capture    VisualCapture    `json:"capture"`
+	Comparison VisualComparison `json:"comparison"`
+	Counts     *VisualCounts    `json:"counts"`
+}
+
+type TimingJob struct {
+	ID              *int64   `json:"id"`
+	Name            string   `json:"name"`
+	Conclusion      string   `json:"conclusion"`
+	DurationSeconds *float64 `json:"durationSeconds"`
+	URL             string   `json:"url"`
+}
+
+type Timings struct {
+	Status              string      `json:"status"`
+	ElapsedSeconds      *float64    `json:"elapsedSeconds"`
+	CompletedJobSeconds *float64    `json:"completedJobSeconds"`
+	Reason              *string     `json:"reason"`
+	Jobs                []TimingJob `json:"jobs"`
+}
+
+type Diagnostic struct {
+	Severity string  `json:"severity"`
+	Code     string  `json:"code"`
+	Message  string  `json:"message"`
+	CheckID  *string `json:"checkId"`
+	URL      *string `json:"url"`
+}
+
+type DashboardLink struct {
+	Label string `json:"label"`
+	URL   string `json:"url"`
+	Kind  string `json:"kind"`
+}
+
+type Producer struct {
+	Producer string `json:"producer"`
+	Label    string `json:"label"`
+	Status   string `json:"status"`
+}
+
+func notApplicableNx() Nx {
+	reason := "Nx is not configured in this repository."
+	return Nx{
+		Status:          "not-applicable",
+		Reason:          &reason,
+		ExecutionMode:   "none",
+		ExecutionReason: "This repository uses direct Go and Angular commands, not Nx.",
+		Cloud:           NxCloud{State: "disabled", Reason: "No Nx Cloud configuration.", RunURL: ""},
+		Aggregate: NxSummary{
+			CacheHitRateDenominator: "cacheableObserved",
+			TasksAvailable:          false,
+		},
+		Invocations:  []any{},
+		SlowestTasks: []any{},
+		FailedTasks:  []any{},
+		ByProject:    []any{},
+		ByTarget:     []any{},
+		Timeline:     NxTimeline{Status: "unavailable", Reason: stringPtr("No task timestamps recorded.")},
+		CriticalPath: NxCriticalPath{Status: "unavailable", Reason: stringPtr("No task graph recorded."), Basis: "", Path: []string{}},
+		ResourceUsage: NxResourceUsage{
+			Status: "unavailable", Mode: "none", Reason: stringPtr("No resource metrics recorded."), Source: "none",
+		},
+		Workers: NxWorkers{StopReason: ""},
+		Credits: NxCredits{},
+	}
+}
