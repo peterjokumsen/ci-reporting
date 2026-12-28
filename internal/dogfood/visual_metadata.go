@@ -117,22 +117,24 @@ func loadOptionalContext(path string) (Context, error) {
 	return context, nil
 }
 
+const baselineSelectionMissing = "baseline-selection-missing"
+
+func missingBaselineSelection(defaultLabel string) (screenshotreport.BaselineSelection, string, string, error) {
+	return screenshotreport.BaselineSelection{
+		Status: screenshotreport.BaselineStatusUnavailable,
+		Label:  defaultLabel,
+		Reason: baselineSelectionMissing,
+	}, defaultLabel, baselineSelectionMissing, nil
+}
+
 func loadBaselineSelection(path string) (screenshotreport.BaselineSelection, string, string, error) {
 	defaultLabel := "unavailable (baseline selection evidence unavailable)"
 	if strings.TrimSpace(path) == "" {
-		return screenshotreport.BaselineSelection{
-			Status: screenshotreport.BaselineStatusUnavailable,
-			Label:  defaultLabel,
-			Reason: "baseline-selection-missing",
-		}, defaultLabel, "baseline-selection-missing", nil
+		return missingBaselineSelection(defaultLabel)
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return screenshotreport.BaselineSelection{
-			Status: screenshotreport.BaselineStatusUnavailable,
-			Label:  defaultLabel,
-			Reason: "baseline-selection-missing",
-		}, defaultLabel, "baseline-selection-missing", nil
+		return missingBaselineSelection(defaultLabel)
 	}
 	if err != nil {
 		return screenshotreport.BaselineSelection{}, "", "", err
@@ -235,46 +237,46 @@ func inspectScreenshots(dir string, expected []screenshotreport.ExpectedScenario
 func resolveCapture(result, reason string, expectedAvailable bool, expectedCount, actualCount int, missing []string) (string, *bool, *string) {
 	switch result {
 	case "success", "succeeded":
-		if !expectedAvailable {
-			detail := "expected coverage configuration unavailable"
-			if actualCount == 0 {
-				return "failed", boolPtr(false), stringPtr("screenshot capture succeeded without screenshot artifacts")
-			}
-			return "succeeded", nil, &detail
-		}
-		if expectedCount > 0 && len(missing) == 0 {
-			return "succeeded", boolPtr(true), nil
-		}
-		detail := fmt.Sprintf("%d expected screenshot scenario(s) missing", len(missing))
-		if expectedCount == 0 {
-			detail = "expected coverage configuration contains no scenarios"
-		}
-		return "partial", boolPtr(false), &detail
+		return resolveSuccessfulCapture(expectedAvailable, expectedCount, actualCount, missing)
 	case "failure", "failed", "timed_out", "startup_failure":
-		detail := reason
-		if detail == "" {
-			detail = "e2e capture job failed"
-		}
+		detail := nonEmptyReason(reason, "e2e capture job failed")
 		return "failed", boolPtr(false), &detail
 	case "skipped":
-		detail := reason
-		if detail == "" {
-			detail = "e2e capture job was skipped"
-		}
-		return "not-run", boolPtr(false), &detail
+		detail := nonEmptyReason(reason, "e2e capture job was skipped")
+		return statusNotRun, boolPtr(false), &detail
 	case "cancelled":
-		detail := reason
-		if detail == "" {
-			detail = "e2e capture job was cancelled"
-		}
-		return "not-run", boolPtr(false), &detail
+		detail := nonEmptyReason(reason, "e2e capture job was cancelled")
+		return statusNotRun, boolPtr(false), &detail
 	default:
-		detail := reason
-		if detail == "" {
-			detail = "screenshot capture outcome is unknown"
-		}
+		detail := nonEmptyReason(reason, "screenshot capture outcome is unknown")
 		return "unknown", nil, &detail
 	}
+}
+
+func resolveSuccessfulCapture(expectedAvailable bool, expectedCount, actualCount int, missing []string) (string, *bool, *string) {
+	if !expectedAvailable {
+		if actualCount == 0 {
+			detail := "screenshot capture succeeded without screenshot artifacts"
+			return "failed", boolPtr(false), &detail
+		}
+		detail := "expected coverage configuration unavailable"
+		return "succeeded", nil, &detail
+	}
+	if expectedCount > 0 && len(missing) == 0 {
+		return "succeeded", boolPtr(true), nil
+	}
+	detail := fmt.Sprintf("%d expected screenshot scenario(s) missing", len(missing))
+	if expectedCount == 0 {
+		detail = "expected coverage configuration contains no scenarios"
+	}
+	return "partial", boolPtr(false), &detail
+}
+
+func nonEmptyReason(reason, fallback string) string {
+	if reason != "" {
+		return reason
+	}
+	return fallback
 }
 
 func resolveComparison(baselineStatus, baselineReason, compareResult string) (string, *bool, *bool, *string) {
@@ -292,7 +294,7 @@ func resolveComparison(baselineStatus, baselineReason, compareResult string) (st
 			return "failed", boolPtr(false), boolPtr(false), &detail
 		case "skipped":
 			detail := "visual comparison was not run"
-			return "not-run", boolPtr(false), boolPtr(false), &detail
+			return statusNotRun, boolPtr(false), boolPtr(false), &detail
 		case "cancelled":
 			detail := "visual comparison was cancelled"
 			return "unavailable", boolPtr(false), boolPtr(false), &detail
@@ -387,8 +389,8 @@ func convertCurrentContext(context Context, captureStatus string) *screenshotrep
 		status = "partial"
 	case "failed":
 		status = "failed"
-	case "not-run":
-		status = "not-run"
+	case statusNotRun:
+		status = statusNotRun
 	}
 	provenance := &screenshotreport.RunProvenance{
 		RunURL: context.RunURL,
