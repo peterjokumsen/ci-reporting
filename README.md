@@ -1,5 +1,13 @@
 # ci-reporting
 
+[![CI](https://github.com/peterjokumsen/ci-reporting/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/peterjokumsen/ci-reporting/actions/workflows/ci.yml)
+[![Dogfood minimal](https://github.com/peterjokumsen/ci-reporting/actions/workflows/dogfood-minimal.yml/badge.svg?branch=main)](https://github.com/peterjokumsen/ci-reporting/actions/workflows/dogfood-minimal.yml)
+[![Dogfood source report](https://github.com/peterjokumsen/ci-reporting/actions/workflows/dogfood-report.yml/badge.svg?branch=main)](https://github.com/peterjokumsen/ci-reporting/actions/workflows/dogfood-report.yml)
+[![Dogfood released report](https://github.com/peterjokumsen/ci-reporting/actions/workflows/dogfood-released.yml/badge.svg?branch=main)](https://github.com/peterjokumsen/ci-reporting/actions/workflows/dogfood-released.yml)
+[![Dogfood rich report](https://github.com/peterjokumsen/ci-reporting/actions/workflows/dogfood-rich.yml/badge.svg?branch=main)](https://github.com/peterjokumsen/ci-reporting/actions/workflows/dogfood-rich.yml)
+[![Release automation](https://github.com/peterjokumsen/ci-reporting/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/peterjokumsen/ci-reporting/actions/workflows/release.yml)
+[![Publish release](https://github.com/peterjokumsen/ci-reporting/actions/workflows/publish-release.yml/badge.svg?branch=main)](https://github.com/peterjokumsen/ci-reporting/actions/workflows/publish-release.yml)
+
 Reusable CI reporting tooling for generating, viewing and publishing static CI
 dashboards and screenshot reports from GitHub Actions evidence without consumer
 scripts.
