@@ -494,29 +494,47 @@ func writeReportMeta(reportDir string, meta ReportMeta) error {
 }
 
 func loadReportMeta(reportDir string) ReportMeta {
-	data, err := os.ReadFile(filepath.Join(reportDir, MetaFileName))
-	if err == nil {
-		var meta ReportMeta
-		if json.Unmarshal(data, &meta) == nil {
-			// Older snapshots predate repository/run metadata in meta.json; keep
-			// reading authoritative dashboard.json so identity stays available.
-			if dashboard, _, dashboardErr := loadDashboardMeta(reportDir); dashboardErr == nil && dashboard != nil {
-				if meta.Repository == "" {
-					meta.Repository = dashboard.Repository
-				}
-				if meta.CandidateRef == "" {
-					meta.CandidateRef = dashboard.CandidateRef
-				}
-				if meta.RunID == 0 {
-					meta.RunID = dashboard.RunID
-				}
-				if meta.RunURL == "" {
-					meta.RunURL = dashboard.RunURL
-				}
-			}
-			return meta
-		}
+	if meta, ok := readReportMeta(reportDir); ok {
+		// Older snapshots predate repository/run metadata in meta.json; keep
+		// reading authoritative dashboard.json so identity stays available.
+		return fillReportMetaFromDashboard(reportDir, meta)
 	}
+	return fallbackReportMeta(reportDir)
+}
+
+func readReportMeta(reportDir string) (ReportMeta, bool) {
+	data, err := os.ReadFile(filepath.Join(reportDir, MetaFileName))
+	if err != nil {
+		return ReportMeta{}, false
+	}
+	var meta ReportMeta
+	if json.Unmarshal(data, &meta) != nil {
+		return ReportMeta{}, false
+	}
+	return meta, true
+}
+
+func fillReportMetaFromDashboard(reportDir string, meta ReportMeta) ReportMeta {
+	dashboard, _, dashboardErr := loadDashboardMeta(reportDir)
+	if dashboardErr != nil || dashboard == nil {
+		return meta
+	}
+	if meta.Repository == "" {
+		meta.Repository = dashboard.Repository
+	}
+	if meta.CandidateRef == "" {
+		meta.CandidateRef = dashboard.CandidateRef
+	}
+	if meta.RunID == 0 {
+		meta.RunID = dashboard.RunID
+	}
+	if meta.RunURL == "" {
+		meta.RunURL = dashboard.RunURL
+	}
+	return meta
+}
+
+func fallbackReportMeta(reportDir string) ReportMeta {
 	meta := ReportMeta{}
 	if manifest, err := LoadManifest(filepath.Join(reportDir, ManifestFileName)); err == nil {
 		meta.Summary = manifest.Summary
