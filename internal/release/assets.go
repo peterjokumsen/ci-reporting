@@ -21,12 +21,14 @@ import (
 	"time"
 )
 
+const checksumSuffix = ".sha256"
+
 var checksumDigestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func assetNames(tag string) []string {
-	viewer := "ci-report-viewer-" + tag + ".tar.gz"
-	cli := "ci-report-cli-" + tag + "-linux-amd64.tar.gz"
-	return []string{viewer, viewer + ".sha256", cli, cli + ".sha256"}
+	viewer := viewerArchiveName(tag)
+	cli := cliArchiveName(tag)
+	return []string{viewer, viewer + checksumSuffix, cli, cli + checksumSuffix}
 }
 
 func assetSet(tag string) map[string]struct{} {
@@ -93,7 +95,7 @@ func verifyAssetSet(ctx context.Context, tag string, files map[string][]byte) er
 		}
 	}
 	verifyChecksum := func(archive string) error {
-		digest, err := parseChecksumFile(files[archive+".sha256"], archive)
+		digest, err := parseChecksumFile(files[archive+checksumSuffix], archive)
 		if err != nil {
 			return fmt.Errorf("invalid checksum file for %s: %w", archive, err)
 		}

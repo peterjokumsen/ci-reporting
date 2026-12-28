@@ -309,6 +309,13 @@ func validateCommit(ctx context.Context, client *Client, sha, mainBranch string)
 	if !isValidSHA(sha) {
 		return fmt.Errorf("invalid release commit SHA %q", sha)
 	}
+	if err := validateCommitOnMain(ctx, client, sha, mainBranch); err != nil {
+		return err
+	}
+	return validateCIEvidence(ctx, client, sha)
+}
+
+func validateCommitOnMain(ctx context.Context, client *Client, sha, mainBranch string) error {
 	result, err := client.Compare(ctx, sha, mainBranch)
 	if err != nil {
 		if isKind(err, KindNotFound) {
@@ -319,11 +326,15 @@ func validateCommit(ctx context.Context, client *Client, sha, mainBranch string)
 	if result.Status != "ahead" && result.Status != "identical" {
 		return fmt.Errorf("release commit %s is not contained on %s (compare status %q)", sha, mainBranch, result.Status)
 	}
+	return nil
+}
+
+func validateCIEvidence(ctx context.Context, client *Client, sha string) error {
 	checkRuns, err := client.ListCheckRuns(ctx, sha)
 	if err != nil {
 		return fmt.Errorf("failed to read CI check runs for commit %s: %w", sha, err)
 	}
-	var eligible, successful int
+	var eligible int
 	var observed []string
 	for _, run := range checkRuns {
 		if run.Name != "ci-success" {
@@ -334,29 +345,32 @@ func validateCommit(ctx context.Context, client *Client, sha, mainBranch string)
 			continue
 		}
 		if run.App == nil || run.App.Slug != "github-actions" {
-			slug := ""
-			if run.App != nil {
-				slug = run.App.Slug
-			}
-			observed = append(observed, fmt.Sprintf("ci-success(app=%s)", slug))
+			observed = append(observed, fmt.Sprintf("ci-success(app=%s)", checkRunAppSlug(run)))
 			continue
 		}
 		eligible++
 		if run.Status == "completed" && run.Conclusion == "success" {
-			successful++
-			break
+			return nil
 		}
 		observed = append(observed, fmt.Sprintf("ci-success(status=%s,conclusion=%s)", run.Status, run.Conclusion))
 	}
-	if successful == 0 {
-		if eligible == 0 {
-			detail := ""
-			if len(observed) > 0 {
-				detail = " (observed " + strings.Join(observed, ", ") + ")"
-			}
-			return fmt.Errorf("commit %s has no ci-success check run from github-actions for the exact commit%s", sha, detail)
-		}
-		return fmt.Errorf("commit %s has no successful completed ci-success check run (observed %s)", sha, strings.Join(observed, ", "))
+	return describeMissingCISuccess(sha, eligible, observed)
+}
+
+func checkRunAppSlug(run checkRun) string {
+	if run.App == nil {
+		return ""
 	}
-	return nil
+	return run.App.Slug
+}
+
+func describeMissingCISuccess(sha string, eligible int, observed []string) error {
+	if eligible == 0 {
+		detail := ""
+		if len(observed) > 0 {
+			detail = " (observed " + strings.Join(observed, ", ") + ")"
+		}
+		return fmt.Errorf("commit %s has no ci-success check run from github-actions for the exact commit%s", sha, detail)
+	}
+	return fmt.Errorf("commit %s has no successful completed ci-success check run (observed %s)", sha, strings.Join(observed, ", "))
 }

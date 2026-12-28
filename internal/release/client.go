@@ -356,7 +356,7 @@ func (c *Client) getJSON(ctx context.Context, path string, out any) error {
 	return nil
 }
 
-func (c *Client) sendJSON(ctx context.Context, method, path string, body any, out any) error {
+func (c *Client) sendJSON(ctx context.Context, method, path string, body, out any) error {
 	var payload []byte
 	if body != nil {
 		var err error

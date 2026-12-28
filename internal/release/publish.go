@@ -124,22 +124,10 @@ func createPrerelease(ctx context.Context, client *Client, opts PublishOptions, 
 		return err
 	}
 	if existing != nil {
-		plan, err := validateExistingRelease(ctx, client, existing, opts.Tag, opts.SHA, opts.mainBranch())
-		if err != nil {
-			return fmt.Errorf("release for tag %s appeared during publication with inconsistent state: %w", opts.Tag, err)
-		}
-		if plan.Mode == ModeVerifyPublished {
-			logf(opts.Out, "Found existing published release ID %d for %s; verifying without modifying it", existing.ID, opts.Tag)
-			return verifyPublishedRelease(ctx, client, existing, opts)
-		}
-		logf(opts.Out, "Found existing draft release ID %d for %s; resuming publication", existing.ID, opts.Tag)
-		return publishDraft(ctx, client, existing, opts, local)
+		return resumeExistingRelease(ctx, client, existing, opts, local)
 	}
-
-	if _, err := client.GetTagRef(ctx, opts.Tag); err == nil {
-		return fmt.Errorf("tag %s appeared during publication without a release; refusing to create a release", opts.Tag)
-	} else if !isKind(err, KindNotFound) {
-		return fmt.Errorf("failed to check tag %s before creating pre-release: %w", opts.Tag, err)
+	if err := ensureTagAbsent(ctx, client, opts.Tag); err != nil {
+		return err
 	}
 	if err := validateCommit(ctx, client, opts.SHA, opts.mainBranch()); err != nil {
 		return fmt.Errorf("pre-release commit validation failed: %w", err)
@@ -153,27 +141,69 @@ func createPrerelease(ctx context.Context, client *Client, opts PublishOptions, 
 		GenerateReleaseNotes: true,
 	})
 	if err != nil {
-		if isKind(err, KindPermanent) {
-			discovered, discoverErr := discoverReleaseByTag(ctx, client, opts.Tag)
-			if discoverErr == nil && discovered != nil {
-				plan, validateErr := validateExistingRelease(ctx, client, discovered, opts.Tag, opts.SHA, opts.mainBranch())
-				if validateErr != nil {
-					return fmt.Errorf("failed to create pre-release %s (%v); existing release is inconsistent: %w", opts.Tag, err, validateErr)
-				}
-				if plan.Mode == ModeVerifyPublished {
-					return verifyPublishedRelease(ctx, client, discovered, opts)
-				}
-				return publishDraft(ctx, client, discovered, opts, local)
-			}
-		}
-		return fmt.Errorf("failed to create draft pre-release %s: %w", opts.Tag, err)
+		return recoverFailedCreate(ctx, client, opts, local, err)
 	}
+	if err := validateCreatedPrerelease(created, opts); err != nil {
+		return err
+	}
+	if err := validateCreatedDraft(ctx, client, created, opts); err != nil {
+		return err
+	}
+	logf(opts.Out, "Created draft pre-release release ID %d for %s at %s", created.ID, opts.Tag, opts.SHA)
+	return publishDraft(ctx, client, created, opts, local)
+}
+
+func resumeExistingRelease(ctx context.Context, client *Client, release *Release, opts PublishOptions, local map[string][]byte) error {
+	plan, err := validateExistingRelease(ctx, client, release, opts.Tag, opts.SHA, opts.mainBranch())
+	if err != nil {
+		return fmt.Errorf("release for tag %s appeared during publication with inconsistent state: %w", opts.Tag, err)
+	}
+	if plan.Mode == ModeVerifyPublished {
+		logf(opts.Out, "Found existing published release ID %d for %s; verifying without modifying it", release.ID, opts.Tag)
+		return verifyPublishedRelease(ctx, client, release, opts)
+	}
+	logf(opts.Out, "Found existing draft release ID %d for %s; resuming publication", release.ID, opts.Tag)
+	return publishDraft(ctx, client, release, opts, local)
+}
+
+func ensureTagAbsent(ctx context.Context, client *Client, tag string) error {
+	if _, err := client.GetTagRef(ctx, tag); err == nil {
+		return fmt.Errorf("tag %s appeared during publication without a release; refusing to create a release", tag)
+	} else if !isKind(err, KindNotFound) {
+		return fmt.Errorf("failed to check tag %s before creating pre-release: %w", tag, err)
+	}
+	return nil
+}
+
+func recoverFailedCreate(ctx context.Context, client *Client, opts PublishOptions, local map[string][]byte, createErr error) error {
+	if !isKind(createErr, KindPermanent) {
+		return fmt.Errorf("failed to create draft pre-release %s: %w", opts.Tag, createErr)
+	}
+	discovered, discoverErr := discoverReleaseByTag(ctx, client, opts.Tag)
+	if discoverErr != nil || discovered == nil {
+		return fmt.Errorf("failed to create draft pre-release %s: %w", opts.Tag, createErr)
+	}
+	plan, validateErr := validateExistingRelease(ctx, client, discovered, opts.Tag, opts.SHA, opts.mainBranch())
+	if validateErr != nil {
+		return fmt.Errorf("failed to create pre-release %s (%v); existing release is inconsistent: %w", opts.Tag, createErr, validateErr)
+	}
+	if plan.Mode == ModeVerifyPublished {
+		return verifyPublishedRelease(ctx, client, discovered, opts)
+	}
+	return publishDraft(ctx, client, discovered, opts, local)
+}
+
+func validateCreatedPrerelease(created *Release, opts PublishOptions) error {
 	if created.ID <= 0 || created.TagName != opts.Tag || !created.Draft || !created.Prerelease {
 		return fmt.Errorf("GitHub created unexpected release state for %s (id=%d tag=%q draft=%t prerelease=%t)", opts.Tag, created.ID, created.TagName, created.Draft, created.Prerelease)
 	}
 	if target := strings.TrimSpace(created.TargetCommitish); isFullSHAValue(target) && !strings.EqualFold(target, opts.SHA) {
 		return fmt.Errorf("created pre-release ID %d targets commit %s, expected %s", created.ID, target, opts.SHA)
 	}
+	return nil
+}
+
+func validateCreatedDraft(ctx context.Context, client *Client, created *Release, opts PublishOptions) error {
 	plan, err := validateExistingRelease(ctx, client, created, opts.Tag, opts.SHA, opts.mainBranch())
 	if err != nil {
 		return fmt.Errorf("created draft pre-release ID %d failed validation: %w", created.ID, err)
@@ -181,8 +211,7 @@ func createPrerelease(ctx context.Context, client *Client, opts PublishOptions, 
 	if plan.Mode != ModePublishExisting {
 		return fmt.Errorf("created pre-release ID %d is unexpectedly not a draft", created.ID)
 	}
-	logf(opts.Out, "Created draft pre-release release ID %d for %s at %s", created.ID, opts.Tag, opts.SHA)
-	return publishDraft(ctx, client, created, opts, local)
+	return nil
 }
 
 func publishDraft(ctx context.Context, client *Client, release *Release, opts PublishOptions, local map[string][]byte) error {
@@ -232,39 +261,8 @@ func publishDraft(ctx context.Context, client *Client, release *Release, opts Pu
 
 func reconcileDraftAssets(ctx context.Context, client *Client, release *Release, opts PublishOptions, local map[string][]byte) error {
 	tag := opts.Tag
-	for pass := 0; pass < 10; pass++ {
-		current, err := client.GetReleaseByID(ctx, release.ID)
-		if err != nil {
-			return fmt.Errorf("failed to read draft release ID %d: %w", release.ID, err)
-		}
-		if !current.Draft {
-			return errAlreadyPublished
-		}
-		grouped, err := groupRemoteAssets(tag, current.Assets)
-		if err != nil {
-			return fmt.Errorf("draft release ID %d has invalid assets: %w", release.ID, err)
-		}
-		removed := false
-		for _, name := range assetNames(tag) {
-			group := grouped[name]
-			if len(group) <= 1 {
-				continue
-			}
-			sort.Slice(group, func(i, j int) bool { return group[i].ID < group[j].ID })
-			for _, duplicate := range group[1:] {
-				logf(opts.Out, "Removing duplicate draft asset %s (ID %d; keeping ID %d)", name, duplicate.ID, group[0].ID)
-				if err := client.DeleteAsset(ctx, duplicate.ID); err != nil {
-					if isKind(err, KindNotFound) {
-						continue
-					}
-					return fmt.Errorf("failed to remove duplicate draft asset %s (ID %d): %w", name, duplicate.ID, err)
-				}
-				removed = true
-			}
-		}
-		if !removed {
-			break
-		}
+	if err := removeDraftDuplicates(ctx, client, release.ID, tag, opts.Out); err != nil {
+		return err
 	}
 	for _, name := range assetNames(tag) {
 		if err := reconcileDraftAsset(ctx, client, release.ID, tag, name, local[name], opts); err != nil {
@@ -274,13 +272,11 @@ func reconcileDraftAssets(ctx context.Context, client *Client, release *Release,
 	return nil
 }
 
-func reconcileDraftAsset(ctx context.Context, client *Client, releaseID int64, tag, name string, local []byte, opts PublishOptions) error {
-	maxUploadAttempts := client.maxAttempts()
-	transientFailures := 0
-	for step := 0; step < 25; step++ {
+func removeDraftDuplicates(ctx context.Context, client *Client, releaseID int64, tag string, out io.Writer) error {
+	for pass := 0; pass < 10; pass++ {
 		current, err := client.GetReleaseByID(ctx, releaseID)
 		if err != nil {
-			return fmt.Errorf("failed to read draft release ID %d while reconciling %s: %w", releaseID, name, err)
+			return fmt.Errorf("failed to read draft release ID %d: %w", releaseID, err)
 		}
 		if !current.Draft {
 			return errAlreadyPublished
@@ -289,72 +285,125 @@ func reconcileDraftAsset(ctx context.Context, client *Client, releaseID int64, t
 		if err != nil {
 			return fmt.Errorf("draft release ID %d has invalid assets: %w", releaseID, err)
 		}
-		group := grouped[name]
-		if len(group) > 1 {
-			sort.Slice(group, func(i, j int) bool { return group[i].ID < group[j].ID })
-			for _, duplicate := range group[1:] {
-				logf(opts.Out, "Removing duplicate draft asset %s (ID %d; keeping ID %d)", name, duplicate.ID, group[0].ID)
-				if err := client.DeleteAsset(ctx, duplicate.ID); err != nil && !isKind(err, KindNotFound) {
-					return fmt.Errorf("failed to remove duplicate draft asset %s (ID %d): %w", name, duplicate.ID, err)
-				}
-			}
-			continue
-		}
-		if len(group) == 1 {
-			asset := group[0]
-			if asset.State != "" && asset.State != "uploaded" {
-				logf(opts.Out, "Draft asset %s (ID %d) has incomplete state %q; replacing", name, asset.ID, asset.State)
-				if err := client.DeleteAsset(ctx, asset.ID); err != nil {
-					if isKind(err, KindNotFound) {
-						continue
-					}
-					return fmt.Errorf("failed to remove incomplete draft asset %s (ID %d): %w", name, asset.ID, err)
-				}
+		removed := false
+		for _, name := range assetNames(tag) {
+			group := grouped[name]
+			if len(group) <= 1 {
 				continue
 			}
-			remote, err := client.DownloadAsset(ctx, asset.ID)
-			if err != nil {
-				if isKind(err, KindNotFound) {
-					logf(opts.Out, "Draft asset %s (ID %d) disappeared during reconciliation; rechecking", name, asset.ID)
-					continue
-				}
-				return fmt.Errorf("failed to inspect existing draft asset %s (ID %d): %w", name, asset.ID, err)
+			if err := deleteDuplicateDraftAssets(ctx, client, name, group, out); err != nil {
+				return err
 			}
-			if asset.Size > 0 && int64(len(remote)) != asset.Size {
-				logf(opts.Out, "Draft asset %s (ID %d) is incomplete (%d of %d bytes); replacing", name, asset.ID, len(remote), asset.Size)
-			} else if bytes.Equal(remote, local) {
-				logf(opts.Out, "Verified existing draft asset %s (ID %d); skipping upload", name, asset.ID)
-				return nil
-			} else {
-				logf(opts.Out, "Draft asset %s (ID %d) differs from staged file; replacing", name, asset.ID)
-			}
-			if err := client.DeleteAsset(ctx, asset.ID); err != nil {
-				if isKind(err, KindNotFound) {
-					continue
-				}
-				return fmt.Errorf("failed to remove mismatched draft asset %s (ID %d): %w", name, asset.ID, err)
-			}
-			continue
+			removed = true
 		}
-		uploaded, err := client.UploadAsset(ctx, current, name, local)
-		if err == nil {
-			if uploaded.Name != "" && uploaded.Name != name {
-				return fmt.Errorf("uploaded asset name %q does not match requested %q", uploaded.Name, name)
-			}
-			logf(opts.Out, "Uploaded asset %s to draft release ID %d", name, releaseID)
+		if !removed {
 			return nil
 		}
-		if isRetryable(err) && transientFailures+1 < maxUploadAttempts {
-			transientFailures++
-			logf(opts.Out, "Transient upload failure for %s (%s); retrying attempt %d/%d", name, apiErrSummary(err), transientFailures+1, maxUploadAttempts)
-			if sleepErr := client.sleep(ctx, client.backoff(transientFailures)); sleepErr != nil {
-				return fmt.Errorf("waiting to retry upload of %s: %w", name, sleepErr)
-			}
-			continue
+	}
+	return nil
+}
+
+func deleteDuplicateDraftAssets(ctx context.Context, client *Client, name string, group []Asset, out io.Writer) error {
+	sort.Slice(group, func(i, j int) bool { return group[i].ID < group[j].ID })
+	for _, duplicate := range group[1:] {
+		logf(out, "Removing duplicate draft asset %s (ID %d; keeping ID %d)", name, duplicate.ID, group[0].ID)
+		if err := client.DeleteAsset(ctx, duplicate.ID); err != nil && !isKind(err, KindNotFound) {
+			return fmt.Errorf("failed to remove duplicate draft asset %s (ID %d): %w", name, duplicate.ID, err)
 		}
-		return fmt.Errorf("failed to upload asset %s to draft release ID %d: %w", name, releaseID, err)
+	}
+	return nil
+}
+
+type uploadRetryState struct {
+	maxAttempts       int
+	transientFailures int
+}
+
+func reconcileDraftAsset(ctx context.Context, client *Client, releaseID int64, tag, name string, local []byte, opts PublishOptions) error {
+	retry := &uploadRetryState{maxAttempts: client.maxAttempts()}
+	for step := 0; step < 25; step++ {
+		done, err := reconcileDraftAssetStep(ctx, client, releaseID, tag, name, local, opts, retry)
+		if err != nil {
+			return err
+		}
+		if done {
+			return nil
+		}
 	}
 	return fmt.Errorf("could not reconcile remote asset %s on draft release ID %d after retries", name, releaseID)
+}
+
+func reconcileDraftAssetStep(ctx context.Context, client *Client, releaseID int64, tag, name string, local []byte, opts PublishOptions, retry *uploadRetryState) (bool, error) {
+	current, err := client.GetReleaseByID(ctx, releaseID)
+	if err != nil {
+		return false, fmt.Errorf("failed to read draft release ID %d while reconciling %s: %w", releaseID, name, err)
+	}
+	if !current.Draft {
+		return false, errAlreadyPublished
+	}
+	grouped, err := groupRemoteAssets(tag, current.Assets)
+	if err != nil {
+		return false, fmt.Errorf("draft release ID %d has invalid assets: %w", releaseID, err)
+	}
+	group := grouped[name]
+	if len(group) > 1 {
+		return false, deleteDuplicateDraftAssets(ctx, client, name, group, opts.Out)
+	}
+	if len(group) == 1 {
+		return reconcileExistingDraftAsset(ctx, client, group[0], name, local, opts)
+	}
+	return uploadDraftAsset(ctx, client, current, name, local, opts, retry)
+}
+
+func reconcileExistingDraftAsset(ctx context.Context, client *Client, asset Asset, name string, local []byte, opts PublishOptions) (bool, error) {
+	if asset.State != "" && asset.State != "uploaded" {
+		logf(opts.Out, "Draft asset %s (ID %d) has incomplete state %q; replacing", name, asset.ID, asset.State)
+		return false, removeDraftAsset(ctx, client, asset, name, "incomplete")
+	}
+	remote, err := client.DownloadAsset(ctx, asset.ID)
+	if err != nil {
+		if isKind(err, KindNotFound) {
+			logf(opts.Out, "Draft asset %s (ID %d) disappeared during reconciliation; rechecking", name, asset.ID)
+			return false, nil
+		}
+		return false, fmt.Errorf("failed to inspect existing draft asset %s (ID %d): %w", name, asset.ID, err)
+	}
+	if asset.Size > 0 && int64(len(remote)) != asset.Size {
+		logf(opts.Out, "Draft asset %s (ID %d) is incomplete (%d of %d bytes); replacing", name, asset.ID, len(remote), asset.Size)
+	} else if bytes.Equal(remote, local) {
+		logf(opts.Out, "Verified existing draft asset %s (ID %d); skipping upload", name, asset.ID)
+		return true, nil
+	} else {
+		logf(opts.Out, "Draft asset %s (ID %d) differs from staged file; replacing", name, asset.ID)
+	}
+	return false, removeDraftAsset(ctx, client, asset, name, "mismatched")
+}
+
+func removeDraftAsset(ctx context.Context, client *Client, asset Asset, name, reason string) error {
+	if err := client.DeleteAsset(ctx, asset.ID); err != nil && !isKind(err, KindNotFound) {
+		return fmt.Errorf("failed to remove %s draft asset %s (ID %d): %w", reason, name, asset.ID, err)
+	}
+	return nil
+}
+
+func uploadDraftAsset(ctx context.Context, client *Client, current *Release, name string, local []byte, opts PublishOptions, retry *uploadRetryState) (bool, error) {
+	uploaded, err := client.UploadAsset(ctx, current, name, local)
+	if err == nil {
+		if uploaded.Name != "" && uploaded.Name != name {
+			return false, fmt.Errorf("uploaded asset name %q does not match requested %q", uploaded.Name, name)
+		}
+		logf(opts.Out, "Uploaded asset %s to draft release ID %d", name, current.ID)
+		return true, nil
+	}
+	if !isRetryable(err) || retry.transientFailures+1 >= retry.maxAttempts {
+		return false, fmt.Errorf("failed to upload asset %s to draft release ID %d: %w", name, current.ID, err)
+	}
+	retry.transientFailures++
+	logf(opts.Out, "Transient upload failure for %s (%s); retrying attempt %d/%d", name, apiErrSummary(err), retry.transientFailures+1, retry.maxAttempts)
+	if sleepErr := client.sleep(ctx, client.backoff(retry.transientFailures)); sleepErr != nil {
+		return false, fmt.Errorf("waiting to retry upload of %s: %w", name, sleepErr)
+	}
+	return false, nil
 }
 
 func finalizeDraft(ctx context.Context, client *Client, releaseID int64, opts PublishOptions) error {
