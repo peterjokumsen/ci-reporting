@@ -11,7 +11,8 @@ ci-report version
 Use an explicit published release tag and keep CLI and viewer on the same tag;
 see [release.md](release.md). The generic `reusable-report.yml` workflow
 installs and verifies the CLI automatically, so consumers using it need not run
-these commands.
+these commands. Viewer UX behavior and report schemas are documented in
+[web/README.md](../web/README.md).
 
 ## Commands
 

@@ -4,6 +4,8 @@ Angular report viewer for published CI report directories. The viewer is built
 from this directory and packaged as a versioned release asset
 (`ci-report-viewer-<tag>.tar.gz`); it reads `manifest.json`, optional
 `dashboard.json` and optional `version.json` from the report directory.
+Before/after desktop and mobile captures are in
+[docs/ux-evidence/README.md](../docs/ux-evidence/README.md).
 
 ## Build and test
 
