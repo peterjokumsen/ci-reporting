@@ -3,12 +3,84 @@
 }
 
 .provenance {
-  margin-bottom: var(--report-space-5);
+  margin-bottom: var(--report-space-4);
+}
+
+.provenance-summary {
+  margin-bottom: var(--report-space-3);
+  padding: var(--report-space-3);
+  border: var(--report-border-width) solid var(--report-border);
+  border-radius: var(--report-radius-md);
+  background: var(--report-surface);
+  box-shadow: var(--report-shadow-sm);
+}
+
+.provenance-status-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--report-space-2);
+}
+
+.provenance-fact {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem;
+  min-width: 0;
+  padding: 0.3rem 0.55rem;
+  border: var(--report-border-width) solid var(--report-border);
+  border-radius: var(--report-radius-pill);
+  background: var(--report-surface-variant);
+  font-size: var(--report-font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.fact-label {
+  color: var(--report-text-muted);
+  font-size: var(--report-font-size-xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.provenance-details {
+  margin-top: var(--report-space-2);
+}
+
+.provenance-details summary {
+  color: var(--report-primary);
+  font-size: var(--report-font-size-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.provenance-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+  gap: var(--report-space-2);
+  margin: var(--report-space-2) 0 0;
+}
+
+.provenance-detail-grid > div {
+  min-width: 0;
+}
+
+.provenance-detail-grid dt {
+  color: var(--report-text-muted);
+  font-size: var(--report-font-size-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.provenance-detail-grid dd {
+  margin: 0.15rem 0 0;
+  font-size: var(--report-font-size-sm);
+  overflow-wrap: anywhere;
 }
 
 .provenance-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
   gap: var(--report-space-3);
 }
 
@@ -34,7 +106,7 @@
 
 .provenance-card dl > div {
   display: grid;
-  grid-template-columns: minmax(6rem, auto) minmax(0, 1fr);
+  grid-template-columns: minmax(5.5rem, auto) minmax(0, 1fr);
   gap: var(--report-space-2);
 }
 

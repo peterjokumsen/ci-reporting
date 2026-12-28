@@ -12,16 +12,16 @@
     <div class="compare-grid">
       @if (shot.images.previous) {
         <figure class="compare-figure">
-          <figcaption>Previous</figcaption>
+          <figcaption>Baseline</figcaption>
           <button
             type="button"
             class="image-button"
-            [attr.aria-label]="imageCaption(shot, 'Previous') + ' — open comparison viewer'"
+            [attr.aria-label]="imageCaption(shot, 'Baseline') + ' — open comparison viewer'"
             (click)="open.emit({ entry: shot, mode: 'baseline' })"
           >
             <img
               [src]="shot.images.previous"
-              [alt]="'Previous screenshot of ' + shot.app + ' ' + shot.state"
+              [alt]="'Baseline screenshot of ' + shot.app + ' ' + shot.state"
               loading="lazy"
               decoding="async"
             />

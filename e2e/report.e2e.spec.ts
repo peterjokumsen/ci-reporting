@@ -130,7 +130,28 @@ test.beforeAll(async () => {
   writeFileSync(
     metadataPath,
     JSON.stringify({
-      baseline: { label: 'e2e baseline' },
+      baseline: {
+        label: 'e2e baseline',
+        run: {
+          runId: 2,
+          runUrl: 'https://github.com/example-org/example-app/actions/runs/2',
+          commit: 'abcdefabcdefabcdefabcdefabcdefabcdefabcd',
+          branch: 'main',
+          capturedAt: '2026-12-27T10:00:00Z',
+          status: 'succeeded',
+          scope: 'full',
+        },
+      },
+      current: {
+        runId: 1,
+        runUrl: 'https://github.com/example-org/example-app/actions/runs/1',
+        commit: '1111111111111111111111111111111111111111',
+        branch: 'feature/example-report',
+        pullRequest: 42,
+        capturedAt: '2026-12-28T00:00:00Z',
+        status: 'succeeded',
+        scope: 'full',
+      },
       capture: { status: 'succeeded', scope: 'full', complete: true },
       comparison: { status: 'compared', complete: true },
     }),
@@ -347,6 +368,12 @@ test.beforeAll(async () => {
   cpSync(reportDir, legacyReportDir, { recursive: true });
   rmSync(join(legacyReportDir, 'dashboard.json'), { force: true });
   rmSync(join(legacyReportDir, 'meta.json'), { force: true });
+  const legacyManifest = JSON.parse(readFileSync(join(legacyReportDir, 'manifest.json'), 'utf8'));
+  delete legacyManifest.baseline;
+  delete legacyManifest.current;
+  delete legacyManifest.capture;
+  delete legacyManifest.comparison;
+  writeFileSync(join(legacyReportDir, 'manifest.json'), JSON.stringify(legacyManifest, null, 2));
   const legacySiteDir = join(tempRoot, 'legacy-site');
   run('go', [
     'run',
@@ -621,6 +648,15 @@ test('renders the assembled production report and shares theme storage with the 
   await expect(page.locator('h1')).toContainText('example-org/example-app');
   await expect(page).toHaveTitle(/Overview · example-org\/example-app/);
   await expect(page.locator('body')).toContainText('Consumer build and tests');
+  await expect(page.locator('code.commit-short').first()).toContainText('111111111111');
+  await expect(
+    page.locator('details.commit-details code').first(),
+  ).toContainText('1111111111111111111111111111111111111111');
+  await expect(page.locator('time[datetime="2026-12-28T00:00:00Z"]').first()).toContainText(
+    'Dec 28, 2026, 00:00 UTC',
+  );
+  await expect(page.locator('[data-link-group="workflow"]')).toContainText('Workflow run');
+  await expect(page.locator('[data-link-group="reports"]')).toContainText('CI report site');
   await expect(page.locator('[data-testid="summary-gate"]')).toContainText('required passed');
   await expect(page.locator('[data-testid="summary-tests"]')).toContainText(
     '24 of 24 tests passed',
@@ -642,6 +678,12 @@ test('renders the assembled production report and shares theme storage with the 
   await expect(page.locator('h1')).toHaveCount(1);
   await expect(page.locator('ci-report-theme-selector')).toHaveCount(1);
   await expect(page).toHaveTitle(/Screenshots · example-org\/example-app/);
+  await expect(page.locator('.provenance-status-grid')).toContainText('Capture');
+  await expect(page.locator('.provenance-status-grid')).toContainText('Comparison');
+  await expect(page.locator('.provenance-status-grid')).toContainText('Baseline');
+  await expect(page.locator('details.provenance-details > summary')).toContainText(
+    'Report status details',
+  );
   await expect(page.locator('.matrix-table')).toContainText('Missing');
   await expect(page.locator('[data-testid="expected-coverage-count"]')).toContainText(
     '3 scenarios',
@@ -665,8 +707,25 @@ test('renders the assembled production report and shares theme storage with the 
   await page.goto(`${baseUrl}/`);
   await expect(page.locator('h1')).toContainText('acme/widgets');
   await expect(page).toHaveTitle(/acme\/widgets/);
-  await expect(page.locator('a[href="pr/42/"]')).toContainText('PR #42');
-  await expect(page.locator('a[href="pr/42/"]')).toContainText('Example consumer CI report');
+  await expect(page.locator('h3 a[href="pr/42/"]')).toContainText('PR #42');
+  await expect(page.locator('h3 a[href="pr/42/"]')).toContainText('Example consumer CI report');
+  const reportCard = page.locator('.report-card', { has: page.locator('a[href="pr/42/"]') });
+  await expect(reportCard.locator('.status-pill')).toContainText('success');
+  await expect(reportCard).toContainText('Candidate');
+  await expect(
+    reportCard.locator('code[title="1111111111111111111111111111111111111111"]'),
+  ).toContainText('111111111111');
+  await expect(reportCard.locator('details.meta-details code')).toContainText(
+    '1111111111111111111111111111111111111111',
+  );
+  await expect(reportCard).toContainText('feature/example-report');
+  await expect(reportCard.locator('time')).not.toHaveCount(0);
+  await expect(reportCard).toContainText('Screenshots');
+  await expect(reportCard.locator('a', { hasText: 'Open report' })).toHaveAttribute(
+    'href',
+    'pr/42/',
+  );
+  await expect(reportCard.locator('a', { hasText: 'Workflow run #1001' })).toBeVisible();
   await expect
     .poll(() => page.evaluate(() => document.documentElement.getAttribute('data-report-theme')))
     .toBe('dark');
@@ -678,6 +737,18 @@ test('renders the assembled production report and shares theme storage with the 
   await page.waitForSelector('[data-testid="lightbox"]');
   await expect(page).toHaveTitle(/Screenshots · example-org\/example-app/);
   await expect(page.locator('[data-testid="lightbox"]')).toBeVisible();
+  await expect(page.locator('.viewer-figure figcaption')).toHaveText(['Baseline', 'Current']);
+  await expect(page.locator('.url-mutability-note')).toHaveCount(2);
+  await expect(page.locator('[aria-label="Baseline provenance"] code.commit-short')).toContainText(
+    'abcdefabcdef',
+  );
+  await expect(page.locator('[aria-label="Current run provenance"] time').first()).toContainText(
+    'Dec 28, 2026, 00:00 UTC',
+  );
+  const fullShaSummary = page.locator('details.commit-details summary').first();
+  await fullShaSummary.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('details.commit-details').first()).toHaveAttribute('open', '');
 
   await page.goto(`${baseUrl}/pr/43/`);
   await page.waitForSelector('#dashboard-overview-title');
@@ -689,6 +760,10 @@ test('renders the assembled production report and shares theme storage with the 
   await expect(page.locator('h1')).toContainText('CI Report Dashboard');
   await expect(page.locator('.shell-subtitle')).toContainText('repository metadata unavailable');
   await expect(page).toHaveTitle(/^Screenshots — CI Report Dashboard$/);
+  const legacyProvenance = page.locator('[aria-label="Current run provenance"]');
+  await expect(legacyProvenance).toContainText('unavailable');
+  await expect(legacyProvenance.locator('code.commit-short')).toHaveCount(0);
+  await expect(legacyProvenance.locator('time')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -868,6 +943,6 @@ test('renders minimal generic dashboard from arbitrary evidence without optional
   );
   await expect(page.locator('a[href="https://github.com/acme/widgets/actions/runs/700"]').first()).toBeVisible();
   await page.goto(`${baseUrl}/`);
-  await expect(page.locator('a[href="nightly/"]')).toContainText('minimal build');
+  await expect(page.locator('h3 a[href="nightly/"]')).toContainText('minimal build');
   expect(errors).toEqual([]);
 });

@@ -1,11 +1,13 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { DashboardCheckMatrixComponent } from './dashboard-check-matrix.component';
+import { DashboardLinksComponent } from './dashboard-links.component';
 import { DashboardSummaryComponent } from './dashboard-summary.component';
+import { ReportCommitComponent } from '../report-commit.component';
+import { ReportTimestampComponent } from '../report-timestamp.component';
 import {
   formatDuration,
   isFailureStatus,
   safeHttpUrl,
-  shortSha,
   statusClass,
   statusLabel,
 } from './dashboard-format';
@@ -14,7 +16,13 @@ import type { DashboardCheck, DashboardReport } from './dashboard-report';
 @Component({
   selector: 'ci-dashboard-overview',
   standalone: true,
-  imports: [DashboardCheckMatrixComponent, DashboardSummaryComponent],
+  imports: [
+    DashboardCheckMatrixComponent,
+    DashboardLinksComponent,
+    DashboardSummaryComponent,
+    ReportCommitComponent,
+    ReportTimestampComponent,
+  ],
   templateUrl: './dashboard-overview.component.html',
   styleUrl: './dashboard-overview.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -44,15 +52,8 @@ export class DashboardOverviewComponent {
       report.status === 'cancelled'
     );
   });
-  readonly runLinks = computed(() =>
-    this.report()
-      .links.map((link) => ({ ...link, safeUrl: safeHttpUrl(link.url) }))
-      .filter((link): link is typeof link & { safeUrl: string } => link.safeUrl !== null),
-  );
-
   readonly formatDuration = formatDuration;
   readonly safeUrl = safeHttpUrl;
-  readonly shortSha = shortSha;
   readonly statusLabel = statusLabel;
   readonly statusClass = statusClass;
 

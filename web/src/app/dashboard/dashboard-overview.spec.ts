@@ -142,3 +142,27 @@ describe('DashboardOverviewComponent context and notices', () => {
     ).toBe('informational');
   });
 });
+
+describe('DashboardOverviewComponent metadata readability', () => {
+  it('shows short commits with full-SHA disclosure, readable UTC timestamps and grouped links', async () => {
+    const fixture = await renderOverview();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('code.commit-short')?.textContent).toContain('2116b7dfd4fd');
+    expect(element.querySelector('details.commit-details code')?.textContent?.trim()).toBe(
+      GREEN_DASHBOARD_FIXTURE.candidate.sha,
+    );
+    expect(element.querySelector('time[datetime="2026-12-25T10:00:00Z"]')?.textContent).toContain(
+      'Dec 25, 2026, 10:00 UTC',
+    );
+    expect(element.querySelector('[data-link-group="workflow"]')?.textContent).toContain(
+      'Workflow run',
+    );
+    expect(element.querySelector('[data-link-group="reports"]')?.textContent).toContain(
+      'Screenshot gallery',
+    );
+    const technical = Array.from(element.querySelectorAll('summary')).find((summary) =>
+      summary.textContent?.includes('Technical provenance'),
+    );
+    expect(technical).toBeDefined();
+  });
+});

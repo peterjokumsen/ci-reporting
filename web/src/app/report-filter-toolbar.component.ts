@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, input, output } from '@an
 import { SCREENSHOT_STATUSES } from './manifest';
 import { formatInteger, statusIcon } from './report-display';
 import type { ReportFilterMenuOption } from './report-filter-menu.component';
+import { MutableLinkNoticeComponent } from './mutable-link-notice.component';
 import { ReportFilterMenuComponent as FilterMenuComponent } from './report-filter-menu.component';
 import {
   ALL_FILTER,
@@ -29,7 +30,7 @@ interface FilterMenuConfig {
 @Component({
   selector: 'ci-report-filter-toolbar',
   standalone: true,
-  imports: [FilterMenuComponent],
+  imports: [FilterMenuComponent, MutableLinkNoticeComponent],
   templateUrl: './report-filter-toolbar.component.html',
   styleUrl: './report-filter-toolbar.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

@@ -13,6 +13,7 @@ import {
   viewChild,
 } from '@angular/core';
 import type { ScreenshotManifestEntry } from './manifest';
+import { MutableLinkNoticeComponent } from './mutable-link-notice.component';
 import { downloadName, imageCaption, statusIcon } from './report-display';
 import { VIEWER_MODES, type ViewerMode } from './report-url';
 import {
@@ -32,6 +33,7 @@ import {
 @Component({
   selector: 'ci-comparison-viewer',
   standalone: true,
+  imports: [MutableLinkNoticeComponent],
   templateUrl: './comparison-viewer.component.html',
   styleUrl: './comparison-viewer.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

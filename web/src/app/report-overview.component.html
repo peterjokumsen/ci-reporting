@@ -1,12 +1,28 @@
 @if (overview(); as info) {
   <section class="provenance" aria-label="Run overview and provenance">
-    <div class="provenance-grid">
-      <article class="provenance-card">
-        <h2>Report status</h2>
-        <dl>
+    <div class="provenance-summary">
+      <div class="provenance-status-grid">
+        <span class="provenance-fact">
+          <span class="fact-label">Capture</span>
+          <strong>{{ info.captureStatusLabel }}</strong> · {{ info.captureScopeLabel }} ·
+          {{ info.captureCompleteLabel }}
+        </span>
+        <span class="provenance-fact">
+          <span class="fact-label">Comparison</span>
+          <strong>{{ info.comparisonStatusLabel }}</strong> · {{ info.comparisonCompleteLabel }}
+        </span>
+        <span class="provenance-fact">
+          <span class="fact-label">Baseline</span>
+          <strong>{{ info.baselineLabel ?? 'Unknown' }}</strong>
+        </span>
+      </div>
+
+      <details class="provenance-details">
+        <summary>Report status details</summary>
+        <dl class="provenance-detail-grid">
           <div>
             <dt>Generated</dt>
-            <dd>{{ manifest()?.generatedAt ?? 'Unknown' }}</dd>
+            <dd><ci-report-timestamp [value]="manifest()?.generatedAt ?? null" /></dd>
           </div>
           <div>
             <dt>Capture status</dt>
@@ -29,10 +45,12 @@
             <dd>{{ info.comparisonCompleteLabel }}</dd>
           </div>
         </dl>
-      </article>
+      </details>
+    </div>
 
+    <div class="provenance-grid">
       <article class="provenance-card" aria-label="Current run provenance">
-        <h2>Current run</h2>
+        <h2>Current</h2>
         <dl>
           <div>
             <dt>Run</dt>
@@ -40,10 +58,10 @@
           </div>
           <div>
             <dt>Commit</dt>
-            <dd>{{ displayRunValue(info.currentRun?.commit) }}</dd>
+            <dd><ci-report-commit [sha]="info.currentRun?.commit ?? null" /></dd>
           </div>
           <div>
-            <dt>Branch</dt>
+            <dt>Ref</dt>
             <dd>{{ displayRunValue(info.currentRun?.branch) }}</dd>
           </div>
           <div>
@@ -52,7 +70,7 @@
           </div>
           <div>
             <dt>Captured</dt>
-            <dd>{{ displayRunValue(info.currentRun?.capturedAt) }}</dd>
+            <dd><ci-report-timestamp [value]="info.currentRun?.capturedAt ?? null" /></dd>
           </div>
           <div>
             <dt>Source</dt>
@@ -80,15 +98,19 @@
           </div>
           <div>
             <dt>Commit</dt>
-            <dd>{{ displayRunValue(info.baselineRun?.commit) }}</dd>
+            <dd><ci-report-commit [sha]="info.baselineRun?.commit ?? null" /></dd>
           </div>
           <div>
-            <dt>Branch</dt>
+            <dt>Ref</dt>
             <dd>{{ displayRunValue(info.baselineRun?.branch) }}</dd>
           </div>
           <div>
             <dt>Pull request</dt>
             <dd>{{ displayRunValue(info.baselineRun?.pullRequest) }}</dd>
+          </div>
+          <div>
+            <dt>Captured</dt>
+            <dd><ci-report-timestamp [value]="info.baselineRun?.capturedAt ?? null" /></dd>
           </div>
           <div>
             <dt>Source</dt>

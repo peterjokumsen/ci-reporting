@@ -1,3 +1,5 @@
+import { shortCommitSha } from '../report-format';
+
 export function formatDuration(seconds: number | null | undefined): string {
   if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) {
     return 'unavailable';
@@ -43,7 +45,7 @@ export function safeHttpUrl(value: string | null | undefined): string | null {
 
 export function shortSha(value: string | null | undefined): string {
   if (!value) return 'unavailable';
-  return value.length > 12 ? value.slice(0, 12) : value;
+  return shortCommitSha(value);
 }
 
 const STATUS_LABELS: Record<string, string> = {

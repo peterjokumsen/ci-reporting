@@ -193,67 +193,137 @@
   </dl>
 
   <h3>Visual evidence</h3>
-  <dl class="dashboard-grid">
-    <div class="dashboard-fact">
-      <dt>Capture</dt>
-      <dd>
-        {{ statusLabel(report().visual.capture.status) }} · scope
-        {{ report().visual.capture.scope }} · complete
-        {{
-          report().visual.capture.complete === null ? 'unknown' : report().visual.capture.complete
-        }}
-      </dd>
-    </div>
-    <div class="dashboard-fact">
-      <dt>Baseline</dt>
-      <dd>
-        {{ statusLabel(report().visual.baseline.status) }} ·
-        {{ report().visual.baseline.label || 'unavailable' }}
-        <br />
-        {{ provenanceRun(report().visual.baseline.provenance) }}
-        @if (report().visual.baseline.reason) {
-          <br />{{ report().visual.baseline.reason }}
-        }
-      </dd>
-    </div>
-    <div class="dashboard-fact">
-      <dt>Comparison</dt>
-      <dd>
-        {{ statusLabel(report().visual.comparison.status) }} · complete
-        {{
-          report().visual.comparison.complete === null
-            ? 'unknown'
-            : report().visual.comparison.complete
-        }}
-        · comparable
-        {{
-          report().visual.comparison.comparable === null
-            ? 'unknown'
-            : report().visual.comparison.comparable
-        }}
-        @if (report().visual.comparison.reason) {
-          <br />{{ report().visual.comparison.reason }}
-        }
-      </dd>
-    </div>
-    <div class="dashboard-fact">
-      <dt>Change counts</dt>
-      <dd>
+  <div class="visual-provenance-grid">
+    <article class="visual-card">
+      <h4>Capture</h4>
+      <dl class="compact-facts">
+        <div>
+          <dt>Status</dt>
+          <dd>{{ statusLabel(report().visual.capture.status) }}</dd>
+        </div>
+        <div>
+          <dt>Scope</dt>
+          <dd>{{ report().visual.capture.scope }}</dd>
+        </div>
+        <div>
+          <dt>Complete</dt>
+          <dd>
+            {{
+              report().visual.capture.complete === null
+                ? 'Unknown'
+                : report().visual.capture.complete
+                  ? 'Yes'
+                  : 'No'
+            }}
+          </dd>
+        </div>
+      </dl>
+    </article>
+
+    <article class="visual-card">
+      <h4>Baseline</h4>
+      <p class="visual-status">
+        <span [class]="'dashboard-pill ' + statusClass(report().visual.baseline.status)">
+          {{ statusLabel(report().visual.baseline.status) }}
+        </span>
+        <span>{{ report().visual.baseline.label || 'Unavailable' }}</span>
+      </p>
+      @if (report().visual.baseline.provenance; as run) {
+        <dl class="compact-facts">
+          <div>
+            <dt>Run</dt>
+            <dd>{{ run.runId !== null ? '#' + run.runId : 'Unavailable' }}</dd>
+          </div>
+          <div>
+            <dt>Commit</dt>
+            <dd><ci-report-commit [sha]="run.commit" /></dd>
+          </div>
+          <div>
+            <dt>Ref</dt>
+            <dd>
+              {{ run.branch || 'Unavailable' }}
+              @if (run.pullRequest !== null) {
+                · PR #{{ run.pullRequest }}
+              }
+            </dd>
+          </div>
+          <div>
+            <dt>Captured</dt>
+            <dd><ci-report-timestamp [value]="run.capturedAt" /></dd>
+          </div>
+          <div>
+            <dt>Source</dt>
+            <dd>
+              @if (safeUrl(run.runUrl); as url) {
+                <a [href]="url" target="_blank" rel="noopener noreferrer">Open run</a>
+              } @else {
+                Unavailable
+              }
+            </dd>
+          </div>
+        </dl>
+      } @else {
+        <p class="compact-muted">Baseline run provenance unavailable.</p>
+      }
+      @if (report().visual.baseline.reason) {
+        <p class="dashboard-notice">{{ report().visual.baseline.reason }}</p>
+      }
+    </article>
+
+    <article class="visual-card">
+      <h4>Comparison</h4>
+      <dl class="compact-facts">
+        <div>
+          <dt>Status</dt>
+          <dd>
+            <span [class]="'dashboard-pill ' + statusClass(report().visual.comparison.status)">
+              {{ statusLabel(report().visual.comparison.status) }}
+            </span>
+          </dd>
+        </div>
+        <div>
+          <dt>Complete</dt>
+          <dd>
+            {{
+              report().visual.comparison.complete === null
+                ? 'Unknown'
+                : report().visual.comparison.complete
+                  ? 'Yes'
+                  : 'No'
+            }}
+          </dd>
+        </div>
+        <div>
+          <dt>Comparable</dt>
+          <dd>
+            {{
+              report().visual.comparison.comparable === null
+                ? 'Unknown'
+                : report().visual.comparison.comparable
+                  ? 'Yes'
+                  : 'No'
+            }}
+          </dd>
+        </div>
+      </dl>
+      @if (report().visual.comparison.reason) {
+        <p class="dashboard-notice">{{ report().visual.comparison.reason }}</p>
+      }
+      <p class="visual-counts">
+        <strong>Change counts:</strong>
         @if (visualCountsComparable() && report().visual.comparison.counts; as counts) {
           {{ counts.changed }} changed · {{ counts.new }} new · {{ counts.removed }} removed ·
           {{ counts.unchanged }} unchanged
         } @else {
           unavailable — no valid comparable baseline/comparison result
         }
-      </dd>
-    </div>
-  </dl>
+      </p>
+    </article>
+  </div>
   <div class="dashboard-actions">
     <button type="button" class="reset-button" (click)="openScreenshots.emit()">
       Open screenshot gallery section
     </button>
-    @for (link of qualityLinks(); track link.kind + link.url) {
-      <a [href]="link.safeUrl" target="_blank" rel="noopener noreferrer">{{ link.label }}</a>
-    }
   </div>
+  <ci-dashboard-links [links]="qualityLinks()" heading="Quality links" />
 </section>

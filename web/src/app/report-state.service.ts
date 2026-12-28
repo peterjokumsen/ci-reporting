@@ -33,6 +33,7 @@ import {
   sortOptionLabel,
   type ReportSortKey,
 } from './report-metrics';
+import { shortCommitSha } from './report-format';
 import { mergeScreenshotSearchParams } from './report-navigation';
 import { resolveReportOverview } from './report-provenance';
 import {
@@ -162,7 +163,7 @@ export class ReportStateService {
     const returnValue = this.manifest()?.current ?? this.manifest()?.capture?.run ?? null;
     const parts: string[] = [];
     if (returnValue?.runId !== undefined) parts.push(`run ${returnValue.runId}`);
-    if (returnValue?.commit) parts.push(`commit ${returnValue.commit}`);
+    if (returnValue?.commit) parts.push(`commit ${shortCommitSha(returnValue.commit)}`);
     if (returnValue?.branch) parts.push(`ref ${returnValue.branch}`);
     if (returnValue?.pullRequest) parts.push(`PR #${returnValue.pullRequest}`);
     return parts.length > 0 ? parts.join(' · ') : 'run/commit context unavailable';
