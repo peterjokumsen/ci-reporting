@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.4.0](https://github.com/peterjokumsen/ci-reporting/compare/v0.3.0...v0.4.0) (2026-12-28)
+
+
+### Features
+
+* **web:** add overview results summary and coverage meters ([#72](https://github.com/peterjokumsen/ci-reporting/issues/72)) ([#91](https://github.com/peterjokumsen/ci-reporting/issues/91)) ([b4ce886](https://github.com/peterjokumsen/ci-reporting/commit/b4ce886588f4a31ee8ebedebf997607dfd0dc7cc))
+* **web:** add URL-backed section navigation and report index links ([#70](https://github.com/peterjokumsen/ci-reporting/issues/70)) ([#89](https://github.com/peterjokumsen/ci-reporting/issues/89)) ([1811a4f](https://github.com/peterjokumsen/ci-reporting/commit/1811a4f4627da3b766d3868092813fb06965e4f7))
+* **web:** improve report metadata readability and landing cards ([#73](https://github.com/peterjokumsen/ci-reporting/issues/73)) ([#92](https://github.com/peterjokumsen/ci-reporting/issues/92)) ([fcf4451](https://github.com/peterjokumsen/ci-reporting/commit/fcf4451590706037dbce16f5f7bdad5b53fba1b9))
+* **web:** improve responsive screenshot gallery and comparison layout ([#74](https://github.com/peterjokumsen/ci-reporting/issues/74)) ([#93](https://github.com/peterjokumsen/ci-reporting/issues/93)) ([fd25375](https://github.com/peterjokumsen/ci-reporting/commit/fd25375d5872f53a85b2ea5a570049de06f058d4))
+* **web:** make dashboard sections capability-aware and clarify unavailable states ([#71](https://github.com/peterjokumsen/ci-reporting/issues/71)) ([#90](https://github.com/peterjokumsen/ci-reporting/issues/90)) ([56d6b33](https://github.com/peterjokumsen/ci-reporting/commit/56d6b334d2989fb54d25947d14cf92a19a2187cc))
+* **web:** show consumer repository identity and unify headers ([#69](https://github.com/peterjokumsen/ci-reporting/issues/69)) ([#88](https://github.com/peterjokumsen/ci-reporting/issues/88)) ([75ba357](https://github.com/peterjokumsen/ci-reporting/commit/75ba35703dbebdb30947291ca90c215f19dac86e))
+
 ## [0.3.0](https://github.com/peterjokumsen/ci-reporting/compare/v0.2.0...v0.3.0) (2026-12-28)
 
 
