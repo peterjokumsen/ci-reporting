@@ -5,7 +5,9 @@ from this directory and packaged as a versioned release asset
 (`ci-report-viewer-<tag>.tar.gz`); it reads `manifest.json`, optional
 `dashboard.json` and optional `version.json` from the report directory.
 Before/after desktop and mobile captures are in
-[docs/ux-evidence/README.md](../docs/ux-evidence/README.md).
+[docs/ux-evidence/README.md](../docs/ux-evidence/README.md). The UX behavior
+documented below is merged on `main` for the upcoming `v0.4.0` release; the
+published `v0.3.0` viewer predates these UX changes.
 
 ## Build and test
 
