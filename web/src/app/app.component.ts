@@ -290,6 +290,11 @@ export class AppComponent implements OnInit, OnDestroy {
     this.theme.setPreference(preference);
   }
 
+  openScreenshotChanges(): void {
+    this.selectSection('screenshots');
+    this.state.updateView('changes', 'replace');
+  }
+
   updateFilter(field: Parameters<typeof this.state.updateFilter>[0], value: string): void {
     this.state.updateFilter(field, value);
   }

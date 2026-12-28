@@ -124,4 +124,29 @@ describe('AppComponent dashboard integration', () => {
       'Invalid CI dashboard report',
     );
   });
+  it('uses overview summary paths to open quality and screenshot changes', async () => {
+    const fixture = await render({ status: 'loaded', report: GREEN_DASHBOARD_FIXTURE });
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('[data-testid="summary-gate"]')?.textContent).toContain(
+      '4 of 4 required passed',
+    );
+    const findButton = (label: string) =>
+      Array.from(element.querySelectorAll<HTMLButtonElement>('button')).find((button) =>
+        button.textContent?.includes(label),
+      )!;
+    findButton('Tests & quality').click();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.activeSection()).toBe('quality');
+    expect(element.querySelector('#dashboard-quality-title')).not.toBeNull();
+
+    fixture.componentInstance.selectSection('overview');
+    fixture.detectChanges();
+    findButton('Screenshot changes').click();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.activeSection()).toBe('screenshots');
+    expect(fixture.componentInstance.state.reportView()).toBe('changes');
+    expect(new URLSearchParams(window.location.search).get('section')).toBe('screenshots');
+    expect(new URLSearchParams(window.location.search).get('view')).toBe('changes');
+  });
+
 });

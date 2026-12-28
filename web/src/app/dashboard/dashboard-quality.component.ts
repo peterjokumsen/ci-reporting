@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import { DashboardCoverageMeterComponent } from './dashboard-coverage-meter.component';
 import {
   formatCount,
   formatPercent,
@@ -7,11 +8,13 @@ import {
   statusClass,
   statusLabel,
 } from './dashboard-format';
+import { areVisualCountsComparable } from './dashboard-metrics';
 import type { DashboardReport, DashboardRunProvenance } from './dashboard-report';
 
 @Component({
   selector: 'ci-dashboard-quality',
   standalone: true,
+  imports: [DashboardCoverageMeterComponent],
   templateUrl: './dashboard-quality.component.html',
   styleUrl: './dashboard-quality.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -37,14 +40,7 @@ export class DashboardQualityComponent {
   readonly statusLabel = statusLabel;
 
   visualCountsComparable(): boolean {
-    const visual = this.report().visual;
-    return (
-      visual.baseline.status === 'valid' &&
-      visual.comparison.status === 'compared' &&
-      visual.comparison.complete === true &&
-      visual.comparison.comparable === true &&
-      visual.comparison.counts !== null
-    );
+    return areVisualCountsComparable(this.report());
   }
 
   provenanceRun(run: DashboardRunProvenance | null): string {

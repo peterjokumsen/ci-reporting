@@ -186,6 +186,18 @@ non-applicable or unavailable sections fall back to an available section with
 an announced notice and preserve other URL state. Measured zero-task reports
 remain visible and clearly separated from unknown/not-applicable states.
 
+## Overview results summary
+
+The Overview opens with a compact summary of required gate outcomes (with
+explicit required-check denominators), reporting completeness (kept distinct
+from CI success), measured duration, test outcomes, visual change counts and
+line/branch coverage by reported group. Coverage bars include text and
+accessible progressbar semantics; original counts and report-level details
+remain in Tests & quality, and Sonar new-code coverage is never conflated with
+overall group coverage. Missing, partial or non-applicable evidence renders
+neutral unavailable/N/A states instead of inferred zero or success values.
+Actions link to the check matrix, Tests & quality and screenshot changes.
+
 ## Shared theme and compatibility
 
 - Theme preference is stored under
