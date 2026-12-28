@@ -457,7 +457,7 @@ func TestGenerateDashboardGateMismatchAndFailureInference(t *testing.T) {
 		map[string]any{"id": 106, "name": "ci-success", "status": "completed", "conclusion": "failure"},
 	}})
 	writeFixtureJSON(t, filepath.Join(f.dir, "checks.json"), map[string]any{"check_runs": []any{
-		map[string]any{"name": "ci-success", "status": "completed", "conclusion": "success", "details_url": "https://github.com/peterjokumsen/ci-reporting/actions/runs/500/job/106"},
+		map[string]any{"name": "ci-success", "status": "completed", "conclusion": "success", "head_sha": strings.Repeat("a", 40), "details_url": "https://github.com/peterjokumsen/ci-reporting/actions/runs/500/job/106"},
 	}})
 	report, err := generateRichDashboard(t, DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
 	if err != nil {

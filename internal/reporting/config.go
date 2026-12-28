@@ -260,39 +260,53 @@ func validateGateConfig(gate *GateConfig) error {
 func validateArtifacts(artifacts []ArtifactMapping) error {
 	seen := map[string]bool{}
 	for index := range artifacts {
-		artifact := &artifacts[index]
-		artifact.Name = strings.TrimSpace(artifact.Name)
-		if !artifactNamePattern.MatchString(artifact.Name) {
-			return fmt.Errorf("report config artifacts[%d].name is invalid: %q", index, artifact.Name)
+		if err := normalizeArtifactMapping(&artifacts[index], index, seen); err != nil {
+			return err
 		}
-		if seen[artifact.Name] {
-			return fmt.Errorf("report config artifacts contains duplicate artifact %q", artifact.Name)
-		}
-		seen[artifact.Name] = true
-		artifact.Path = strings.TrimSpace(artifact.Path)
-		artifact.File = strings.TrimSpace(artifact.File)
-		artifact.Target = strings.TrimSpace(artifact.Target)
-		if artifact.File != "" {
-			if artifact.Path != "" {
-				return fmt.Errorf("report config artifact %q must use either path or file, not both", artifact.Name)
-			}
-			if !safeConfigPath(artifact.File) {
-				return fmt.Errorf("report config artifact %q has invalid file path %q", artifact.Name, artifact.File)
-			}
-			if artifact.Target == "" {
-				artifact.Target = artifact.File
-			}
-			if !safeConfigPath(artifact.Target) {
-				return fmt.Errorf("report config artifact %q has invalid target path %q", artifact.Name, artifact.Target)
-			}
-			continue
-		}
-		if artifact.Target != "" {
-			return fmt.Errorf("report config artifact %q target requires file", artifact.Name)
-		}
-		if !safeConfigPath(artifact.Path) {
-			return fmt.Errorf("report config artifact %q requires a safe relative path", artifact.Name)
-		}
+	}
+	return nil
+}
+
+func normalizeArtifactMapping(artifact *ArtifactMapping, index int, seen map[string]bool) error {
+	artifact.Name = strings.TrimSpace(artifact.Name)
+	if !artifactNamePattern.MatchString(artifact.Name) {
+		return fmt.Errorf("report config artifacts[%d].name is invalid: %q", index, artifact.Name)
+	}
+	if seen[artifact.Name] {
+		return fmt.Errorf("report config artifacts contains duplicate artifact %q", artifact.Name)
+	}
+	seen[artifact.Name] = true
+	artifact.Path = strings.TrimSpace(artifact.Path)
+	artifact.File = strings.TrimSpace(artifact.File)
+	artifact.Target = strings.TrimSpace(artifact.Target)
+	if artifact.File != "" {
+		return validateArtifactFileMapping(artifact)
+	}
+	return validateArtifactDirectoryMapping(artifact)
+}
+
+func validateArtifactFileMapping(artifact *ArtifactMapping) error {
+	if artifact.Path != "" {
+		return fmt.Errorf("report config artifact %q must use either path or file, not both", artifact.Name)
+	}
+	if !safeConfigPath(artifact.File) {
+		return fmt.Errorf("report config artifact %q has invalid file path %q", artifact.Name, artifact.File)
+	}
+	if artifact.Target == "" {
+		artifact.Target = artifact.File
+	}
+	if !safeConfigPath(artifact.Target) {
+		return fmt.Errorf("report config artifact %q has invalid target path %q", artifact.Name, artifact.Target)
+	}
+	return nil
+}
+
+func validateArtifactDirectoryMapping(artifact *ArtifactMapping) error {
+	if artifact.Target != "" {
+		return fmt.Errorf("report config artifact %q target requires file", artifact.Name)
+	}
+	if !safeConfigPath(artifact.Path) {
+		return fmt.Errorf("report config artifact %q requires a safe relative path", artifact.Name)
 	}
 	return nil
 }
@@ -300,38 +314,58 @@ func validateArtifacts(artifacts []ArtifactMapping) error {
 func validateTests(adapters []TestAdapter) error {
 	seen := map[string]bool{}
 	for index := range adapters {
-		adapter := &adapters[index]
-		adapter.ID = strings.TrimSpace(adapter.ID)
-		adapter.Label = strings.TrimSpace(adapter.Label)
-		adapter.Platform = strings.TrimSpace(adapter.Platform)
-		adapter.Producer = strings.TrimSpace(adapter.Producer)
-		adapter.Job = strings.TrimSpace(adapter.Job)
-		adapter.Adapter = strings.TrimSpace(adapter.Adapter)
-		adapter.Path = strings.TrimSpace(adapter.Path)
-		if !identifierPattern.MatchString(adapter.ID) {
-			return fmt.Errorf("report config tests[%d].id is invalid: %q", index, adapter.ID)
+		if err := normalizeTestAdapter(&adapters[index], index, seen); err != nil {
+			return err
 		}
-		if seen[adapter.ID] {
-			return fmt.Errorf("report config tests contains duplicate id %q", adapter.ID)
-		}
-		seen[adapter.ID] = true
-		if adapter.Label == "" || adapter.Platform == "" || adapter.Job == "" {
-			return fmt.Errorf("report config tests[%d] requires label, platform and job", index)
-		}
-		if adapter.Producer == "" {
-			adapter.Producer = adapter.Job
-		}
-		switch adapter.Adapter {
-		case AdapterGoTestJSON, AdapterVitestJSON, AdapterPlaywrightJSON:
-		default:
-			return fmt.Errorf("report config tests[%d].adapter is unsupported: %q", index, adapter.Adapter)
-		}
-		if !safeConfigPath(adapter.Path) {
-			return fmt.Errorf("report config tests[%d].path must be a safe relative path", index)
-		}
-		if strings.TrimSpace(adapter.DiagnosticKey) == "" {
-			adapter.DiagnosticKey = adapter.ID
-		}
+	}
+	return nil
+}
+
+func normalizeTestAdapter(adapter *TestAdapter, index int, seen map[string]bool) error {
+	trimTestAdapter(adapter)
+	if err := checkAdapterID(adapter.ID, "tests", index, seen); err != nil {
+		return err
+	}
+	if err := requireTestFields(adapter, index); err != nil {
+		return err
+	}
+	if err := validateTestAdapterType(adapter, index); err != nil {
+		return err
+	}
+	if strings.TrimSpace(adapter.DiagnosticKey) == "" {
+		adapter.DiagnosticKey = adapter.ID
+	}
+	return nil
+}
+
+func trimTestAdapter(adapter *TestAdapter) {
+	adapter.ID = strings.TrimSpace(adapter.ID)
+	adapter.Label = strings.TrimSpace(adapter.Label)
+	adapter.Platform = strings.TrimSpace(adapter.Platform)
+	adapter.Producer = strings.TrimSpace(adapter.Producer)
+	adapter.Job = strings.TrimSpace(adapter.Job)
+	adapter.Adapter = strings.TrimSpace(adapter.Adapter)
+	adapter.Path = strings.TrimSpace(adapter.Path)
+}
+
+func requireTestFields(adapter *TestAdapter, index int) error {
+	if adapter.Label == "" || adapter.Platform == "" || adapter.Job == "" {
+		return fmt.Errorf("report config tests[%d] requires label, platform and job", index)
+	}
+	if adapter.Producer == "" {
+		adapter.Producer = adapter.Job
+	}
+	return nil
+}
+
+func validateTestAdapterType(adapter *TestAdapter, index int) error {
+	switch adapter.Adapter {
+	case AdapterGoTestJSON, AdapterVitestJSON, AdapterPlaywrightJSON:
+	default:
+		return fmt.Errorf("report config tests[%d].adapter is unsupported: %q", index, adapter.Adapter)
+	}
+	if !safeConfigPath(adapter.Path) {
+		return fmt.Errorf("report config tests[%d].path must be a safe relative path", index)
 	}
 	return nil
 }
@@ -339,42 +373,70 @@ func validateTests(adapters []TestAdapter) error {
 func validateCoverage(adapters []CoverageAdapter) error {
 	seen := map[string]bool{}
 	for index := range adapters {
-		adapter := &adapters[index]
-		adapter.ID = strings.TrimSpace(adapter.ID)
-		adapter.Label = strings.TrimSpace(adapter.Label)
-		adapter.Job = strings.TrimSpace(adapter.Job)
-		adapter.Adapter = strings.TrimSpace(adapter.Adapter)
-		adapter.Path = strings.TrimSpace(adapter.Path)
-		adapter.Source = strings.TrimSpace(adapter.Source)
-		adapter.ReportName = strings.TrimSpace(adapter.ReportName)
-		if !identifierPattern.MatchString(adapter.ID) {
-			return fmt.Errorf("report config coverage[%d].id is invalid: %q", index, adapter.ID)
-		}
-		if seen[adapter.ID] {
-			return fmt.Errorf("report config coverage contains duplicate id %q", adapter.ID)
-		}
-		seen[adapter.ID] = true
-		if adapter.Label == "" || adapter.Job == "" {
-			return fmt.Errorf("report config coverage[%d] requires label and job", index)
-		}
-		switch adapter.Adapter {
-		case AdapterGoCoverProfile, AdapterLCOV:
-		default:
-			return fmt.Errorf("report config coverage[%d].adapter is unsupported: %q", index, adapter.Adapter)
-		}
-		if !safeConfigPath(adapter.Path) {
-			return fmt.Errorf("report config coverage[%d].path must be a safe relative path", index)
-		}
-		if adapter.Source == "" {
-			adapter.Source = adapter.Path
-		}
-		if adapter.ReportName == "" {
-			adapter.ReportName = adapter.Label
-		}
-		if strings.TrimSpace(adapter.DiagnosticKey) == "" {
-			adapter.DiagnosticKey = adapter.ID
+		if err := normalizeCoverageAdapter(&adapters[index], index, seen); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+func normalizeCoverageAdapter(adapter *CoverageAdapter, index int, seen map[string]bool) error {
+	trimCoverageAdapter(adapter)
+	if err := checkAdapterID(adapter.ID, "coverage", index, seen); err != nil {
+		return err
+	}
+	if err := validateCoverageAdapterType(adapter, index); err != nil {
+		return err
+	}
+	applyCoverageDefaults(adapter)
+	return nil
+}
+
+func trimCoverageAdapter(adapter *CoverageAdapter) {
+	adapter.ID = strings.TrimSpace(adapter.ID)
+	adapter.Label = strings.TrimSpace(adapter.Label)
+	adapter.Job = strings.TrimSpace(adapter.Job)
+	adapter.Adapter = strings.TrimSpace(adapter.Adapter)
+	adapter.Path = strings.TrimSpace(adapter.Path)
+	adapter.Source = strings.TrimSpace(adapter.Source)
+	adapter.ReportName = strings.TrimSpace(adapter.ReportName)
+}
+
+func validateCoverageAdapterType(adapter *CoverageAdapter, index int) error {
+	if adapter.Label == "" || adapter.Job == "" {
+		return fmt.Errorf("report config coverage[%d] requires label and job", index)
+	}
+	switch adapter.Adapter {
+	case AdapterGoCoverProfile, AdapterLCOV:
+	default:
+		return fmt.Errorf("report config coverage[%d].adapter is unsupported: %q", index, adapter.Adapter)
+	}
+	if !safeConfigPath(adapter.Path) {
+		return fmt.Errorf("report config coverage[%d].path must be a safe relative path", index)
+	}
+	return nil
+}
+
+func applyCoverageDefaults(adapter *CoverageAdapter) {
+	if adapter.Source == "" {
+		adapter.Source = adapter.Path
+	}
+	if adapter.ReportName == "" {
+		adapter.ReportName = adapter.Label
+	}
+	if strings.TrimSpace(adapter.DiagnosticKey) == "" {
+		adapter.DiagnosticKey = adapter.ID
+	}
+}
+
+func checkAdapterID(id, section string, index int, seen map[string]bool) error {
+	if !identifierPattern.MatchString(id) {
+		return fmt.Errorf("report config %s[%d].id is invalid: %q", section, index, id)
+	}
+	if seen[id] {
+		return fmt.Errorf("report config %s contains duplicate id %q", section, id)
+	}
+	seen[id] = true
 	return nil
 }
 

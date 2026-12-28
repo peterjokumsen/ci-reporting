@@ -157,6 +157,40 @@ func TestGenericDashboardAggregateGateAndConfiguredAdapters(t *testing.T) {
 	}
 }
 
+func TestGenericDashboardForkAndCheckAttribution(t *testing.T) {
+	dir := writeMinimalEvidence(t, "success")
+	writeFixtureJSON(t, filepath.Join(dir, "context.json"), map[string]any{
+		"repository": "acme/widgets", "event": "pull_request", "ref": "feat/fork",
+		"headSha": strings.Repeat("a", 40), "baseRef": "main", "baseSha": strings.Repeat("b", 40),
+		"pullRequest": 12, "headRepository": "fork/widgets", "fork": true,
+		"runId": 42, "attempt": 2, "conclusion": "success",
+	})
+	writeFixtureJSON(t, filepath.Join(dir, "checks.json"), map[string]any{"check_runs": []any{
+		map[string]any{"id": 1, "name": "ci-success", "status": "completed", "conclusion": "failure", "head_sha": strings.Repeat("c", 40)},
+		map[string]any{"id": 2, "name": "ci-success", "status": "completed", "conclusion": "failure"},
+	}})
+	config := &Config{Gate: &GateConfig{Job: "ci-success", RequiredJobs: []RequiredJob{{ID: "lint"}}}}
+	report, err := GenerateDashboard(DashboardOptions{EvidenceDir: dir, Repository: "acme/widgets", Config: config})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Candidate.PullRequest == nil || *report.Candidate.PullRequest != 12 {
+		t.Fatalf("fork PR candidate = %+v", report.Candidate)
+	}
+	foundFork := false
+	for _, diagnostic := range report.Diagnostics {
+		if diagnostic.Code == "fork-pull-request" {
+			foundFork = true
+		}
+	}
+	if !foundFork {
+		t.Fatalf("missing fork diagnostic: %+v", report.Diagnostics)
+	}
+	if report.Gate.Status == "failure" {
+		t.Fatalf("mismatched/missing check attribution must not influence gate: %+v", report.Gate)
+	}
+}
+
 func TestGenericDashboardExplicitGateJobWithoutRequiredJobsRejectedByConfig(t *testing.T) {
 	if _, err := NormalizeConfig(Config{Gate: &GateConfig{Job: "ci-success"}}); err == nil {
 		t.Fatal("gate job without required jobs should be rejected")

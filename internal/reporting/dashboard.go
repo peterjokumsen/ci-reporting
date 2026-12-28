@@ -118,6 +118,9 @@ func (builder *dashboardBuilder) build(repository string, generatedAt time.Time)
 	if builder.evidence.Run.Attempt > 1 {
 		builder.addDiagnostic("info", "run-retry", fmt.Sprintf("This report describes attempt %d of run %d.", run.Attempt, run.ID), nil, stringPtr(run.URL))
 	}
+	if builder.evidence.HasContext && builder.evidence.Context.Fork {
+		builder.addDiagnostic("info", "fork-pull-request", "This report describes a pull request from a fork repository; source evidence remains untrusted data.", nil, stringPtr(run.URL))
+	}
 	return DashboardReport{
 		SchemaVersion:   DashboardSchemaVersion,
 		Kind:            DashboardKind,
@@ -406,9 +409,16 @@ func jobReason(job Job, status string) *string {
 	}
 }
 
+func (builder *dashboardBuilder) checkMatchesCommit(check CheckRun) bool {
+	if strings.TrimSpace(check.HeadSHA) == "" || strings.TrimSpace(builder.evidence.Run.HeadSHA) == "" {
+		return false
+	}
+	return strings.EqualFold(check.HeadSHA, builder.evidence.Run.HeadSHA)
+}
+
 func (builder *dashboardBuilder) findCheckForJob(job Job) (CheckRun, bool) {
 	for _, check := range builder.evidence.CheckRuns {
-		if check.Name != job.Name || !strings.Contains(check.DetailsURL, "/job/") {
+		if check.Name != job.Name || !strings.Contains(check.DetailsURL, "/job/") || !builder.checkMatchesCommit(check) {
 			continue
 		}
 		if strings.Contains(check.DetailsURL, fmt.Sprintf("/runs/%d/", builder.evidence.Run.ID)) &&
@@ -421,10 +431,7 @@ func (builder *dashboardBuilder) findCheckForJob(job Job) (CheckRun, bool) {
 
 func (builder *dashboardBuilder) findLooseCheck(name string) (CheckRun, bool) {
 	for _, check := range builder.evidence.CheckRuns {
-		if check.Name != name {
-			continue
-		}
-		if check.HeadSHA != "" && builder.evidence.Run.HeadSHA != "" && check.HeadSHA != builder.evidence.Run.HeadSHA {
+		if check.Name != name || !builder.checkMatchesCommit(check) {
 			continue
 		}
 		return check, true
