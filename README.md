@@ -1,63 +1,73 @@
 # ci-reporting
 
-Reusable CI reporting tooling for building, viewing and publishing static CI
-report sites from Playwright screenshots, visual diffs, structured workflow
-metrics and consumer-defined expected coverage.
+Reusable CI reporting tooling for generating, viewing and publishing static CI
+dashboards and screenshot reports from GitHub Actions evidence without consumer
+scripts.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  A[Consumer CI jobs] -->|upload report artifact| B[reusable-publish-report workflow]
-  B -->|download report artifact| C[ci-report CLI vX.Y.Z]
-  B -->|optional existing site artifact| C
-  C -->|assemble site| D[site artifact]
-  D --> E{Consumer-managed deployment}
-  E -->|GitHub Pages or any static host| F[Published report viewer]
-  R[ci-reporting release vX.Y.Z] -->|install CLI| C
-  R -->|download matching viewer asset| A
+  CI[Consumer CI workflow run] -->|workflow_run context + existing evidence| R[reusable-report workflow]
+  R -->|verified CLI/viewer release assets| C[ci-report CLI vX.Y.Z]
+  C -->|collect + dashboard + optional visual| D[report artifact + site artifact]
+  D --> H{Consumer-managed deployment}
+  H -->|GitHub Pages or any static host| V[Published report viewer]
+  P[Advanced: consumer prebuilt report] -->|reusable-publish-report| S[assembled site artifact]
+  S --> H
 ```
 
-`ci-report` owns report generation, publication layout, retention/pruning,
-landing-page generation and the Angular viewer. Consuming repositories own
-screenshot capture, visual comparison, expected coverage, dashboard data,
-artifact upload and deployment permissions/hosting.
+`ci-report` owns generic evidence collection, dashboard/report generation,
+publication layout, retention/pruning, landing-page generation and the Angular
+viewer. Consumers own their normal CI workflow and, optionally, screenshot
+capture, expected coverage configuration, hosting permissions and deployment.
+No consumer technology stack (Go, Angular, Nx, etc.) is assumed by the generic
+path.
 
 ## Capabilities
 
-- Generic screenshot report manifest with changed/new/removed/unchanged entries,
-  filtering, sorting, shareable URLs, gallery and coverage matrix views.
-- Consumer-defined expected coverage that distinguishes captured, expected
-  missing, failed, unsupported, not-applicable, not-run and unknown cells.
-- Angular viewer with accessible comparison modes (side-by-side, overlay,
-  pixel diff, blink, current, baseline), keyboard/focus handling and persistent
-  light/dark/system themes shared with the generated landing page.
-- Structured CI dashboard sections for workflow overview, check matrix,
-  affected projects, optional Nx execution data, tests, coverage, SonarCloud,
-  visual evidence, timings, diagnostics and links.
-- Reusable workflow with report-artifact handoff, optional existing-site restore,
-  PR retention/pruning and nightly report preservation.
-- Versioned release assets for the CLI and Angular viewer with SHA-256 checksums
-  and compatibility metadata.
-- Playwright end-to-end validation of the production Angular build, CLI build
-  and assembly, release viewer extraction and browser rendering.
+- One-call minimal CI dashboard from any GitHub Actions `workflow_run`: run
+  ID/attempt, SHA/PR/event/conclusion, jobs, durations, gate status, links and
+  artifacts, with no checkout, scripts, custom JSON or artifact uploads from the
+  consumer.
+- Optional progressive adapters configured through JSON: standard Go/Vitest/
+  Playwright test results, Go/LCOV coverage, SonarCloud evidence, screenshot
+  baseline selection/comparison, explicit required gate jobs, custom links,
+  producer labels and non-reserved dashboard extension fields.
+- Deterministic release pinning: the reusable workflow derives the exact
+  semantic release tag from its own pinned reference, verifies release assets,
+  SHA-256 checksums, CLI version, viewer `version.json` and manifest schema; no
+  floating `latest` or silent source fallback.
+- Security-bounded evidence handling: source attempts are never mixed, source
+  artifacts are treated as untrusted data (paths, symlinks, size and formats
+  validated), API/provenance errors fail closed, and absence is distinguished
+  from access failure.
+- Angular viewer with accessible comparison modes (side-by-side, overlay, pixel
+  diff, blink, current, baseline), filtering/sorting, shareable URLs, coverage
+  matrix, light/dark/system themes and structured dashboard sections.
+- Existing advanced publishing contract (`.github/workflows/reusable-publish.yml`
+  and `.github/actions/publish-report`) remains available for prebuilt report
+  directories and custom deployment pipelines.
+- Versioned release assets with SHA-256 checksums and compatibility metadata;
+  Playwright production-build browser E2E validation.
 
 ## Prerequisites
 
-- Go 1.27+ for building/running the CLI.
-- Node 22+ and pnpm 10 for building/testing the Angular viewer and E2E tests.
-- Playwright Chromium for browser E2E tests.
-- For consumers: GitHub Actions with artifact read/write permissions, and a
-  release tag of `ci-reporting` used consistently for the CLI and viewer.
-- Hosting credentials and deployment permissions remain with the consuming
-  repository.
+- For consumers: a normal GitHub Actions CI workflow and read-only job
+  permissions `contents: read`, `actions: read` and `checks: read`. Optional
+  integrations may require access to artifacts already produced by that CI run.
+- Deployment credentials and hosting permissions remain with the consuming
+  repository and are never required or requested by `reusable-report.yml`.
+- For local development: Go 1.27+, Node 22+, pnpm 10 and Playwright Chromium.
 
 ## Installation
 
 ### Released assets
 
-Download the same release tag for both the CLI and viewer. Verify checksums
-before use:
+Reusable report workflow callers do not manually install assets. Pin the
+workflow to an exact release tag; the same tag is used for the CLI and viewer
+assets automatically. To use release assets directly, download and verify the
+same tag for both CLI and viewer:
 
 ```sh
 VERSION=v0.1.0
@@ -74,16 +84,13 @@ tar -xzf "dist/release/ci-report-cli-${VERSION}-linux-amd64.tar.gz" -C dist/rele
 dist/release/ci-report version
 ```
 
-On other platforms, install the exact CLI version with Go:
+On other platforms install the exact CLI version with Go:
 
 ```sh
-VERSION=v0.1.0
-go install "github.com/peterjokumsen/ci-reporting/cmd/ci-report@${VERSION}"
-ci-report version
+go install "github.com/peterjokumsen/ci-reporting/cmd/ci-report@<exact-tag>"
 ```
 
-Pin CLI and viewer to compatible release tags; never use a floating latest reference. See
-[docs/release.md](docs/release.md).
+Never use a floating `latest` reference; see [docs/release.md](docs/release.md).
 
 ### Local source checkout
 
@@ -94,79 +101,118 @@ pnpm install --frozen-lockfile
 pnpm build
 ```
 
-## Quick start for a consuming repository
+## Quick start
 
-1. Copy/adapt the worked example in
-   [`examples/consumer-repo`](examples/consumer-repo/README.md).
-2. In a build job, download/verify/extract the pinned CLI and matching viewer
-   release assets, capture screenshots, run
-   `ci-report build --app-dir <viewer> ...` and upload the report directory as
-   an artifact.
-3. Call `.github/workflows/reusable-publish.yml@<version>` from a publishing job
-   with `report_artifact_name`, `kind`, `pr_number` (for PRs), `max_prs`,
-   `existing_site_artifact_name`/`existing_site_run_id` (if restoring an
-   existing site snapshot) and `ci_report_version`.
-4. In a separate consumer-managed deployment job, download the published site
-   artifact and deploy it using your hosting provider and permissions.
+Create `.github/workflows/report.yml` in your repository:
 
-Minimal local CLI flow:
+```yaml
+name: CI Report
 
-```sh
-ci-report build \
-  --current dist/.playwright/screenshots \
-  --app-dir dist/viewer \
-  --expected-coverage .github/ci-report/expected-coverage.json \
-  --metadata dist/ci-report/metadata.json \
-  --output dist/ci-report/report
-ci-report assemble \
-  --report dist/ci-report/report \
-  --output dist/ci-report/site \
-  --kind pr --pr-number 42 --max-prs 5
-ci-report assemble \
-  --site dist/ci-report/site \
-  --report dist/ci-report/report \
-  --output dist/ci-report/site-next \
-  --kind nightly
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+
+jobs:
+  report:
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.2.0
 ```
+
+Use your CI workflow's actual name in `workflow_run.workflows` and pin an exact
+release tag. `v0.2.0` is the exact target release tag that first publishes
+`reusable-report.yml`; post-release validation is required once that tag is
+published (the current `v0.1.0` predates this workflow). No consumer checkout,
+scripts, custom dashboard/evidence artifacts or tool installation are needed for
+basic mode. The workflow returns report/site artifact names, IDs, URLs and
+reporting states as outputs and in the run summary. Add a separate
+consumer-managed deployment job only if you want to host the assembled site;
+see [examples/consumer-repo](examples/consumer-repo/README.md).
+
+### Progressive enhancements
+
+Add only the integrations your CI already produces using `report_config` JSON
+or a single JSON config artifact from the source run (see
+[examples/consumer-repo/.github/ci-report/report-config.json](examples/consumer-repo/.github/ci-report/report-config.json)):
+required jobs/gate names, artifact mappings for tests/coverage/screenshots,
+SonarCloud project key, screenshot baseline/comparison settings, custom links,
+artifact names/retention and extension fields. Defaults work without any of
+these. Detailed inputs, outputs, config behavior, security rules and failure
+modes are in [docs/workflows.md](docs/workflows.md).
+
+### Advanced prebuilt-report path
+
+Repositories that already produce custom prebuilt reports can keep using
+`.github/workflows/reusable-publish.yml@<exact-tag>` with
+`ci_report_version`, `report_artifact_name`, `kind`, `pr_number`, `max_prs` and
+optional existing-site inputs. The existing example in
+[`examples/consumer-repo`](examples/consumer-repo/README.md) remains supported;
+deployment remains consumer-managed.
+
+## Reduced consumer complexity
+
+| | Advanced prebuilt example | Minimal reusable call |
+|---|---|---|
+| Workflow size | 150 lines, 4 jobs | 15 lines, 1 job |
+| Consumer scripts | screenshot script + inline shell/Python | 0 |
+| Checkout / manual downloads / checksum steps | 7+ steps | 0 |
+| Consumer evidence/config required | screenshots, coverage, metadata, dashboard JSON | none for basic mode |
+| Additional CI runs | 0 (reuses CI evidence) | 0 (reuses CI evidence) |
+| Additional runner time | 1 assembly job (existing path) | 1 standard-runner report job bounded by a 20-minute timeout; no CI rerun |
+| Additional infrastructure cost | R0 (GitHub Actions/consumer hosting) | R0 (no paid services, secrets or extra infrastructure) |
 
 ## Self-hosted dogfooding reports
 
 This repository consumes its own tooling: `ci` emits real test/coverage/visual
-evidence, `dogfood-report.yml` builds candidate-source reports (artifact-only
-for PRs) and publishes trusted `main`/scheduled reports to consumer-managed
-GitHub Pages, and `dogfood-released.yml` exercises the exact checksum-verified
-released CLI/viewer plus the pinned reusable publishing workflow. See
-[docs/dogfooding.md](docs/dogfooding.md) for report locations, retention,
-Pages setup, rollback and local reproduction.
+evidence; `dogfood-report.yml` and `dogfood-released.yml` preserve the existing
+rich source and pinned-release lanes; `dogfood-minimal.yml` exercises the public
+`reusable-report.yml` interface against real CI runs with no consumer-side
+scripts; and `dogfood-rich.yml` provides an opt-in documented rich config path.
+The repository also publishes trusted `main`/scheduled reports to
+consumer-managed GitHub Pages. See [docs/dogfooding.md](docs/dogfooding.md) for
+report locations, retention, Pages setup, rollback, pre-release candidate
+validation boundaries and local reproduction.
 
 ## Documentation
 
-- [CLI reference](docs/cli.md) — commands, options, defaults and failure modes.
-- [Workflow and action reference](docs/workflows.md) — artifact handoff,
-  retention, inputs/outputs, permissions and deployment contract.
+- [CLI reference](docs/cli.md) — `collect`, `dashboard`, `visual`, `build`,
+  `assemble`, `baseline`, `compare`, options, exit codes and failure modes.
+- [Workflow and action reference](docs/workflows.md) — minimal/progressive
+  reusable workflow inputs/outputs, permissions, security boundaries,
+  retention and deployment contract.
 - [Release guide](docs/release.md) — versioning, asset names, checksums,
-  compatibility and verification.
-- [Migration and consumer workflow guide](docs/migration.md) — end-to-end
-  migration from legacy report workflows.
+  compatibility, verification and post-release validation.
+- [Migration and consumer workflow guide](docs/migration.md) — minimal first
+  adoption, progressive enhancements, advanced prebuilt migration and failure
+  modes.
 - [Angular viewer and report contracts](web/README.md) — manifest, dashboard,
   expected coverage and metadata schemas.
 - [Contributing](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) — repository
   validation, coverage, SonarCloud and E2E requirements.
-- [Consumer example](examples/consumer-repo/README.md) — complete working
-  workflow with artifact handoff and consumer-managed Pages deployment.
+- [Consumer example](examples/consumer-repo/README.md) — minimal, progressive
+  and advanced working configurations with consumer-managed deployment.
 - [Dogfooding guide](docs/dogfooding.md) — how this repository reports its own
   CI results as a real consumer.
 
 ## Layout
 
-- `cmd/ci-report` — CLI entrypoint (`build`, `assemble`, `baseline`, `version`).
+- `cmd/ci-report` — CLI entrypoint (`collect`, `dashboard`, `visual`, `build`,
+  `assemble`, `baseline`, `compare`, `version`).
+- `internal/reporting` — generic config-driven evidence collection, dashboard
+  projection, adapters and visual metadata.
+- `internal/dogfood` — repository-specific dogfooding configuration wrapper.
 - `internal/screenshotreport` — manifest, site assembly, dashboard validation,
   baseline selection and preflight checks.
 - `internal/visualdiff` — visual diff result model.
-- `internal/version` — CLI version reporting compatible with release tags.
-- `web` — Angular report viewer and its report/dashboard contracts.
-- `e2e` — Playwright production-build report pipeline test.
-- `examples/consumer-repo` — complete consumer workflow example.
+- `web` — Angular report viewer and report/dashboard contracts.
+- `e2e` — Playwright production-build report pipeline and minimal dashboard
+  browser tests.
+- `examples/consumer-repo` — minimal, progressive and advanced consumer
+  examples.
 - `scripts` — viewer packaging, release asset verification and local helpers.
-- `.github/workflows` — CI, release and reusable publishing workflows.
+- `.github/workflows` — CI, release, reusable report/publish and dogfooding
+  workflows.
 - `.github/actions/publish-report` — composite action wrapper for site assembly.

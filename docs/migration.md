@@ -1,207 +1,169 @@
 # Migration and consumer workflow guide
 
-This guide describes migrating a consuming repository from a legacy
-screenshot-report workflow to the reusable `ci-reporting` publishing pipeline.
+Start with the minimal one-call workflow. Add only the optional configuration
+your repository actually needs; existing prebuilt-report and reusable publishing
+workflows remain supported for advanced consumers.
 
-## Responsibility split
+## 1. Minimal adoption (one reusable workflow)
 
-Moving to `ci-reporting` does not move your application logic or deployment
-credentials into this repository.
+Use the normal CI workflow name in `workflow_run.workflows` and pin an exact
+release tag:
 
-| Consumer owns | `ci-reporting` owns |
+```yaml
+name: CI Report
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+
+jobs:
+  report:
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.2.0
+```
+
+`v0.2.0` is the exact target release tag that first publishes
+`reusable-report.yml`; live pinned-release validation is a post-release check
+once that release is published. Never use a floating branch or `latest`.
+
+What you must produce in basic mode:
+
+- a normal GitHub Actions CI workflow (for example `ci.yml`) that runs on your
+  normal triggers;
+- nothing else: no source checkout in the report workflow, no consumer script,
+  no custom artifact names, no dashboard JSON, no expected coverage file, no
+  Go/Node installation.
+
+What the reusable workflow does automatically:
+
+- resolves the exact source run ID and attempt from `workflow_run` context
+  (including PR/main/scheduled runs and reruns), or accepts an explicit
+  validated `run_id`/`run_attempt` for manual replay;
+- derives the exact release tag from its own pinned workflow reference; an
+  explicit `ci_report_version` must match it if supplied;
+- verifies published release assets, SHA-256 checksums, CLI version, viewer
+  version/schema and rejects drafts/missing/mismatched assets with no source or
+  floating-latest fallback;
+- collects attempt-scoped run/job/check metadata, generates `dashboard.json`
+  (run ID/attempt, SHA/PR/event/conclusion, jobs, durations, links, gate from
+  run conclusion), builds the viewer report, assembles the site snapshot and
+  uploads bounded-retention report/site artifacts;
+- returns artifact names/IDs/URLs and dashboard/gate/visual/baseline states as
+  workflow outputs and in the run summary.
+
+Permissions are read-only (`contents`, `actions`, `checks`). No consumer
+checkout, secrets, PR script execution, Pages write or OIDC permission is used.
+Deployment stays consumer-managed in a separate job with only the hosting
+credentials/permissions you choose. See
+[`examples/consumer-repo/.github/workflows/minimal-report.yml`](../examples/consumer-repo/.github/workflows/minimal-report.yml).
+
+## 2. Progressive enhancements
+
+Add an optional JSON configuration through `report_config` or a single JSON
+artifact from the source run (`report_config_artifact_name`). Each section is
+independent; defaults work without any optional integration.
+
+Example: [`examples/consumer-repo/.github/ci-report/report-config.json`](../examples/consumer-repo/.github/ci-report/report-config.json)
+
+| Config section | Enables | Default when omitted |
+|---|---|---|
+| `gate` | Explicit required job names/gate job and labels | Source workflow run conclusion |
+| `artifacts` | Download/map test, coverage, coverage config, screenshot and other evidence artifacts from the source attempt | No artifact downloads |
+| `tests` | `go-test-json`, `vitest-json` or `playwright-json` test adapters with arbitrary job/file names | No test rows |
+| `coverage` | `go-coverprofile` or `lcov` coverage adapters | `not-applicable` |
+| `sonar` | SonarCloud project key and source job name | `not-applicable` |
+| `visual` | Screenshot artifact, expected coverage file, workflow/branch baseline selection, comparison metadata | `not-applicable` |
+| `links`, `producer`, `extension` | Custom links, producer label and non-reserved dashboard extension fields | Standard links/producer only |
+| `trustedBranch` | Branch accepted for optional trusted site snapshot restore | `main` |
+
+Optional workflow inputs for progressive control include `report_config`,
+`report_config_artifact_name`, `max_prs`, `artifact_retention_days`,
+`report_artifact_name`, `site_artifact_name`, and opt-in trusted nightly
+restore via `existing_site_artifact_name` + `existing_site_run_id`
+(a `pr/` snapshot, symlinks, non-regular files and PR source runs are rejected;
+callers enabling persistence must serialize runs with a concurrency group).
+Details and output names are in [docs/workflows.md](workflows.md) and
+[docs/cli.md](cli.md).
+
+The reusable workflow never fabricates evidence: missing/expired artifacts,
+failed/skipped/cancelled jobs, missing baselines, skipped comparisons and
+invalid JSON are reported honestly; API/provenance errors, untrusted artifact
+shapes and signature/version mismatches fail closed.
+
+## 3. Advanced prebuilt-report and legacy migration
+
+Existing custom screenshot/dashboard builders and hosting pipelines remain fully
+supported. The reusable publishing workflow contract is unchanged.
+
+| Legacy piece | Preserved replacement |
 |---|---|
-| Running Playwright/tests and producing screenshots | Copying/viewer asset integration and manifest validation |
-| Expected coverage configuration | Parsing/rendering expected coverage and missing cells |
-| Generating `dashboard.json` from CI data | Dashboard contract validation and viewer sections |
-| Deciding artifact names and retention values | Site layout, root index, PR pruning and nightly preservation |
-| Deploying/hosting the static site and granting `pages: write`/`id-token: write` or host credentials | Assembling and uploading the site artifact; never deploying |
+| Legacy screenshot report workflow | `ci-report build` job + `.github/workflows/reusable-publish.yml` |
+| Legacy composite publish step | `.github/actions/publish-report` or reusable workflow artifact handoff |
+| Legacy custom landing page | `ci-report assemble` root index and theme assets |
+| Consumer deployment action | consumer-managed deployment job (GitHub Pages or your host) |
+| One-call minimal reporting | `.github/workflows/reusable-report.yml` |
 
-The complete working example lives in
-[`examples/consumer-repo`](../examples/consumer-repo/README.md); copy/adapt its
-workflow and configuration files.
+The complete advanced working example is
+[`examples/consumer-repo/.github/workflows/ci-report.yml`](../examples/consumer-repo/.github/workflows/ci-report.yml).
+It demonstrates:
 
-## Input contract
+1. Pinning `CI_REPORT_VERSION` to an exact release tag for CLI and viewer
+   assets, verifying `sha256sum -c`, extracting and checking
+   `ci-report version` / viewer metadata.
+2. Producing screenshots, `.github/ci-report/expected-coverage.json`, optional
+   metadata and dashboard JSON, then calling `ci-report build` and uploading
+   the report artifact.
+3. Calling `.github/workflows/reusable-publish.yml@<exact-tag>` with
+   `ci_report_version`, `report_artifact_name`, `kind`, `pr_number`, `max_prs`
+   and optional `existing_site_artifact_name`/`existing_site_run_id`.
+4. Deploying the assembled site in a consumer-owned job with `pages: write` and
+   `id-token: write` (or your host's credentials).
+
+Advanced input/artifact contracts:
 
 - Screenshots: `dist/.playwright/screenshots/<app>/<device>/<state>.png`.
-- Visual diff results: JSON produced by `internal/visualdiff`/the consumer's
-  comparison step; assets referenced by results are copied by the CLI.
-- Expected coverage: consumer JSON loaded with `--expected-coverage` (see
-  [web/README.md](../web/README.md)).
-- Report metadata: optional JSON loaded with `--metadata` (`baseline`,
-  `current`, `capture`, `comparison`).
-- Dashboard data: optional consumer-generated `dashboard.json` conforming to the
-  dashboard contract (see [web/README.md](../web/README.md)).
-- Baseline: downloaded prior-run screenshot artifact selected with
-  `ci-report baseline`.
+- Visual diff results: JSON matching `internal/visualdiff` / CLI `compare`.
+- Expected coverage: optional JSON consumed by `ci-report build
+  --expected-coverage` (read [web/README.md](../web/README.md)).
+- Report metadata: optional JSON consumed by `ci-report build --metadata`.
+- Baseline selection: `ci-report baseline --workflows ... --repository ...
+  --destination ... --exclude-run-id ... --output ...`.
+- Dashboard JSON: optional consumer-defined data conforming to the versioned
+  dashboard contract (unknown extension fields preserved/ignored).
 
-## Legacy workflow mapping
+## 4. Versions, artifacts and failure modes
 
-| Legacy piece | Replacement |
-|---|---|
-| legacy screenshot report workflow | `ci-report build` job + caller of `.github/workflows/reusable-publish.yml` |
-| legacy composite publish step | `.github/actions/publish-report` or reusable workflow artifact handoff |
-| legacy custom landing page | `ci-report assemble` root index and theme assets |
-| consumer deployment action | consumer-managed deployment job (GH Pages example or your host) |
+- **Pinning/upgrades:** `reusable-report.yml` derives the exact release tag from
+  its workflow reference, so consumers do not duplicate version inputs; explicit
+  `ci_report_version` must match. `reusable-publish.yml` callers update the
+  workflow reference and `ci_report_version` together. Upgrade CLI/viewer
+  together and never use a floating latest reference.
+- **Artifacts/retention:** `reusable-report.yml` uploads bounded-retention
+  report and site artifacts (default 14 days, configurable 1-90) and returns
+  names, IDs and URLs. `reusable-publish.yml` retains its existing site artifact
+  behavior; `max_prs` bounds retained PR reports.
+- **Hosting separation:** reusable workflows never deploy and never request
+  Pages/OIDC credentials. Consumer deployment may use GitHub Pages or any static
+  host.
+- **Failure modes:** missing/expired/invalid optional evidence produces an
+  honest unavailable/partial dashboard; release availability/checksum/version
+  mismatches, API/provenance failures, attempt mismatches, symlink/size/path
+  violations and unsafe snapshot restore fail closed before publishing.
+- **Cost/time:** both reusable paths reuse the existing CI execution rather
+  than rerunning CI. Minimal reporting adds one standard-runner job bounded by
+  a 20-minute timeout and no paid infrastructure (R0); it has no consumer
+  scripts, no checkout and no manual asset download/checksum steps.
 
-## Migration steps
+## 5. Reduced caller complexity
 
-1. Choose and pin one release tag for both CLI and viewer (`CI_REPORT_VERSION`,
-   for example `v0.1.0`). Do not use a floating latest reference.
-2. In a build job:
-   - download the pinned CLI asset `ci-report-cli-${CI_REPORT_VERSION}-linux-amd64.tar.gz`
-     and its `.sha256`, verify with `sha256sum -c`, extract and put it on `PATH`
-     (non-Linux platforms may use `go install ...@${CI_REPORT_VERSION}`);
-   - download `ci-report-viewer-${CI_REPORT_VERSION}.tar.gz` and its `.sha256`,
-     verify with `sha256sum -c`, extract to `dist/viewer`;
-   - generate screenshots and expected coverage/dashboard data;
-   - run `ci-report build --app-dir dist/viewer ...` and upload the report
-     directory as an artifact (for example `ci-report`).
-3. In a publishing job, call the reusable workflow pinned to the same release
-   tag with `report_artifact_name: ci-report`, `kind` (`pr`/`nightly`),
-   `pr_number` (for PRs), `max_prs`, optional existing site artifact inputs and
-   `ci_report_version`.
-4. In a separate deployment job (consumer-owned permissions), download the
-   `ci-report-site` artifact and deploy with your host/Pages action.
-
-## Complete consumer workflow example
-
-The full file is
-[`examples/consumer-repo/.github/workflows/ci-report.yml`](../examples/consumer-repo/.github/workflows/ci-report.yml).
-It downloads and verifies both the CLI and viewer release assets at the same
-pinned tag.
-Key pieces:
-
-```yaml
-env:
-  CI_REPORT_VERSION: v0.1.0
-```
-
-Build job (artifact producer):
-
-```yaml
-- run: |
-    mkdir -p dist/release dist/viewer dist/cli
-    gh release download "$CI_REPORT_VERSION" --repo peterjokumsen/ci-reporting \
-      --dir dist/release \
-      --pattern "ci-report-viewer-${CI_REPORT_VERSION}.tar.gz" \
-      --pattern "ci-report-viewer-${CI_REPORT_VERSION}.tar.gz.sha256" \
-      --pattern "ci-report-cli-${CI_REPORT_VERSION}-linux-amd64.tar.gz" \
-      --pattern "ci-report-cli-${CI_REPORT_VERSION}-linux-amd64.tar.gz.sha256"
-    (cd dist/release && sha256sum -c "ci-report-viewer-${CI_REPORT_VERSION}.tar.gz.sha256" "ci-report-cli-${CI_REPORT_VERSION}-linux-amd64.tar.gz.sha256")
-    tar -xzf "dist/release/ci-report-viewer-${CI_REPORT_VERSION}.tar.gz" -C dist/viewer
-    tar -xzf "dist/release/ci-report-cli-${CI_REPORT_VERSION}-linux-amd64.tar.gz" -C dist/cli
-    echo "$PWD/dist/cli" >> "$GITHUB_PATH"
-    test "$(dist/cli/ci-report version)" = "ci-report ${CI_REPORT_VERSION}"
-- run: |
-    ci-report build \
-      --current dist/.playwright/screenshots \
-      --app-dir dist/viewer \
-      --expected-coverage .github/ci-report/expected-coverage.json \
-      --metadata dist/ci-report/metadata.json \
-      --output dist/ci-report/report
-- uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-  with:
-    name: ci-report
-    path: dist/ci-report/report/
-    if-no-files-found: error
-```
-
-Publishing job (artifact handoff + retention/preservation):
-
-```yaml
-publish-report:
-  needs: [build-report, resolve-existing-site]
-  permissions:
-    contents: read
-    actions: read
-  uses: peterjokumsen/ci-reporting/.github/workflows/reusable-publish.yml@v0.1.0
-  with:
-    report_artifact_name: ci-report
-    existing_site_artifact_name: ${{ needs.resolve-existing-site.outputs.run_id != '' && 'ci-report-site' || '' }}
-    existing_site_run_id: ${{ needs.resolve-existing-site.outputs.run_id }}
-    kind: ${{ github.event_name == 'pull_request' && 'pr' || 'nightly' }}
-    pr_number: ${{ github.event_name == 'pull_request' && format('{0}', github.event.pull_request.number) || '' }}
-    max_prs: '5'
-    run_url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-    ci_report_version: v0.1.0
-```
-
-Deployment job (consumer-owned; not part of reusable workflow):
-
-```yaml
-deploy-pages:
-  needs: publish-report
-  if: github.event_name != 'pull_request'
-  permissions:
-    pages: write
-    id-token: write
-  environment:
-    name: github-pages
-    url: ${{ steps.deployment.outputs.page_url }}
-  steps:
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-      with:
-        name: ci-report-site
-        path: _site
-    - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-    - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
-      with:
-        path: _site
-    - id: deployment
-      uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
-```
-
-For other hosting, replace `deploy-pages` with your host's upload action using
-your own credentials; no `ci-reporting` input or permission changes are needed.
-
-## Consumer-defined configuration files
-
-- `.github/ci-report/expected-coverage.json` — consumer app/device/state matrix;
-  missing expected captures remain visible in the matrix.
-- `.github/ci-report/dashboard.json` — consumer-defined workflow metrics; see
-  [web/README.md](../web/README.md) for the full contract and validation rules.
-- `dist/ci-report/metadata.json` — optional provenance generated by the consumer
-  build job.
-
-## Baseline selection
-
-Run `ci-report baseline` before building when comparing against a prior run:
-
-```sh
-ci-report baseline \
-  --workflows ci.yml,e2e.yml \
-  --repository "$GITHUB_REPOSITORY" \
-  --destination dist/baseline \
-  --exclude-run-id "$GITHUB_RUN_ID" \
-  --output dist/ci-report/baseline.json
-```
-
-Then pass `--baseline-label`/metadata and use the selected baseline in your
-visual comparison step. The command invokes `gh`; in workflows export a
-`GH_TOKEN` with `actions: read` (or pass `--token`) so a query/auth failure is
-not mistaken for `awaiting-baseline`/`no-prior-baseline`.
-
-## Publishing, preservation and retention
-
-- PR reports use `--kind pr --pr-number <n> --max-prs <n>`; older PRs beyond the
-  retention count are pruned by update timestamp.
-- Nightly reports use `--kind nightly`; existing PR reports are preserved and
-  the nightly report is replaced.
-- Restore an existing site snapshot with `--site <dir>` (or in the reusable
-  workflow via `existing_site_artifact_name` + `existing_site_run_id`) before
-  publishing to preserve prior reports across runs.
-- The root `index.html` links the latest nightly report and retained PR reports
-  with metadata and sharing the `ci-screenshot-report-theme` theme preference.
-
-## Failure behaviour and troubleshooting
-
-- `ci-report build` exits non-zero for invalid expected coverage/metadata JSON,
-  unsafe asset paths, invalid manifest or incompatible viewer `version.json`.
-- `ci-report assemble` accepts reports with `manifest.json` and/or
-  `dashboard.json`; missing/invalid report files, invalid kind/PR number,
-  invalid `--updated-at`, same `--site`/`--output`, or `--max-prs` outside CLI
-  validation fail non-zero without publishing.
-- The reusable workflow validates its inputs before running the CLI; mismatched
-  `ci-report version` or CLI/viewer major/schema incompatibility fails early.
-- Deployment failures are owned by the consumer deployment job and its host
-  credentials/permissions.
+| Measure | Advanced prebuilt example | Minimal reusable call |
+|---|---|---|
+| Workflow size | 150 lines / 4 jobs | 15 lines / 1 job |
+| Consumer scripts | screenshot script + inline shell/Python | 0 |
+| Checkout / downloads / checksum steps | 7+ steps | 0 |
+| Consumer evidence files | screenshots, expected coverage, metadata, dashboard JSON | 0 for basic mode |
+| Additional infrastructure | R0 existing GitHub Actions/Pages | R0 one standard runner job |
