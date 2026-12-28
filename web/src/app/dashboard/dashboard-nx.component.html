@@ -1,5 +1,12 @@
 <section class="dashboard-panel" aria-labelledby="dashboard-nx-title">
   <h2 id="dashboard-nx-title">Nx execution and cache</h2>
+  @if (notApplicable()) {
+    <p class="dashboard-notice" data-testid="nx-not-applicable">
+      <strong>N/A</strong> — {{
+        nx().reason || nx().executionReason || 'Nx is not used by this report.'
+      }}
+    </p>
+  } @else {
   <p class="nx-meta">
     <span [class]="'dashboard-pill ' + statusClass(nx().status)">{{
       statusLabel(nx().status)
@@ -60,7 +67,10 @@
   </dl>
 
   @if (!hasTaskMetrics()) {
-    <output class="dashboard-notice is-warning">
+    <output
+      class="dashboard-notice"
+      [class.is-warning]="nx().status === 'partial' || aggregate().incompatibleData"
+    >
       Task and cache measurements are unavailable; no zero values are inferred.
     </output>
   }
@@ -311,4 +321,5 @@
       </dd>
     </div>
   </dl>
+  }
 </section>

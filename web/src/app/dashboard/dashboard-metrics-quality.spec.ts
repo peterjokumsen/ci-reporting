@@ -101,7 +101,9 @@ describe('DashboardQualityComponent', () => {
     expect(element.textContent).toContain('199');
     expect(element.textContent).toContain('consumer-dashboard');
     expect(element.textContent).toContain('not-collected');
-    expect(element.textContent).toContain('Lines 45.12%');
+    expect(element.textContent).toContain('Line coverage');
+    expect(element.textContent).toContain('45.12%');
+    expect(element.textContent).toContain('8,043 / 17,827 lines covered');
     expect(element.textContent).toContain('OK');
     expect(element.textContent).toContain(GREEN_DASHBOARD_FIXTURE.sonar.analysisId);
     expect(element.textContent).toContain('38 changed');
@@ -137,9 +139,28 @@ describe('DashboardQualityComponent', () => {
       }),
     );
     const element = fixture.nativeElement as HTMLElement;
-    expect(element.textContent).toContain('not-applicable');
+    expect(element.textContent).toContain('N/A');
     expect(element.textContent).toContain('No structured test records were published');
     expect(element.textContent).toContain('No coverage groups were published');
     expect(element.textContent).toContain('Main Sonar runs separately');
+  });
+});
+
+describe('DashboardQualityComponent metadata readability', () => {
+  it('renders compact baseline provenance with readable timestamps, short SHA disclosure and grouped links', async () => {
+    const fixture = await renderQuality(GREEN_DASHBOARD_FIXTURE);
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('.visual-card code.commit-short')?.textContent).toContain(
+      '86217e874ad6',
+    );
+    expect(element.querySelector('.visual-card details.commit-details code')?.textContent?.trim()).toBe(
+      '86217e874ad6932c3656b8d6ba2f372d2d760d5b',
+    );
+    expect(element.querySelector('time[datetime="2026-12-22T09:44:15Z"]')?.textContent).toContain(
+      'Dec 22, 2026, 09:44 UTC',
+    );
+    expect(element.querySelector('[data-link-group="workflow"]')?.textContent).toContain(
+      'SonarCloud dashboard',
+    );
   });
 });

@@ -54,6 +54,23 @@
   overflow-wrap: anywhere;
 }
 
+.navigation-notices {
+  display: grid;
+  gap: 0.4rem;
+  margin-bottom: var(--report-space-4);
+  padding: var(--report-space-3);
+  border: var(--report-border-width) solid var(--report-border-strong);
+  border-radius: var(--report-radius-md);
+  background: var(--report-surface-variant);
+  color: var(--report-text);
+  font-size: var(--report-font-size-sm);
+}
+
+.navigation-notice {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
 .url-notices {
   display: grid;
   gap: 0.4rem;

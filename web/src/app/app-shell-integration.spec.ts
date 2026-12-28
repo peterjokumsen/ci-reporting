@@ -15,6 +15,8 @@ const manifest: ScreenshotManifest = {
 };
 
 afterEach(() => {
+  window.history.replaceState(null, '', '/');
+  document.title = 'CI Report Dashboard';
   TestBed.resetTestingModule();
   vi.restoreAllMocks();
   localStorage.removeItem(REPORT_THEME_STORAGE_KEY);

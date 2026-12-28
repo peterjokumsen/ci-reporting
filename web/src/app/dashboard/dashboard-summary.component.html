@@ -1,0 +1,119 @@
+@let info = summary();
+<section class="dashboard-summary" aria-labelledby="dashboard-summary-title">
+  <header class="summary-header">
+    <div>
+      <p class="summary-eyebrow">At a glance</p>
+      <h3 id="dashboard-summary-title">CI results summary</h3>
+    </div>
+    <p class="summary-reporting" data-testid="summary-reporting">
+      Report data:
+      <span [class]="'dashboard-pill summary-tone--' + info.reporting.tone">
+        {{ info.reporting.value }}
+      </span>
+      <span class="summary-reporting__note">{{ info.reporting.detail }}</span>
+    </p>
+  </header>
+
+  <div class="summary-grid">
+    <article
+      class="summary-card"
+      [attr.data-tone]="info.gate.tone"
+      data-testid="summary-gate"
+      aria-label="Required gate summary"
+    >
+      <h4>Required gate</h4>
+      <p class="summary-value">
+        <span [class]="'dashboard-pill ' + statusClass(report().gate.status)">
+          {{ info.gate.statusLabel }}
+        </span>
+      </p>
+      <p class="summary-detail summary-detail--strong">{{ info.gate.value }}</p>
+      <p class="summary-detail">{{ info.gate.detail }}</p>
+    </article>
+
+    <article
+      class="summary-card"
+      [attr.data-tone]="info.tests.tone"
+      data-testid="summary-tests"
+      aria-label="Test outcomes summary"
+    >
+      <h4>Tests</h4>
+      <p class="summary-value">{{ info.tests.value }}</p>
+      <p class="summary-detail">{{ info.tests.detail }}</p>
+    </article>
+
+    <article
+      class="summary-card"
+      [attr.data-tone]="info.visual.tone"
+      data-testid="summary-visual"
+      aria-label="Visual change summary"
+    >
+      <h4>Visual changes</h4>
+      <p class="summary-value">{{ info.visual.value }}</p>
+      <p class="summary-detail">{{ info.visual.detail }}</p>
+    </article>
+
+    <article
+      class="summary-card"
+      [attr.data-tone]="info.duration.available ? 'neutral' : 'warning'"
+      data-testid="summary-duration"
+      aria-label="Run duration summary"
+    >
+      <h4>Run duration</h4>
+      <p class="summary-value">{{ info.duration.value }}</p>
+      <p class="summary-detail">{{ info.duration.detail }}</p>
+    </article>
+  </div>
+
+  <article class="summary-card summary-coverage" data-testid="summary-coverage">
+    <header class="summary-coverage__header">
+      <h4>Coverage by group</h4>
+      <span [class]="'dashboard-pill ' + statusClass(info.coverage.status)">
+        {{ info.coverage.statusLabel }}
+      </span>
+    </header>
+    <p class="summary-detail summary-detail--strong">{{ info.coverage.value }}</p>
+    <p class="summary-detail">{{ info.coverage.detail }}</p>
+    @if (info.coverage.groups.length > 0) {
+      <div class="coverage-groups">
+        @for (group of info.coverage.groups; track group.id) {
+          <section class="coverage-group-summary" [attr.data-coverage-summary]="group.id">
+            <header class="coverage-group-summary__header">
+              <h5>{{ group.label }}</h5>
+              <span class="summary-detail">{{ group.statusLabel }}</span>
+            </header>
+            @if (group.line; as line) {
+              <ci-dashboard-coverage-meter
+                [label]="group.label + ' — ' + line.label"
+                [percent]="line.percent"
+                [detail]="line.detail"
+              />
+            }
+            @if (group.branch; as branch) {
+              <ci-dashboard-coverage-meter
+                [label]="group.label + ' — ' + branch.label"
+                [percent]="branch.percent"
+                [detail]="branch.detail"
+              />
+            }
+            @if (!group.line && !group.branch) {
+              <p class="summary-detail">
+                {{ group.reason || 'Coverage totals are unavailable for this group.' }}
+              </p>
+            }
+          </section>
+        }
+      </div>
+    }
+  </article>
+
+  <nav class="summary-actions" aria-label="Overview evidence links">
+    <a class="reset-button" href="#dashboard-check-matrix-title">Check matrix details</a>
+    <button type="button" class="reset-button" (click)="openQuality.emit()">Tests & quality</button>
+    @if (screenshotsAvailable()) {
+      <button type="button" class="reset-button" (click)="openScreenshots.emit()">
+        Screenshot changes
+      </button>
+    }
+  </nav>
+</section>
