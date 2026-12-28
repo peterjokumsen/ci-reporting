@@ -330,12 +330,32 @@ func (builder *dashboardBuilder) applyGateAuthority(gate *Gate, gateJobName stri
 	if !builder.evidence.HasChecks {
 		return
 	}
-	check, found := builder.findLooseCheck(gateJobName)
-	if !found {
+	check, job, problem := builder.findLooseCheck(gateJobName)
+	if problem != "" {
+		builder.addDiagnostic(
+			"warning",
+			"gate-check-attribution-unavailable",
+			problem,
+			stringPtr(gateJobName),
+			stringPtr(builder.evidence.Run.URL),
+		)
+		gate.Status = "unknown"
+		gate.Authoritative = false
 		return
 	}
-	gate.Status = normalizeConclusion(check.Conclusion)
-	gate.Authoritative = strings.EqualFold(check.Status, "completed")
+	checkStatus := completedCheckStatus(check)
+	jobStatus := normalizeJobStatus(job)
+	if checkStatus != jobStatus {
+		builder.addDiagnostic(
+			"warning",
+			"gate-check-mismatch",
+			fmt.Sprintf("%s job status %s differs from check-run status %s.", gateJobName, jobStatus, checkStatus),
+			stringPtr(gateJobName),
+			stringPtr(check.DetailsURL),
+		)
+	}
+	gate.Status = checkStatus
+	gate.Authoritative = true
 	if gate.Status == "failure" || gate.Status == "cancelled" {
 		gate.FailedJobs = appendUnique(gate.FailedJobs, gateJobName)
 	}
@@ -451,18 +471,51 @@ func (builder *dashboardBuilder) findCheckForJob(job Job) (CheckRun, bool) {
 	return CheckRun{}, false
 }
 
-func (builder *dashboardBuilder) findLooseCheck(name string) (CheckRun, bool) {
-	for _, check := range builder.evidence.CheckRuns {
-		if check.Name != name || !builder.checkMatchesCommit(check) {
-			continue
-		}
-		runID, _, ok := checkRunJobDetails(check.DetailsURL)
-		if !ok || runID != builder.evidence.Run.ID {
-			continue
-		}
-		return check, true
+func (builder *dashboardBuilder) looseCheckCandidate(check CheckRun, name string) (Job, bool) {
+	if check.ID <= 0 || check.Name != name || !builder.checkMatchesCommit(check) {
+		return Job{}, false
 	}
-	return CheckRun{}, false
+	runID, jobID, ok := checkRunJobDetails(check.DetailsURL)
+	if !ok || runID != builder.evidence.Run.ID || jobID <= 0 {
+		return Job{}, false
+	}
+	job, found := builder.evidence.findJobByID(jobID)
+	if !found || job.RunID != builder.evidence.Run.ID || job.Attempt != builder.evidence.Run.Attempt {
+		return Job{}, false
+	}
+	checkStatus := completedCheckStatus(check)
+	if !strings.EqualFold(check.Status, "completed") || checkStatus == "unknown" {
+		return Job{}, false
+	}
+	return job, true
+}
+
+func (builder *dashboardBuilder) findLooseCheck(name string) (CheckRun, Job, string) {
+	if !builder.evidence.HasJobs || len(builder.evidence.Jobs) == 0 {
+		return CheckRun{}, Job{}, "source run attempt job evidence is unavailable; check attribution cannot be established"
+	}
+	if builder.evidence.Run.Attempt <= 0 {
+		return CheckRun{}, Job{}, "source run attempt is invalid; check attribution cannot be established"
+	}
+	var matchedCheck CheckRun
+	var matchedJob Job
+	matches := 0
+	for _, check := range builder.evidence.CheckRuns {
+		job, ok := builder.looseCheckCandidate(check, name)
+		if !ok {
+			continue
+		}
+		if matches == 1 {
+			return CheckRun{}, Job{}, "ambiguous check attribution: multiple completed checks match the exact source run attempt"
+		}
+		matchedCheck = check
+		matchedJob = job
+		matches++
+	}
+	if matches == 0 {
+		return CheckRun{}, Job{}, "no completed check run is positively attributed to the exact source run attempt"
+	}
+	return matchedCheck, matchedJob, ""
 }
 
 func appendUnique(values []string, value string) []string {

@@ -227,6 +227,15 @@ func (evidence *Evidence) findJob(name string) (Job, bool) {
 	return Job{}, false
 }
 
+func (evidence *Evidence) findJobByID(id int64) (Job, bool) {
+	for _, job := range evidence.Jobs {
+		if job.ID == id {
+			return job, true
+		}
+	}
+	return Job{}, false
+}
+
 func (evidence *Evidence) findPRNumber() *int {
 	if evidence.HasContext {
 		if evidence.Context.PullRequest != nil && *evidence.Context.PullRequest > 0 {
