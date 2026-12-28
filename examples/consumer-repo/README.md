@@ -50,11 +50,12 @@ This path preserves custom report builders:
 
 CLI flags and report schemas are in [docs/cli.md](../../docs/cli.md) and
 [web/README.md](../../web/README.md); migration choices are in
-[docs/migration.md](../../docs/migration.md). The packaged viewer provides
-repository identity, URL-backed section navigation, overview summary/coverage
-meters, capability-aware sections, readable metadata disclosures, responsive
-gallery/comparison layouts and shared themes without consumer UI code; see
-[UX/UI evidence](../../docs/ux-evidence/README.md).
+[docs/migration.md](../../docs/migration.md). The upcoming `v0.4.0` viewer
+provides repository identity, URL-backed section navigation, overview
+summary/coverage meters, capability-aware sections, readable metadata
+disclosures, responsive gallery/comparison layouts and shared themes without
+consumer UI code; published `v0.3.0` viewer assets predate these UX changes.
+See [UX/UI evidence](../../docs/ux-evidence/README.md).
 
 ## Before/after caller complexity
 

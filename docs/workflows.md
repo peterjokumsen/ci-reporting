@@ -18,6 +18,9 @@ configuration, permissions and security boundaries. For adoption steps, see
 | Hosting/deployment | None; never requests Pages/OIDC or write permissions | Owns GitHub Pages/static hosting, credentials, permissions and environments in a separate job |
 | Release assets | Publishes versioned CLI/viewer archives and checksums | Pins one exact matching release tag; reusable workflows verify assets |
 
+The viewer and landing-page UX features listed above are merged on `main` for
+the upcoming `v0.4.0` release; published `v0.3.0` assets predate them.
+
 `publish_pages` is never a workflow input. Consumers deploy only from their own
 job with the permissions/hosting they choose; see
 [quickstart.md](quickstart.md#3-optional-consumer-managed-deployment).
