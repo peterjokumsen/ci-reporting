@@ -1,0 +1,34 @@
+name: dogfood-rich
+
+# Opt-in rich dogfooding lane for the reusable-report workflow. It reads the
+# source run's report-config artifact and evidence artifacts to exercise the
+# existing Go/Vitest/Playwright coverage, SonarCloud and screenshot comparison
+# adapters. It is never triggered automatically, preserving existing source
+# and released lanes and avoiding duplicate automatic CI execution.
+'on':
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: CI workflow run ID to report on
+        required: true
+        type: string
+      run_attempt:
+        description: CI run attempt number (defaults to the latest attempt)
+        required: false
+        default: ''
+        type: string
+
+jobs:
+  report-rich:
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    uses: ./.github/workflows/reusable-report.yml
+    with:
+      run_id: ${{ inputs.run_id }}
+      run_attempt: ${{ inputs.run_attempt }}
+      pre_release_tooling_run_id: ${{ inputs.run_id }}
+      report_config_artifact_name: report-config
+      report_artifact_name: ci-report-rich-report
+      site_artifact_name: ci-report-rich-site

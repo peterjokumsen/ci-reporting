@@ -16,6 +16,8 @@ func TestCIWorkflowEvidenceAndGateContracts(t *testing.T) {
 		"name: e2e-results",
 		"name: viewer-screenshots",
 		"name: dogfood-config",
+		"name: report-config",
+		"path: internal/dogfood/config.json",
 		"name: candidate-tools",
 		"name: candidate-viewer",
 		"dist/candidate/ci-report",
@@ -294,4 +296,76 @@ func TestDogfoodDocumentationContracts(t *testing.T) {
 	)
 	readme := readContractFile(t, root, "README.md")
 	requireText(t, "README.md", readme, "docs/dogfooding.md")
+}
+
+func TestMinimalAndRichDogfoodWorkflowContracts(t *testing.T) {
+	root := repoRoot(t)
+	minimal := readContractFile(t, root, ".github/workflows/dogfood-minimal.yml")
+	requireText(t, "dogfood-minimal.yml", minimal,
+		"name: dogfood-minimal",
+		"workflow_run:",
+		"workflows: [ci]",
+		"types: [completed]",
+		"workflow_dispatch:",
+		"permissions:\n      contents: read\n      actions: read\n      checks: read",
+		"uses: ./.github/workflows/reusable-report.yml",
+		"pre_release_tooling_run_id: ${{ inputs.run_id || github.event.workflow_run.id }}",
+		"run_id: ${{ inputs.run_id || '' }}",
+		"run_attempt: ${{ inputs.run_attempt || '' }}",
+		"pre-release candidate",
+		"pinned-release consumer smoke test",
+	)
+	rejectText(t, "dogfood-minimal.yml", minimal,
+		"actions/checkout",
+		"scripts/",
+		"ci-dogfood",
+		"fetch-ci-artifacts",
+		"report_config",
+		"secrets.",
+		"pages: write",
+		"id-token: write",
+		"contents: write",
+		"actions: write",
+		"@latest",
+	)
+	if strings.Contains(minimal, "pre_release_tooling_run_id") == false {
+		t.Fatal("minimal lane must explicitly declare its pre-release candidate tooling boundary")
+	}
+
+	rich := readContractFile(t, root, ".github/workflows/dogfood-rich.yml")
+	requireText(t, "dogfood-rich.yml", rich,
+		"name: dogfood-rich",
+		"workflow_dispatch:",
+		"permissions:\n      contents: read\n      actions: read\n      checks: read",
+		"uses: ./.github/workflows/reusable-report.yml",
+		"pre_release_tooling_run_id: ${{ inputs.run_id }}",
+		"report_config_artifact_name: report-config",
+		"report_artifact_name: ci-report-rich-report",
+		"site_artifact_name: ci-report-rich-site",
+		"Opt-in rich dogfooding lane",
+	)
+	rejectText(t, "dogfood-rich.yml", rich,
+		"workflow_run:",
+		"schedule:",
+		"actions/checkout",
+		"scripts/",
+		"ci-dogfood",
+		"fetch-ci-artifacts",
+		"secrets.",
+		"pages: write",
+		"id-token: write",
+		"@latest",
+	)
+
+	doc := readContractFile(t, root, "docs/dogfooding.md")
+	requireText(t, "docs/dogfooding.md", doc,
+		"dogfood-minimal.yml",
+		"dogfood-rich.yml",
+		"reusable-report.yml",
+		"pre-release candidate tooling",
+		"pinned-release consumer smoke test",
+		"report-config",
+		"post-release",
+		"Post-release live validation requirement",
+	)
 }

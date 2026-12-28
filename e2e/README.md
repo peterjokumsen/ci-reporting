@@ -16,3 +16,6 @@ Playwright end-to-end validation for the real publication pipeline:
    The expected matrix is `.github/ci-report/expected-coverage.json`; the
    capture runs with fixed locale/timezone, device scale factor 1, reduced
    motion and disabled animations/transitions.
+6. Build and render a minimal generic dashboard from arbitrary run/job
+   evidence (no optional test/coverage/Sonar/screenshot integrations) using
+   `ci-report build`, `ci-report dashboard` and `ci-report assemble`.
