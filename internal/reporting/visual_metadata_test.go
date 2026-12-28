@@ -1,4 +1,4 @@
-package dogfood
+package reporting
 
 import (
 	"encoding/json"

@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "gate": {
+    "job": "ci-success",
+    "producer": "ci",
+    "requiredJobs": [
+      {"id": "build", "label": "Build and Go tests"},
+      {"id": "go-format", "label": "Go formatting"},
+      {"id": "web", "label": "Web tests and build"},
+      {"id": "sonar", "label": "SonarCloud analysis"},
+      {"id": "e2e", "label": "End-to-end report pipeline"},
+      {"id": "ci-success", "label": "Required CI gate"}
+    ]
+  },
+  "tests": [
+    {"id": "go-unit", "label": "Go unit tests", "platform": "go", "producer": "build", "job": "build", "adapter": "go-test-json", "path": "go-test.json", "diagnosticKey": "go"},
+    {"id": "web-unit", "label": "Angular viewer unit tests", "platform": "node", "producer": "web", "job": "web", "adapter": "vitest-json", "path": "web-test.json", "diagnosticKey": "web"},
+    {"id": "e2e-report-pipeline", "label": "Report pipeline end-to-end test", "platform": "browser", "producer": "e2e", "job": "e2e", "adapter": "playwright-json", "path": "e2e-results.json", "diagnosticKey": "e2e"}
+  ],
+  "coverage": [
+    {"id": "go", "label": "Go", "job": "build", "adapter": "go-coverprofile", "path": "coverage.out", "source": "go-coverage/coverage.out", "reportName": "go test ./...", "diagnosticKey": "go"},
+    {"id": "web", "label": "Angular viewer", "job": "web", "adapter": "lcov", "path": "lcov.info", "source": "web-coverage/lcov.info", "reportName": "Angular unit tests", "diagnosticKey": "web"}
+  ],
+  "sonar": {
+    "provider": "sonarcloud",
+    "job": "sonar",
+    "projectKey": "peterjokumsen_ci-reporting"
+  },
+  "visual": {
+    "job": "e2e",
+    "artifactName": "viewer-screenshots",
+    "screenshotsPath": "viewer-screenshots",
+    "expectedCoveragePath": "expected-coverage.json",
+    "workflows": ["ci.yml"],
+    "branch": "main",
+    "maxRuns": 30
+  },
+  "links": [
+    {
+      "label": "CI report dogfooding documentation",
+      "url": "https://github.com/peterjokumsen/ci-reporting/blob/main/docs/dogfooding.md",
+      "kind": "docs"
+    }
+  ],
+  "producer": {"id": "dogfood-report", "label": "CI report producer"},
+  "nx": {
+    "reason": "Nx is not configured in this repository.",
+    "executionReason": "This repository uses direct Go and Angular commands, not Nx.",
+    "cloudReason": "No Nx Cloud configuration."
+  }
+}

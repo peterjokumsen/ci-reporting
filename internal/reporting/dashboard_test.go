@@ -1,4 +1,4 @@
-package dogfood
+package reporting
 
 import (
 	"encoding/json"
@@ -159,7 +159,7 @@ func TestGenerateDashboardFromRealEvidence(t *testing.T) {
 	f := newFixture(t, "success")
 	f.allSuccessEvidence()
 	output := filepath.Join(t.TempDir(), "dashboard.json")
-	report, err := GenerateDashboard(DashboardOptions{
+	report, err := generateRichDashboard(t, DashboardOptions{
 		EvidenceDir: f.dir, OutputPath: output, Repository: "peterjokumsen/ci-reporting",
 		GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC),
 	})
@@ -310,7 +310,7 @@ func TestGenerateDashboardFailedAndPartialCI(t *testing.T) {
 		`{"Action":"fail","Package":"example/a","Test":"TestFailed"}`,
 		`{"Action":"fail","Package":"example/a"}`,
 	}, "\n"))
-	report, err := GenerateDashboard(DashboardOptions{
+	report, err := generateRichDashboard(t, DashboardOptions{
 		EvidenceDir: f.dir, Repository: "peterjokumsen/ci-reporting",
 		GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC),
 	})
@@ -367,7 +367,7 @@ func TestGenerateDashboardCancelledAndMissingEvidence(t *testing.T) {
 		map[string]any{"id": 106, "name": "ci-success", "status": "completed", "conclusion": "cancelled"},
 	}})
 	f.checks("cancelled", 106)
-	report, err := GenerateDashboard(DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
+	report, err := generateRichDashboard(t, DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +389,7 @@ func TestGenerateDashboardCancelledAndMissingEvidence(t *testing.T) {
 		"id": 501, "run_attempt": 1, "status": "completed", "conclusion": "",
 		"head_sha": strings.Repeat("d", 40),
 	})
-	missing, err := GenerateDashboard(DashboardOptions{EvidenceDir: partial.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
+	missing, err := generateRichDashboard(t, DashboardOptions{EvidenceDir: partial.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +432,7 @@ func TestGenerateDashboardRetryUsesCurrentAttemptAndChecks(t *testing.T) {
 		"conclusion": "success", "lane": "source",
 	})
 	f.jobs("success")
-	report, err := GenerateDashboard(DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
+	report, err := generateRichDashboard(t, DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -459,7 +459,7 @@ func TestGenerateDashboardGateMismatchAndFailureInference(t *testing.T) {
 	writeFixtureJSON(t, filepath.Join(f.dir, "checks.json"), map[string]any{"check_runs": []any{
 		map[string]any{"name": "ci-success", "status": "completed", "conclusion": "success", "details_url": "https://github.com/peterjokumsen/ci-reporting/actions/runs/500/job/106"},
 	}})
-	report, err := GenerateDashboard(DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
+	report, err := generateRichDashboard(t, DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -484,7 +484,7 @@ func TestGenerateDashboardGateMismatchAndFailureInference(t *testing.T) {
 	writeFixtureJSON(t, filepath.Join(lone.dir, "checks.json"), map[string]any{"check_runs": []any{
 		map[string]any{"name": "ci-success", "status": "completed", "conclusion": "failure", "head_sha": strings.Repeat("e", 40)},
 	}})
-	inferred, err := GenerateDashboard(DashboardOptions{EvidenceDir: lone.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
+	inferred, err := generateRichDashboard(t, DashboardOptions{EvidenceDir: lone.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -496,7 +496,7 @@ func TestGenerateDashboardGateMismatchAndFailureInference(t *testing.T) {
 func TestGenerateDashboardVisualEvidenceVariants(t *testing.T) {
 	cases := []struct {
 		name     string
-		evidence *visualEvidence
+		evidence *VisualEvidence
 		manifest map[string]any
 		check    func(*testing.T, Visual)
 	}{
@@ -546,7 +546,7 @@ func TestGenerateDashboardVisualEvidenceVariants(t *testing.T) {
 		},
 		{
 			name: "explicit visual evidence overrides manifest",
-			evidence: &visualEvidence{
+			evidence: &VisualEvidence{
 				Status: "partial", Scope: "full", Reason: stringPtr("partial capture"),
 				Baseline:   VisualBaseline{Status: "valid", Label: "main baseline"},
 				Capture:    VisualCapture{Status: "partial", Scope: "full", Complete: boolPtr(false)},
@@ -579,7 +579,7 @@ func TestGenerateDashboardVisualEvidenceVariants(t *testing.T) {
 			if testCase.manifest != nil {
 				writeFixtureJSON(t, filepath.Join(f.dir, "manifest.json"), testCase.manifest)
 			}
-			report, err := GenerateDashboard(DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
+			report, err := generateRichDashboard(t, DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -602,7 +602,7 @@ func TestGenerateDashboardProblemEvidenceAndParseErrors(t *testing.T) {
 		map[string]any{"key": "61", "status": map[string]any{"qualityGateStatus": "ERROR"}, "commit": map[string]any{"sha": strings.Repeat("a", 40)}},
 	}})
 	writeFixtureFile(t, filepath.Join(f.dir, "manifest.json"), "{broken")
-	report, err := GenerateDashboard(DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
+	report, err := generateRichDashboard(t, DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -649,7 +649,7 @@ func TestSonarEvidenceRequiresMatchingJobAndCommit(t *testing.T) {
 	}
 	generate := func(t *testing.T, f *fixture) DashboardReport {
 		t.Helper()
-		report, err := GenerateDashboard(DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
+		report, err := generateRichDashboard(t, DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -791,7 +791,7 @@ func TestEvidenceValidationAndParsers(t *testing.T) {
 	if _, err := LoadEvidence(dir); err == nil {
 		t.Fatal("invalid jobs JSON should fail")
 	}
-	if _, err := GenerateDashboard(DashboardOptions{EvidenceDir: dir, Repository: ""}); err == nil {
+	if _, err := generateRichDashboard(t, DashboardOptions{EvidenceDir: dir, Repository: ""}); err == nil {
 		t.Fatal("missing repository should fail")
 	}
 

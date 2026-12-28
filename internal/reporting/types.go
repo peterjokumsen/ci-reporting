@@ -1,4 +1,6 @@
-package dogfood
+package reporting
+
+import "strings"
 
 const (
 	statusNotRun          = "not-run"
@@ -341,14 +343,27 @@ type Producer struct {
 	Status   string `json:"status"`
 }
 
-func notApplicableNx() Nx {
-	reason := "Nx is not configured in this repository."
+func notApplicableNx(config *NxConfig) Nx {
+	reason := "No task orchestrator report was configured for this report."
+	executionReason := "No task orchestrator execution data was provided."
+	cloudReason := "No remote task cache report was provided."
+	if config != nil {
+		if strings.TrimSpace(config.Reason) != "" {
+			reason = config.Reason
+		}
+		if strings.TrimSpace(config.ExecutionReason) != "" {
+			executionReason = config.ExecutionReason
+		}
+		if strings.TrimSpace(config.CloudReason) != "" {
+			cloudReason = config.CloudReason
+		}
+	}
 	return Nx{
 		Status:          "not-applicable",
 		Reason:          &reason,
 		ExecutionMode:   "none",
-		ExecutionReason: "This repository uses direct Go and Angular commands, not Nx.",
-		Cloud:           NxCloud{State: "disabled", Reason: "No Nx Cloud configuration.", RunURL: ""},
+		ExecutionReason: executionReason,
+		Cloud:           NxCloud{State: "disabled", Reason: cloudReason, RunURL: ""},
 		Aggregate: NxSummary{
 			CacheHitRateDenominator: "cacheableObserved",
 			TasksAvailable:          false,

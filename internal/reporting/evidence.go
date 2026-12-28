@@ -1,7 +1,6 @@
-// Package dogfood contains repository-specific evidence collection and report
-// projection for peterjokumsen/ci-reporting. It is intentionally separate from
-// the generic ci-report contracts and tooling.
-package dogfood
+// Package reporting contains generic, configuration-driven CI evidence
+// collection and dashboard projection for the versioned report contracts.
+package reporting
 
 import (
 	"encoding/json"

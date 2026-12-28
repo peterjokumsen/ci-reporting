@@ -1,4 +1,4 @@
-package dogfood
+package reporting
 
 import (
 	"bufio"
@@ -35,10 +35,27 @@ func (counts testCounts) record(id, label, platform, producer, status string, re
 }
 
 func (builder *dashboardBuilder) buildTests() []TestRecord {
-	return []TestRecord{
-		builder.goTests(),
-		builder.webTests(),
-		builder.e2eTests(),
+	records := make([]TestRecord, 0, len(builder.config.Tests))
+	for _, adapter := range builder.config.Tests {
+		records = append(records, builder.testRecord(adapter))
+	}
+	return records
+}
+
+func (builder *dashboardBuilder) testRecord(adapter TestAdapter) TestRecord {
+	jobStatus, jobReason := builder.jobStatus(adapter.Job)
+	if jobStatus == "skipped" || jobStatus == "cancelled" {
+		return missingTestRecord(adapter.ID, adapter.Label, adapter.Platform, adapter.Producer, jobStatus, jobReason, true)
+	}
+	switch adapter.Adapter {
+	case AdapterGoTestJSON:
+		return builder.goTests(adapter, jobStatus, jobReason)
+	case AdapterVitestJSON:
+		return builder.webTests(adapter, jobStatus, jobReason)
+	case AdapterPlaywrightJSON:
+		return builder.e2eTests(adapter, jobStatus, jobReason)
+	default:
+		return missingTestRecord(adapter.ID, adapter.Label, adapter.Platform, adapter.Producer, "unavailable", stringPtr("unsupported test adapter"), true)
 	}
 }
 
@@ -87,31 +104,26 @@ func missingTestRecord(id, label, platform, producer, jobStatus string, jobReaso
 	return record
 }
 
-func (builder *dashboardBuilder) goTests() TestRecord {
-	const id, label, platform, producer = "go-unit", "Go unit tests", "go", "build"
-	jobStatus, jobReason := builder.jobStatus("build")
-	if jobStatus == "skipped" || jobStatus == "cancelled" {
-		return missingTestRecord(id, label, platform, producer, jobStatus, jobReason, true)
-	}
-	path := builder.evidence.file("go-test.json")
+func (builder *dashboardBuilder) goTests(adapter TestAdapter, jobStatus string, jobReason *string) TestRecord {
+	path := builder.evidence.file(adapter.Path)
 	counts, status, reason, err := parseGoTestJSON(path)
 	if err != nil {
-		builder.addDiagnostic("warning", "invalid-go-test-results", "Go test JSON evidence could not be parsed: "+err.Error(), stringPtr("build"), nil)
-		return missingTestRecord(id, label, platform, producer, jobStatus, jobReason, true)
+		builder.addDiagnostic("warning", "invalid-"+adapter.DiagnosticKey+"-test-results", adapter.Label+" JSON evidence could not be parsed: "+err.Error(), stringPtr(adapter.Job), nil)
+		return missingTestRecord(adapter.ID, adapter.Label, adapter.Platform, adapter.Producer, jobStatus, jobReason, true)
 	}
 	if status == "" {
-		return missingTestRecord(id, label, platform, producer, jobStatus, jobReason, true)
+		return missingTestRecord(adapter.ID, adapter.Label, adapter.Platform, adapter.Producer, jobStatus, jobReason, true)
 	}
 	if jobStatus == "failure" && status == "passed" {
 		status = "failed"
-		reason = stringPtr("Go job failed despite all parsed tests passing")
+		reason = stringPtr(adapter.Label + " job failed despite all parsed tests passing")
 	}
 	if status == "failed" {
-		builder.addDiagnostic("error", "go-tests-failed", "Go unit tests reported failing tests.", stringPtr("build"), nil)
+		builder.addDiagnostic("error", adapter.DiagnosticKey+"-tests-failed", adapter.Label+" reported failing tests.", stringPtr(adapter.Job), nil)
 	} else if status != "passed" {
-		builder.addDiagnostic("warning", "go-tests-"+status, "Go unit test evidence is incomplete.", stringPtr("build"), nil)
+		builder.addDiagnostic("warning", adapter.DiagnosticKey+"-tests-"+status, adapter.Label+" evidence is incomplete.", stringPtr(adapter.Job), nil)
 	}
-	return counts.record(id, label, platform, producer, status, reason)
+	return counts.record(adapter.ID, adapter.Label, adapter.Platform, adapter.Producer, status, reason)
 }
 
 type goTestEvent struct {
@@ -232,40 +244,34 @@ type vitestJSON struct {
 	Todo    int `json:"numTodoTests"`
 }
 
-func (builder *dashboardBuilder) webTests() TestRecord {
-	const id, label, platform, producer = "web-unit", "Angular viewer unit tests", "node", "web"
-	jobStatus, jobReason := builder.jobStatus("web")
-	if jobStatus == "skipped" || jobStatus == "cancelled" {
-		return missingTestRecord(id, label, platform, producer, jobStatus, jobReason, true)
-	}
-	path := builder.evidence.file("web-test.json")
+func (builder *dashboardBuilder) webTests(adapter TestAdapter, jobStatus string, jobReason *string) TestRecord {
 	var report vitestJSON
-	found, err := readOptionalJSON(path, &report)
+	found, err := readOptionalJSON(builder.evidence.file(adapter.Path), &report)
 	if err != nil {
-		builder.addDiagnostic("warning", "invalid-web-test-results", "Angular test JSON evidence could not be parsed: "+err.Error(), stringPtr("web"), nil)
-		return missingTestRecord(id, label, platform, producer, jobStatus, jobReason, true)
+		builder.addDiagnostic("warning", "invalid-"+adapter.DiagnosticKey+"-test-results", adapter.Label+" test JSON evidence could not be parsed: "+err.Error(), stringPtr(adapter.Job), nil)
+		return missingTestRecord(adapter.ID, adapter.Label, adapter.Platform, adapter.Producer, jobStatus, jobReason, true)
 	}
 	if !found || report.Total == 0 {
 		if found && report.Total == 0 && report.Failed == 0 {
-			builder.addDiagnostic("warning", "empty-web-test-results", "Angular test JSON evidence contained no tests.", stringPtr("web"), nil)
+			builder.addDiagnostic("warning", "empty-"+adapter.DiagnosticKey+"-test-results", adapter.Label+" test JSON evidence contained no tests.", stringPtr(adapter.Job), nil)
 		}
-		return missingTestRecord(id, label, platform, producer, jobStatus, jobReason, true)
+		return missingTestRecord(adapter.ID, adapter.Label, adapter.Platform, adapter.Producer, jobStatus, jobReason, true)
 	}
 	counts := testCounts{total: report.Total, passed: report.Passed, failed: report.Failed, skipped: report.Pending + report.Todo}
 	status := "passed"
 	var reason *string
 	if report.Failed > 0 {
 		status = "failed"
-		reason = stringPtr(fmt.Sprintf("%d Angular test(s) failed.", report.Failed))
-		builder.addDiagnostic("error", "web-tests-failed", "Angular viewer unit tests reported failing tests.", stringPtr("web"), nil)
+		reason = stringPtr(fmt.Sprintf("%d %s test(s) failed.", report.Failed, adapter.Label))
+		builder.addDiagnostic("error", adapter.DiagnosticKey+"-tests-failed", adapter.Label+" reported failing tests.", stringPtr(adapter.Job), nil)
 	} else if jobStatus == "failure" {
 		status = "failed"
-		reason = stringPtr("Angular test job failed despite all parsed tests passing")
+		reason = stringPtr(adapter.Label + " job failed despite all parsed tests passing")
 	} else if jobStatus != "success" && jobStatus != "unknown" {
 		status = jobStatus
 		reason = jobReason
 	}
-	return counts.record(id, label, platform, producer, status, reason)
+	return counts.record(adapter.ID, adapter.Label, adapter.Platform, adapter.Producer, status, reason)
 }
 
 type playwrightStats struct {
@@ -298,41 +304,35 @@ type playwrightTest struct {
 	} `json:"results"`
 }
 
-func (builder *dashboardBuilder) e2eTests() TestRecord {
-	const id, label, platform, producer = "e2e-report-pipeline", "Report pipeline end-to-end test", "browser", "e2e"
-	jobStatus, jobReason := builder.jobStatus("e2e")
-	if jobStatus == "skipped" || jobStatus == "cancelled" {
-		return missingTestRecord(id, label, platform, producer, jobStatus, jobReason, true)
-	}
-	path := builder.evidence.file("e2e-results.json")
+func (builder *dashboardBuilder) e2eTests(adapter TestAdapter, jobStatus string, jobReason *string) TestRecord {
 	var report playwrightReport
-	found, err := readOptionalJSON(path, &report)
+	found, err := readOptionalJSON(builder.evidence.file(adapter.Path), &report)
 	if err != nil {
-		builder.addDiagnostic("warning", "invalid-e2e-results", "Playwright JSON evidence could not be parsed: "+err.Error(), stringPtr("e2e"), nil)
-		return missingTestRecord(id, label, platform, producer, jobStatus, jobReason, true)
+		builder.addDiagnostic("warning", "invalid-"+adapter.DiagnosticKey+"-results", adapter.Label+" JSON evidence could not be parsed: "+err.Error(), stringPtr(adapter.Job), nil)
+		return missingTestRecord(adapter.ID, adapter.Label, adapter.Platform, adapter.Producer, jobStatus, jobReason, true)
 	}
 	if !found {
-		return missingTestRecord(id, label, platform, producer, jobStatus, jobReason, true)
+		return missingTestRecord(adapter.ID, adapter.Label, adapter.Platform, adapter.Producer, jobStatus, jobReason, true)
 	}
 	counts := playwrightCounts(&report)
 	if counts.total == 0 {
-		builder.addDiagnostic("warning", "empty-e2e-results", "Playwright JSON evidence contained no tests.", stringPtr("e2e"), nil)
-		return missingTestRecord(id, label, platform, producer, jobStatus, jobReason, true)
+		builder.addDiagnostic("warning", "empty-"+adapter.DiagnosticKey+"-results", adapter.Label+" JSON evidence contained no tests.", stringPtr(adapter.Job), nil)
+		return missingTestRecord(adapter.ID, adapter.Label, adapter.Platform, adapter.Producer, jobStatus, jobReason, true)
 	}
 	status := "passed"
 	var reason *string
 	if counts.failed > 0 {
 		status = "failed"
-		reason = stringPtr(fmt.Sprintf("%d end-to-end test(s) failed.", counts.failed))
-		builder.addDiagnostic("error", "e2e-tests-failed", "Playwright end-to-end tests reported failures.", stringPtr("e2e"), nil)
+		reason = stringPtr(fmt.Sprintf("%d %s test(s) failed.", counts.failed, adapter.Label))
+		builder.addDiagnostic("error", adapter.DiagnosticKey+"-tests-failed", adapter.Label+" reported failures.", stringPtr(adapter.Job), nil)
 	} else if jobStatus == "failure" {
 		status = "failed"
-		reason = stringPtr("End-to-end job failed despite all parsed tests passing")
+		reason = stringPtr(adapter.Label + " job failed despite all parsed tests passing")
 	} else if jobStatus != "success" && jobStatus != "unknown" {
 		status = jobStatus
 		reason = jobReason
 	}
-	return counts.record(id, label, platform, producer, status, reason)
+	return counts.record(adapter.ID, adapter.Label, adapter.Platform, adapter.Producer, status, reason)
 }
 
 func playwrightCounts(report *playwrightReport) testCounts {

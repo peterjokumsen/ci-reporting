@@ -1,10 +1,11 @@
-package dogfood
+package reporting
 
 import (
+	"os"
 	"strings"
 )
 
-type visualEvidence struct {
+type VisualEvidence struct {
 	Status     string           `json:"status"`
 	Scope      string           `json:"scope"`
 	Reason     *string          `json:"reason"`
@@ -65,7 +66,49 @@ func defaultVisual() Visual {
 	}
 }
 
+func (builder *dashboardBuilder) visualJob() string {
+	if builder.config.Visual != nil && builder.config.Visual.Job != "" {
+		return builder.config.Visual.Job
+	}
+	return "visual"
+}
+
+func (builder *dashboardBuilder) visualCheckID() string {
+	if builder.config.Visual != nil && builder.config.Visual.Job != "" {
+		return builder.config.Visual.Job
+	}
+	return "visual"
+}
+
+func (builder *dashboardBuilder) hasVisualEvidence() bool {
+	info, err := os.Stat(builder.evidence.file("visual-evidence.json"))
+	return err == nil && info.Mode().IsRegular()
+}
+
+func notConfiguredVisual() Visual {
+	reason := "Visual comparison is not configured."
+	comparisonReason := "Visual comparison is not configured."
+	return Visual{
+		Status: "not-applicable",
+		Scope:  "unknown",
+		Reason: stringPtr(reason),
+		Baseline: VisualBaseline{
+			Status: "unavailable",
+			Label:  "",
+			Reason: stringPtr(reason),
+		},
+		Capture: VisualCapture{Status: statusNotRun, Scope: "unknown", Complete: boolPtr(false)},
+		Comparison: VisualComparison{
+			Status: statusNotRun, Complete: boolPtr(false), Comparable: boolPtr(false),
+			Reason: &comparisonReason,
+		},
+	}
+}
+
 func (builder *dashboardBuilder) buildVisual() Visual {
+	if builder.config.Visual == nil && !builder.hasVisualEvidence() {
+		return notConfiguredVisual()
+	}
 	visual := defaultVisual()
 	evidence, evidenceFound := builder.loadVisualEvidence()
 	manifest, manifestFound := builder.loadVisualManifest()
@@ -85,11 +128,11 @@ func (builder *dashboardBuilder) buildVisual() Visual {
 	return visual
 }
 
-func (builder *dashboardBuilder) loadVisualEvidence() (visualEvidence, bool) {
-	var evidence visualEvidence
+func (builder *dashboardBuilder) loadVisualEvidence() (VisualEvidence, bool) {
+	var evidence VisualEvidence
 	found, err := readOptionalJSON(builder.evidence.file("visual-evidence.json"), &evidence)
 	if err != nil {
-		builder.addDiagnostic("warning", "invalid-visual-evidence", "Visual evidence JSON could not be parsed: "+err.Error(), stringPtr("e2e"), nil)
+		builder.addDiagnostic("warning", "invalid-visual-evidence", "Visual evidence JSON could not be parsed: "+err.Error(), stringPtr(builder.visualCheckID()), nil)
 	}
 	return evidence, found
 }
@@ -98,12 +141,12 @@ func (builder *dashboardBuilder) loadVisualManifest() (manifestDocument, bool) {
 	var manifest manifestDocument
 	found, err := readOptionalJSON(builder.manifest, &manifest)
 	if err != nil {
-		builder.addDiagnostic("warning", "invalid-visual-manifest", "Screenshot manifest could not be parsed: "+err.Error(), stringPtr("e2e"), nil)
+		builder.addDiagnostic("warning", "invalid-visual-manifest", "Screenshot manifest could not be parsed: "+err.Error(), stringPtr(builder.visualCheckID()), nil)
 	}
 	return manifest, found
 }
 
-func visualFromEvidence(evidence visualEvidence) Visual {
+func visualFromEvidence(evidence VisualEvidence) Visual {
 	return Visual{
 		Status:     evidence.Status,
 		Scope:      evidence.Scope,
@@ -130,7 +173,7 @@ func applyVisualCounts(visual *Visual, manifest manifestDocument) {
 
 func (builder *dashboardBuilder) visualWithoutEvidence() Visual {
 	visual := defaultVisual()
-	jobStatus, jobReason := builder.jobStatus("e2e")
+	jobStatus, jobReason := builder.jobStatus(builder.visualJob())
 	if jobStatus == "unknown" && strings.EqualFold(builder.evidence.Run.Conclusion, "cancelled") {
 		visual.Capture = VisualCapture{Status: statusNotRun, Scope: "full", Complete: boolPtr(false)}
 		visual.Reason = stringPtr("workflow run was cancelled before visual evidence completed")
@@ -300,7 +343,7 @@ func (builder *dashboardBuilder) diagnoseVisual(visual Visual) {
 		if visual.Baseline.Reason != nil {
 			message += " " + *visual.Baseline.Reason
 		}
-		builder.addDiagnostic(severity, code, message, stringPtr("e2e"), nil)
+		builder.addDiagnostic(severity, code, message, stringPtr(builder.visualCheckID()), nil)
 	}
 	captureStatus := visual.Capture.Status
 	if captureStatus != "succeeded" {
@@ -308,7 +351,7 @@ func (builder *dashboardBuilder) diagnoseVisual(visual Visual) {
 		if captureStatus == "failed" {
 			severity = "error"
 		}
-		builder.addDiagnostic(severity, "visual-capture-"+captureStatus, "Visual screenshot capture outcome is "+captureStatus+".", stringPtr("e2e"), nil)
+		builder.addDiagnostic(severity, "visual-capture-"+captureStatus, "Visual screenshot capture outcome is "+captureStatus+".", stringPtr(builder.visualCheckID()), nil)
 	}
 	if visual.Comparison.Status != "compared" {
 		severity := "warning"
@@ -319,6 +362,6 @@ func (builder *dashboardBuilder) diagnoseVisual(visual Visual) {
 		if visual.Comparison.Reason != nil {
 			message += " " + *visual.Comparison.Reason
 		}
-		builder.addDiagnostic(severity, "visual-comparison-"+visual.Comparison.Status, message, stringPtr("e2e"), nil)
+		builder.addDiagnostic(severity, "visual-comparison-"+visual.Comparison.Status, message, stringPtr(builder.visualCheckID()), nil)
 	}
 }

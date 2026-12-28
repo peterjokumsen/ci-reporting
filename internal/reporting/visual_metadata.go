@@ -1,4 +1,4 @@
-package dogfood
+package reporting
 
 import (
 	"encoding/json"
@@ -20,6 +20,7 @@ type VisualOptions struct {
 	ScreenshotsDir        string
 	ContextPath           string
 	JobsPath              string
+	CaptureJob            string
 	CaptureResult         string
 	CompareResult         string
 	MetadataOutputPath    string
@@ -29,8 +30,8 @@ type VisualOptions struct {
 // GenerateVisualMetadata derives truthful capture, baseline and comparison
 // provenance from evidence. It never converts a missing baseline or failed
 // comparison into a comparable success.
-func GenerateVisualMetadata(opts VisualOptions) (visualEvidence, screenshotreport.ReportMetadata, error) {
-	var evidence visualEvidence
+func GenerateVisualMetadata(opts VisualOptions) (VisualEvidence, screenshotreport.ReportMetadata, error) {
+	var evidence VisualEvidence
 	var metadata screenshotreport.ReportMetadata
 	context, err := loadOptionalContext(opts.ContextPath)
 	if err != nil {
@@ -58,7 +59,7 @@ func GenerateVisualMetadata(opts VisualOptions) (visualEvidence, screenshotrepor
 	if overallReason == nil {
 		overallReason = captureDetail
 	}
-	evidence = visualEvidence{
+	evidence = VisualEvidence{
 		Status: overallStatus,
 		Scope:  "full",
 		Reason: overallReason,
@@ -192,15 +193,19 @@ func resolveCaptureResult(opts VisualOptions, context Context) (string, string, 
 	if !found {
 		return "unknown", "jobs evidence unavailable", nil
 	}
+	captureJob := strings.TrimSpace(opts.CaptureJob)
+	if captureJob == "" {
+		captureJob = "e2e"
+	}
 	for _, job := range document.Jobs {
-		if job.Name == "e2e" {
+		if job.Name == captureJob {
 			if !strings.EqualFold(job.Status, "completed") {
-				return "unknown", "e2e job not completed", nil
+				return "unknown", captureJob + " job not completed", nil
 			}
-			return strings.ToLower(strings.TrimSpace(job.Conclusion)), "e2e job conclusion: " + job.Conclusion, nil
+			return strings.ToLower(strings.TrimSpace(job.Conclusion)), captureJob + " job conclusion: " + job.Conclusion, nil
 		}
 	}
-	return "unknown", "e2e job record missing", nil
+	return "unknown", captureJob + " job record missing", nil
 }
 
 func inspectScreenshots(dir string, expected []screenshotreport.ExpectedScenario) (int, []string) {
@@ -239,13 +244,13 @@ func resolveCapture(result, reason string, expectedAvailable bool, expectedCount
 	case "success", "succeeded":
 		return resolveSuccessfulCapture(expectedAvailable, expectedCount, actualCount, missing)
 	case "failure", "failed", "timed_out", "startup_failure":
-		detail := nonEmptyReason(reason, "e2e capture job failed")
+		detail := nonEmptyReason(reason, "screenshot capture job failed")
 		return "failed", boolPtr(false), &detail
 	case "skipped":
-		detail := nonEmptyReason(reason, "e2e capture job was skipped")
+		detail := nonEmptyReason(reason, "screenshot capture job was skipped")
 		return statusNotRun, boolPtr(false), &detail
 	case "cancelled":
-		detail := nonEmptyReason(reason, "e2e capture job was cancelled")
+		detail := nonEmptyReason(reason, "screenshot capture job was cancelled")
 		return statusNotRun, boolPtr(false), &detail
 	default:
 		detail := nonEmptyReason(reason, "screenshot capture outcome is unknown")
