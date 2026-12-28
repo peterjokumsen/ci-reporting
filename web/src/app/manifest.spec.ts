@@ -158,6 +158,36 @@ describe('validateManifest', () => {
     }
   });
 
+  it('rejects encoded directory traversal in every image asset path', () => {
+    const encodedTraversalPaths = [
+      'images/current/%2e%2e/secret.png',
+      'images/current/%2E%2E/%2E%2E/secret.png',
+      'images/current/..%2fsecret.png',
+      'images/current/%2e%2e%2fsecret.png',
+      'images/current/..%5csecret.png',
+      'images/current/%2fsecret.png',
+      'images/current/%252e%252e%252fsecret.png',
+      'images/current/%zz.png',
+    ];
+    for (const field of ['current', 'previous', 'diff'] as const) {
+      for (const path of encodedTraversalPaths) {
+        const value = makeManifest([
+          makeEntry({
+            images: {
+              ...makeEntry().images,
+              [field]: path,
+            },
+          }),
+        ]);
+        const result = validateManifest(value);
+        expect(result.valid, `${field} ${path}`).toBe(false);
+        expect(result.errors.join(' '), `${field} ${path}`).toContain(
+          'must be a relative path inside the report',
+        );
+      }
+    }
+  });
+
   it('accepts optional provenance metadata and rejects invalid metadata', () => {
     const withMetadata = {
       ...makeManifest([makeEntry()]),

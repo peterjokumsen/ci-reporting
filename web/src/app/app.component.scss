@@ -4,6 +4,15 @@
   padding: var(--report-space-6) var(--report-space-4) var(--report-space-7);
 }
 
+.error-message {
+  border-color: var(--report-danger);
+}
+
+.error-message h2,
+.report-empty h2 {
+  margin-top: 0;
+}
+
 @media (max-width: 760px) {
   .report-shell {
     padding: var(--report-space-4) var(--report-space-3) var(--report-space-6);
