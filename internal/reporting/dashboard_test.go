@@ -481,15 +481,33 @@ func TestGenerateDashboardGateMismatchAndFailureInference(t *testing.T) {
 		"id": 502, "run_attempt": 1, "status": "completed", "conclusion": "failure", "head_sha": strings.Repeat("e", 40),
 	})
 	writeFixtureJSON(t, filepath.Join(lone.dir, "jobs.json"), map[string]any{"jobs": []any{}})
+	for name, detailsURL := range map[string]string{
+		"missing details":      "",
+		"another workflow run": "https://github.com/peterjokumsen/ci-reporting/actions/runs/999/job/1",
+	} {
+		t.Run("loose check "+name+" is not authoritative", func(t *testing.T) {
+			writeFixtureJSON(t, filepath.Join(lone.dir, "checks.json"), map[string]any{"check_runs": []any{
+				map[string]any{"name": "ci-success", "status": "completed", "conclusion": "failure", "head_sha": strings.Repeat("e", 40), "details_url": detailsURL},
+			}})
+			inferred, err := generateRichDashboard(t, DashboardOptions{EvidenceDir: lone.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if inferred.Gate.Status != "failure" || inferred.Gate.Authoritative {
+				t.Fatalf("unattributed loose check must be ignored: %+v", inferred.Gate)
+			}
+		})
+	}
+
 	writeFixtureJSON(t, filepath.Join(lone.dir, "checks.json"), map[string]any{"check_runs": []any{
-		map[string]any{"name": "ci-success", "status": "completed", "conclusion": "failure", "head_sha": strings.Repeat("e", 40)},
+		map[string]any{"name": "ci-success", "status": "completed", "conclusion": "failure", "head_sha": strings.Repeat("e", 40), "details_url": "https://github.com/peterjokumsen/ci-reporting/actions/runs/502/job/1"},
 	}})
 	inferred, err := generateRichDashboard(t, DashboardOptions{EvidenceDir: lone.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if inferred.Gate.Status != "failure" || !inferred.Gate.Authoritative {
-		t.Fatalf("loose check fallback failed: %+v", inferred.Gate)
+		t.Fatalf("same-run loose check fallback failed: %+v", inferred.Gate)
 	}
 }
 

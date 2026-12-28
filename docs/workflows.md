@@ -175,7 +175,7 @@ latest or silent source fallback.
 | Input | Required | Default | Description |
 |---|---|---|---|
 | `run_id` | no | workflow_run run | Explicit validated source run ID for manual replay; defaults to the triggering `workflow_run` run. |
-| `run_attempt` | no | workflow_run attempt / latest | Exact source attempt; defaults to the triggering attempt (or latest attempt for explicit `run_id` replay). |
+| `run_attempt` | no | workflow_run attempt / latest | Exact source attempt; defaults to the triggering attempt, or the latest attempt resolved once and pinned for both config-artifact resolution and evidence collection during explicit `run_id` replay. |
 | `ci_report_version` | no | workflow reference tag | Optional redundant exact ci-reporting release tag; must match the exact tag derived from `job.workflow_ref`. |
 | `report_config` | no | `{}` | Optional JSON config enabling artifact mappings, adapters, visual comparison, links and extension fields. |
 | `report_config_artifact_name` | no | `''` | Optional source-run artifact containing exactly one JSON config object file (validated as untrusted data). Cannot be combined with `report_config`. |

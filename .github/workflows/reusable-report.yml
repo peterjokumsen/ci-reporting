@@ -315,6 +315,8 @@ jobs:
         id: source-run
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
           INPUT_RUN_ID: ${{ inputs.run_id }}
           INPUT_RUN_ATTEMPT: ${{ inputs.run_attempt }}
           WF_RUN_ID: ${{ github.event.workflow_run.id }}
@@ -339,7 +341,19 @@ jobs:
             echo "Source run id is invalid: ${run_id}." >&2
             exit 1
           fi
-          if [[ -n "$attempt" && ! "$attempt" =~ ^[1-9][0-9]*$ ]]; then
+          if [[ -z "$attempt" ]]; then
+            if [[ -z "${GH_TOKEN:-}" || -z "${GITHUB_REPOSITORY:-}" ]]; then
+              echo "Resolving the latest source run attempt requires repository and token context." >&2
+              exit 1
+            fi
+            run_metadata="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}")"
+            if ! jq -e --argjson id "$run_id" '.id == $id and (.run_attempt | type == "number") and .run_attempt >= 1' <<<"$run_metadata" >/dev/null; then
+              echo "Source run ${run_id} metadata does not match the requested run or has an invalid attempt." >&2
+              exit 1
+            fi
+            attempt="$(jq -r '.run_attempt' <<<"$run_metadata")"
+          fi
+          if [[ ! "$attempt" =~ ^[1-9][0-9]*$ ]]; then
             echo "Source run attempt is invalid: ${attempt}." >&2
             exit 1
           fi
