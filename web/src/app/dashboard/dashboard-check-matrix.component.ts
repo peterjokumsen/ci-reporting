@@ -2,15 +2,6 @@ import { ChangeDetectionStrategy, Component, computed, input } from '@angular/co
 import { formatDuration, safeHttpUrl, statusClass, statusLabel } from './dashboard-format';
 import type { DashboardCheck, DashboardGateResult, DashboardReport } from './dashboard-report';
 
-const JOB_NAME_HINTS: Record<string, string[]> = {
-  preflight: ['Validate Nx affected dependencies', 'preflight'],
-  validate: ['Validate workspace', 'Validate Nx workspace', 'validate'],
-  'web-e2e': ['E2E (web)', 'web-e2e'],
-  'bff-e2e': ['E2E (BFF)', 'bff-e2e'],
-  sonar: ['SonarCloud analysis', 'sonar'],
-  required: ['Required', 'required'],
-};
-
 @Component({
   selector: 'ci-dashboard-check-matrix',
   standalone: true,
@@ -38,12 +29,17 @@ export class DashboardCheckMatrixComponent {
   readonly statusClass = statusClass;
 
   jobUrl(job: string): string | null {
-    const hints = JOB_NAME_HINTS[job] ?? [job];
-    const match = this.report().links.find(
-      (link) =>
-        link.kind === 'job' &&
-        hints.some((hint) => link.label.toLowerCase().includes(hint.toLowerCase())),
-    );
+    const normalized = job.trim().toLowerCase();
+    if (!normalized) return null;
+    const match = this.report().links.find((link) => {
+      if (link.kind !== 'job') return false;
+      const label = link.label.trim().toLowerCase();
+      return (
+        label === normalized ||
+        label.split(/\s+/).includes(normalized) ||
+        label.includes(normalized)
+      );
+    });
     return safeHttpUrl(match?.url);
   }
 

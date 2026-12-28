@@ -10,6 +10,7 @@ import {
 import { AppShellComponent, type DashboardSection } from './app-shell.component';
 import { ComparisonViewerComponent } from './comparison-viewer.component';
 import { DashboardDataService } from './dashboard/dashboard-data.service';
+import { DashboardOverviewComponent } from './dashboard/dashboard-overview.component';
 import { resolveExpectedCoverage } from './expected-coverage';
 import { isMatrixSuitable } from './report-matrix';
 import { ReportFilterToolbarComponent } from './report-filter-toolbar.component';
@@ -29,6 +30,7 @@ import type { ViewerMode } from './report-url';
   imports: [
     AppShellComponent,
     ComparisonViewerComponent,
+    DashboardOverviewComponent,
     ReportFilterToolbarComponent,
     ReportGalleryComponent,
     ReportHeaderComponent,
@@ -49,7 +51,15 @@ export class AppComponent implements OnInit, OnDestroy {
   readonly dashboardState = signal<'loading' | 'loaded' | 'missing' | 'error'>('loading');
   readonly dashboardError = signal<string | null>(null);
 
-  readonly activeSection = signal<DashboardSection>('screenshots');
+  readonly selectedSection = signal<DashboardSection | null>(null);
+  readonly activeSection = computed<DashboardSection>(() => {
+    const selected = this.selectedSection();
+    if (selected) return selected;
+    if (this.dashboardState() === 'loaded') return 'overview';
+    if (this.dashboardState() === 'loading') return 'screenshots';
+    if (this.manifest() || this.state.error() || this.loading()) return 'screenshots';
+    return 'overview';
+  });
   readonly manifest = this.state.manifest;
   readonly summary = this.state.summary;
   readonly overview = this.state.overview;
@@ -66,6 +76,7 @@ export class AppComponent implements OnInit, OnDestroy {
   readonly themePreference = this.theme.preference;
   readonly resolvedReportTheme = this.theme.resolvedTheme;
   readonly matrixAvailable = computed(() => isMatrixSuitable(this.manifest()));
+  readonly showShellThemeControl = computed(() => this.activeSection() !== 'screenshots');
   readonly coverage = computed(() => {
     const current = this.manifest();
     return current ? resolveExpectedCoverage(current) : [];
@@ -106,7 +117,7 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   selectSection(section: DashboardSection): void {
-    this.activeSection.set(section);
+    this.selectedSection.set(section);
   }
 
   setThemePreference(preference: ReportThemePreference): void {
