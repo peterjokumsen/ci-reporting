@@ -1003,7 +1003,8 @@ describe('AppComponent viewer', () => {
     fixture.detectChanges();
     expect(fixture.componentInstance.reportView()).toBe('changes');
     expect(fixture.componentInstance.filters().devices).toEqual(['desktop-chrome']);
-    expect(element.textContent).toContain('Showing 2 of 4 screenshots');
+    expect(element.textContent).toContain('Showing 1 changed/new/removed of 2 matching screenshots');
+    expect(element.textContent).toContain('1 unchanged hidden in Changes view');
     expect(element.querySelectorAll('.entry-card')).toHaveLength(1);
     expect(element.querySelector('.entry-card')?.getAttribute('data-status')).toBe('changed');
     const deviceCheckbox = element.querySelector<HTMLInputElement>(
@@ -1252,7 +1253,8 @@ describe('AppComponent viewer', () => {
     element.querySelector<HTMLButtonElement>('[data-testid="view-changes"]')!.click();
     fixture.detectChanges();
     expect(element.querySelectorAll('.entry-card')).toHaveLength(3);
-    expect(element.textContent).toContain('Showing 4 of 4 screenshots');
+    expect(element.textContent).toContain('Showing 3 changed/new/removed of 4 matching screenshots');
+    expect(element.textContent).toContain('1 unchanged hidden in Changes view');
     const unchangedToggle = element.querySelector<HTMLButtonElement>(
       '[data-testid="unchanged-toggle"]',
     )!;
@@ -1262,6 +1264,7 @@ describe('AppComponent viewer', () => {
     fixture.detectChanges();
     expect(unchangedToggle.getAttribute('aria-expanded')).toBe('true');
     expect(element.querySelectorAll('.entry-card')).toHaveLength(4);
+    expect(element.textContent).toContain('Showing 4 of 4 screenshots');
 
     element.querySelector<HTMLButtonElement>('[data-testid="view-gallery"]')!.click();
     fixture.detectChanges();

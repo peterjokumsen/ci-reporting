@@ -208,7 +208,9 @@ describe('Dashboard section capability states', () => {
     const element = fixture.nativeElement as HTMLElement;
     expect(element.textContent).toContain('Full-scope validation fallback (repository-ci)');
     expect(element.textContent).toContain('Affected-task status');
-    expect(element.textContent).toContain('Unknown — task metadata unavailable or incomplete');
+    expect(element.textContent).toContain(
+      'N/A — affected-project scope is explicitly not applicable',
+    );
     expect(element.textContent).not.toContain('No affected tasks');
   });
 });

@@ -69,6 +69,13 @@
       <ci-report-filter-toolbar
         [entriesCount]="state.entries().length"
         [displayedCount]="state.displayedCount()"
+        [visibleCount]="state.viewEntries().length"
+        [hiddenUnchangedCount]="
+          reportView() === 'changes' && !state.showUnchangedInChanges()
+            ? state.unchangedEntries().length
+            : 0
+        "
+        [changeCount]="state.changeEntries().length"
         [options]="state.options()"
         [filters]="filters()"
         [appCounts]="state.appCounts()"

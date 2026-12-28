@@ -102,6 +102,11 @@ describe('ComparisonViewerComponent', () => {
       ).toBe(true);
     }
     expect(dialog.textContent).toContain('1 / 2');
+    expect(
+      Array.from(dialog.querySelectorAll('.viewer-figure figcaption')).map((caption) =>
+        caption.textContent?.trim(),
+      ),
+    ).toEqual(['Baseline', 'Current']);
 
     const modes: ViewerMode[] = [];
     const steps: number[] = [];
@@ -114,6 +119,14 @@ describe('ComparisonViewerComponent', () => {
 
     clickButton(dialog, 'Overlay slider');
     expect(modes).toEqual(['overlay']);
+    fixture.componentRef.setInput('mode', 'overlay');
+    fixture.detectChanges();
+    expect(dialog.querySelector('.viewer-figure figcaption')?.textContent).toContain(
+      'Overlay — Baseline / Current',
+    );
+    expect(dialog.querySelectorAll('input[type="range"]')).toHaveLength(1);
+    fixture.componentRef.setInput('mode', 'side-by-side');
+    fixture.detectChanges();
     clickButton(dialog, 'Next');
     clickButton(dialog, 'Previous');
     expect(steps).toEqual([1, -1]);

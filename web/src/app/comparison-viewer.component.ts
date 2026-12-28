@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -30,10 +31,18 @@ import {
   type ImageKind,
 } from './report-viewer';
 
+export interface SingleImageView {
+  caption: string;
+  src: string | undefined;
+  alt: string;
+  fallback: string;
+  kind: ImageKind;
+}
+
 @Component({
   selector: 'ci-comparison-viewer',
   standalone: true,
-  imports: [MutableLinkNoticeComponent],
+  imports: [MutableLinkNoticeComponent, NgTemplateOutlet],
   templateUrl: './comparison-viewer.component.html',
   styleUrl: './comparison-viewer.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -221,6 +230,49 @@ export class ComparisonViewerComponent implements OnDestroy {
 
   isImageFailed(entry: ScreenshotManifestEntry, kind: ImageKind): boolean {
     return this.failedImages().has(imageKey(entry, kind));
+  }
+
+  singleImageMode(entry: ScreenshotManifestEntry): SingleImageView | null {
+    const mode = this.effectiveViewerMode(entry);
+    const state = `${entry.app} ${entry.state}`;
+    switch (mode) {
+      case 'diff':
+        return {
+          caption: 'Pixel diff',
+          src: entry.images.diff,
+          alt: `Pixel diff of ${state}`,
+          fallback: 'Pixel-diff image unavailable',
+          kind: 'diff',
+        };
+      case 'current':
+        return {
+          caption: 'Current',
+          src: entry.images.current,
+          alt: `Current screenshot of ${state}`,
+          fallback: 'Current image unavailable',
+          kind: 'current',
+        };
+      case 'baseline':
+        return {
+          caption: 'Baseline',
+          src: entry.images.previous,
+          alt: `Baseline screenshot of ${state}`,
+          fallback: 'Baseline image unavailable',
+          kind: 'previous',
+        };
+      case 'blink': {
+        const showCurrent = this.blinkShowCurrent();
+        return {
+          caption: 'Blink — Baseline / Current',
+          src: showCurrent ? entry.images.current : entry.images.previous,
+          alt: `${showCurrent ? 'Current' : 'Baseline'} blink screenshot of ${state}`,
+          fallback: 'Blink image unavailable',
+          kind: showCurrent ? 'current' : 'previous',
+        };
+      }
+      default:
+        return null;
+    }
   }
 
   effectiveViewerMode(entry: ScreenshotManifestEntry): ViewerMode {
