@@ -427,6 +427,78 @@ func itoa(value int) string {
 	return string(data)
 }
 
+func TestReusableReportSourceRunIdentityStepBehavior(t *testing.T) {
+	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
+	script := extractWorkflowStepScript(t, workflow, "Resolve source run identity")
+	run := func(t *testing.T, env map[string]string, runMetadata string) (map[string]string, string, error) {
+		dir := t.TempDir()
+		bin := filepath.Join(dir, "bin")
+		if err := os.MkdirAll(bin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		callLog := filepath.Join(dir, "gh.log")
+		fakeGh := `#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >> "$CALL_LOG"
+printf '%s\n' '` + runMetadata + `'
+`
+		if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(fakeGh), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		base := map[string]string{
+			"GH_TOKEN":          "token",
+			"GITHUB_REPOSITORY": "acme/widgets",
+			"INPUT_RUN_ID":      "",
+			"INPUT_RUN_ATTEMPT": "",
+			"WF_RUN_ID":         "",
+			"WF_RUN_ATTEMPT":    "",
+			"CALL_LOG":          callLog,
+			"PATH":              bin + string(os.PathListSeparator) + os.Getenv("PATH"),
+		}
+		for key, value := range env {
+			base[key] = value
+		}
+		outputs, output, err := runWorkflowStep(t, script, dir, base)
+		calls, _ := os.ReadFile(callLog)
+		return outputs, output + string(calls), err
+	}
+
+	outputs, output, err := run(t, map[string]string{"INPUT_RUN_ID": "900"}, `{"id":900,"run_attempt":3}`)
+	if err != nil {
+		t.Fatalf("manual replay attempt resolution failed: %v\n%s", err, output)
+	}
+	if outputs["run_id"] != "900" || outputs["run_attempt"] != "3" || outputs["from_workflow_run"] != "false" {
+		t.Fatalf("manual replay outputs = %v", outputs)
+	}
+	if !strings.Contains(output, "repos/acme/widgets/actions/runs/900") {
+		t.Fatalf("manual replay did not resolve latest attempt from API: %s", output)
+	}
+
+	outputs, output, err = run(t, map[string]string{"WF_RUN_ID": "800", "WF_RUN_ATTEMPT": "2"}, `{}`)
+	if err != nil || outputs["run_attempt"] != "2" || outputs["from_workflow_run"] != "true" {
+		t.Fatalf("workflow_run identity failed: %v %v\n%s", err, outputs, output)
+	}
+	if strings.Contains(output, "actions/runs") {
+		t.Fatalf("workflow_run attempt should not query run API: %s", output)
+	}
+
+	if _, output, err := run(t, map[string]string{"INPUT_RUN_ID": "900"}, `{"id":901,"run_attempt":3}`); err == nil {
+		t.Fatalf("mismatched run metadata should fail:\n%s", output)
+	}
+	if _, output, err := run(t, map[string]string{"INPUT_RUN_ID": "900"}, `{"id":900,"run_attempt":0}`); err == nil {
+		t.Fatalf("invalid resolved attempt should fail:\n%s", output)
+	}
+	if _, output, err := run(t, map[string]string{"GH_TOKEN": "", "INPUT_RUN_ID": "900"}, `{"id":900,"run_attempt":3}`); err == nil {
+		t.Fatalf("manual replay without token context should fail:\n%s", output)
+	}
+
+	raw := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
+	requireText(t, "reusable-report.yml", raw,
+		"SOURCE_RUN_ATTEMPT: ${{ steps.source-run.outputs.run_attempt }}",
+		"RUN_ATTEMPT: ${{ steps.source-run.outputs.run_attempt }}",
+	)
+}
+
 func TestReusableReportToolingStepBehavior(t *testing.T) {
 	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
 	script := extractWorkflowStepScript(t, workflow, "Resolve config artifact and install verified tooling")
