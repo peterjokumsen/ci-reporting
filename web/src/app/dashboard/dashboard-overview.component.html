@@ -4,17 +4,12 @@
   aria-labelledby="dashboard-overview-title"
 >
   <h2 id="dashboard-overview-title">Overview — {{ statusLabel(report().gate.status) }}</h2>
-  <output class="overview-status">
-    <span [class]="'dashboard-pill ' + statusClass(report().status)">
-      {{ statusLabel(report().status) }}
-    </span>
-    <span [class]="'dashboard-pill ' + statusClass(report().gate.status)">
-      Required gate: {{ statusLabel(report().gate.status) }}
-    </span>
-    <span class="dashboard-muted">
-      Reporting {{ report().reportingStatus }} · generated {{ report().generatedAt }}
-    </span>
-  </output>
+  <ci-dashboard-summary
+    [report]="report()"
+    [screenshotsAvailable]="screenshotsAvailable()"
+    (openQuality)="openQuality.emit()"
+    (openScreenshots)="openScreenshots.emit()"
+  />
 
   @if (report().gate.status === 'cancelled' || report().status === 'cancelled') {
     <div class="dashboard-notice is-failure" role="alert">

@@ -165,7 +165,12 @@
     } @else if (dashboardReport(); as report) {
       @switch (activeSection()) {
         @case ('overview') {
-          <ci-dashboard-overview [report]="report" />
+          <ci-dashboard-overview
+            [report]="report"
+            [screenshotsAvailable]="!!manifest()"
+            (openQuality)="selectSection('quality')"
+            (openScreenshots)="openScreenshotChanges()"
+          />
         }
         @case ('affected') {
           @if (sectionApplicable('affected')) {

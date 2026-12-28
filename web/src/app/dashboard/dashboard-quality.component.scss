@@ -23,3 +23,9 @@ h4 {
 .coverage-group p {
   margin: var(--report-space-2) 0;
 }
+
+.coverage-meters {
+  display: grid;
+  gap: var(--report-space-3);
+  margin: var(--report-space-2) 0;
+}

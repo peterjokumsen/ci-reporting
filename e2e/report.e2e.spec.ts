@@ -621,6 +621,21 @@ test('renders the assembled production report and shares theme storage with the 
   await expect(page.locator('h1')).toContainText('example-org/example-app');
   await expect(page).toHaveTitle(/Overview · example-org\/example-app/);
   await expect(page.locator('body')).toContainText('Consumer build and tests');
+  await expect(page.locator('[data-testid="summary-gate"]')).toContainText('required passed');
+  await expect(page.locator('[data-testid="summary-tests"]')).toContainText(
+    '24 of 24 tests passed',
+  );
+  await expect(page.locator('[data-testid="summary-visual"]')).toContainText('0 changed');
+  await expect(
+    page.locator('[data-testid="summary-coverage"] [role="progressbar"]').first(),
+  ).toHaveAttribute('aria-valuenow', '86.5');
+  await page
+    .locator('.summary-actions button', { hasText: 'Screenshot changes' })
+    .click();
+  await page.waitForSelector('[data-testid="filter-toolbar"]');
+  await expect(page.locator('[data-testid="view-changes"]')).toHaveAttribute('aria-pressed', 'true');
+  await page.goto(`${baseUrl}/pr/42/`);
+  await page.waitForSelector('#dashboard-overview-title');
   await page.locator('[data-testid="nav-screenshots"]').click();
   await page.waitForSelector('.matrix-table');
   await expect(page.locator('#screenshots-section-title')).toContainText('Screenshots');
@@ -799,6 +814,13 @@ test('hides non-applicable sections, keeps Nx and zero-task evidence, and preser
   await expect(page.locator('[data-testid="nav-affected"]')).toHaveCount(0);
   await expect(page.locator('#dashboard-overview-title')).toContainText('failure');
   await expect(page.locator('body')).toContainText('unit-tests');
+  await expect(page.locator('[data-testid="summary-gate"]')).toContainText('failure');
+  await expect(page.locator('[data-testid="summary-gate"]')).toContainText(
+    '0 of 1 required passed',
+  );
+  await expect(page.locator('[data-testid="summary-tests"]')).toContainText('No test records');
+  await expect(page.locator('[data-testid="summary-visual"]')).not.toContainText('0 changed');
+  await expect(page.locator('[data-testid="summary-coverage"]')).toContainText('No coverage groups');
 
   await page.goto(`${baseUrl}/nightly/?section=nx&view=matrix`);
   await page.waitForSelector('#dashboard-overview-title');

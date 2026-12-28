@@ -334,10 +334,10 @@ export class ReportStateService {
     }
   }
 
-  updateView(value: string): void {
+  updateView(value: string, mode: 'push' | 'replace' = 'push'): void {
     if (!(REPORT_VIEWS as readonly string[]).includes(value)) return;
     this.reportView.set(value as ReportView);
-    this.syncUrl('push');
+    this.syncUrl(mode);
   }
 
   viewLabel(view: ReportView): string {

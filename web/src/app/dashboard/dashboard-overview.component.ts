@@ -1,5 +1,6 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { DashboardCheckMatrixComponent } from './dashboard-check-matrix.component';
+import { DashboardSummaryComponent } from './dashboard-summary.component';
 import {
   formatDuration,
   isFailureStatus,
@@ -13,13 +14,17 @@ import type { DashboardCheck, DashboardReport } from './dashboard-report';
 @Component({
   selector: 'ci-dashboard-overview',
   standalone: true,
-  imports: [DashboardCheckMatrixComponent],
+  imports: [DashboardCheckMatrixComponent, DashboardSummaryComponent],
   templateUrl: './dashboard-overview.component.html',
   styleUrl: './dashboard-overview.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class DashboardOverviewComponent {
   readonly report = input.required<DashboardReport>();
+  readonly screenshotsAvailable = input(false);
+
+  readonly openQuality = output<void>();
+  readonly openScreenshots = output<void>();
 
   readonly failedChecks = computed<DashboardCheck[]>(() =>
     this.report().checks.filter((check) => check.required && isFailureStatus(check.status)),

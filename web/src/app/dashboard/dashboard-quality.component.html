@@ -97,12 +97,28 @@
           </span>
         </h4>
         @if (group.totals; as totals) {
-          <p>
-            Lines {{ formatPercent(totals.linePercent) }} ({{ formatCount(totals.linesCovered) }} /
-            {{ formatCount(totals.linesTotal) }}) · branches
-            {{ formatPercent(totals.branchPercent) }} ({{ formatCount(totals.branchesCovered) }} /
-            {{ formatCount(totals.branchesTotal) }})
-          </p>
+          <div class="coverage-meters">
+            <ci-dashboard-coverage-meter
+              label="Line coverage"
+              [percent]="totals.linePercent"
+              [detail]="
+                formatCount(totals.linesCovered) +
+                ' / ' +
+                formatCount(totals.linesTotal) +
+                ' lines covered'
+              "
+            />
+            <ci-dashboard-coverage-meter
+              label="Branch coverage"
+              [percent]="totals.branchPercent"
+              [detail]="
+                formatCount(totals.branchesCovered) +
+                ' / ' +
+                formatCount(totals.branchesTotal) +
+                ' branches covered'
+              "
+            />
+          </div>
         } @else {
           <p>Totals unavailable for this group.</p>
         }

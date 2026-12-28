@@ -101,7 +101,9 @@ describe('DashboardQualityComponent', () => {
     expect(element.textContent).toContain('199');
     expect(element.textContent).toContain('consumer-dashboard');
     expect(element.textContent).toContain('not-collected');
-    expect(element.textContent).toContain('Lines 45.12%');
+    expect(element.textContent).toContain('Line coverage');
+    expect(element.textContent).toContain('45.12%');
+    expect(element.textContent).toContain('8,043 / 17,827 lines covered');
     expect(element.textContent).toContain('OK');
     expect(element.textContent).toContain(GREEN_DASHBOARD_FIXTURE.sonar.analysisId);
     expect(element.textContent).toContain('38 changed');
