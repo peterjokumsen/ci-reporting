@@ -367,26 +367,49 @@ func (builder *dashboardBuilder) buildChecks() []Check {
 	return checks
 }
 
-func (builder *dashboardBuilder) runProvenance() Run {
+func (builder *dashboardBuilder) runProvenance() DashboardRun {
 	run := builder.evidence.Run
-	if run.Name == "" {
-		run.Name = "ci"
+	workflow := strings.TrimSpace(run.Name)
+	if workflow == "" {
+		workflow = "ci"
 	}
-	if run.DisplayTitle == "" {
-		run.DisplayTitle = run.Name
+	title := strings.TrimSpace(run.DisplayTitle)
+	if title == "" {
+		title = workflow
 	}
-	return Run{
-		ID:           run.ID,
-		Attempt:      run.Attempt,
-		URL:          run.URL,
-		Event:        run.Event,
-		Name:         run.Name,
-		DisplayTitle: run.DisplayTitle,
-		Status:       run.Status,
-		Conclusion:   run.Conclusion,
-		HeadSHA:      run.HeadSHA,
-		HeadBranch:   run.HeadBranch,
+	event := strings.TrimSpace(run.Event)
+	if event == "" {
+		event = "unknown"
 	}
+	status := strings.TrimSpace(run.Status)
+	if status == "" {
+		status = "unknown"
+	}
+	return DashboardRun{
+		ID:             run.ID,
+		Attempt:        run.Attempt,
+		URL:            run.URL,
+		Event:          event,
+		Workflow:       workflow,
+		Status:         status,
+		Conclusion:     run.Conclusion,
+		Title:          title,
+		ElapsedSeconds: runElapsedSeconds(run),
+	}
+}
+
+func runElapsedSeconds(run Run) *float64 {
+	started, ok := parseTime(run.RunStartedAt)
+	if !ok {
+		started, ok = parseTime(run.CreatedAt)
+	}
+	updated, okUpdated := parseTime(run.UpdatedAt)
+	if !ok || !okUpdated || updated.Before(started) {
+		return nil
+	}
+	elapsed := updated.Sub(started).Seconds()
+	rounded := float64(int64(elapsed*10+0.5)) / 10
+	return &rounded
 }
 
 func (builder *dashboardBuilder) candidate() Candidate {
@@ -469,16 +492,7 @@ func notApplicableScopeSide(base, head, reason string) ScopeSide {
 func (builder *dashboardBuilder) buildTimings() Timings {
 	run := builder.evidence.Run
 	timings := Timings{Status: "unavailable", Reason: stringPtr("job timing evidence unavailable"), Jobs: []TimingJob{}}
-	started, hasStart := parseTime(run.RunStartedAt)
-	if !hasStart {
-		started, hasStart = parseTime(run.CreatedAt)
-	}
-	updated, hasUpdated := parseTime(run.UpdatedAt)
-	if hasStart && hasUpdated && !updated.Before(started) {
-		elapsed := updated.Sub(started).Seconds()
-		rounded := float64(int64(elapsed*10+0.5)) / 10
-		timings.ElapsedSeconds = &rounded
-	}
+	timings.ElapsedSeconds = runElapsedSeconds(run)
 	total := 0.0
 	haveDuration := false
 	for _, job := range builder.evidence.Jobs {

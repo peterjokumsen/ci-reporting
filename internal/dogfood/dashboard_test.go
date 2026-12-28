@@ -169,11 +169,14 @@ func TestGenerateDashboardFromRealEvidence(t *testing.T) {
 	if report.NoAffected != nil {
 		t.Fatal("noAffected must remain null without Nx data")
 	}
-	if report.Run.ID != 500 || report.Run.Attempt != 1 || report.Run.Event != "pull_request" || report.Run.Name != "ci" {
+	if report.Run.ID != 500 || report.Run.Attempt != 1 || report.Run.Event != "pull_request" || report.Run.Workflow != "ci" || report.Run.Title != "feat: dogfood" {
 		t.Fatalf("run = %+v", report.Run)
 	}
-	if report.Run.HeadSHA != strings.Repeat("a", 40) || report.Run.HeadBranch != "feat/59-dogfood" {
-		t.Fatalf("run identity fields missing: %+v", report.Run)
+	if report.Run.URL != "https://github.com/peterjokumsen/ci-reporting/actions/runs/500" || report.Run.ElapsedSeconds == nil || *report.Run.ElapsedSeconds != 200 {
+		t.Fatalf("run timing/url fields invalid: %+v", report.Run)
+	}
+	if report.Candidate.SHA != strings.Repeat("a", 40) || report.Candidate.Ref != "feat/59-dogfood" {
+		t.Fatalf("candidate identity fields missing: %+v", report.Candidate)
 	}
 	if report.Candidate.PullRequest == nil || *report.Candidate.PullRequest != 61 || report.Candidate.BaseRef != "main" || report.Candidate.BaseSHA != strings.Repeat("b", 40) {
 		t.Fatalf("candidate = %+v", report.Candidate)
@@ -245,6 +248,40 @@ func TestGenerateDashboardFromRealEvidence(t *testing.T) {
 	for _, key := range []string{"schemaVersion", "kind", "generatedAt", "repository", "status", "reportingStatus", "noAffected", "run", "candidate", "scope", "gate", "checks", "nx", "tests", "coverage", "sonar", "visual", "timings", "diagnostics", "links", "producers"} {
 		if _, ok := persisted[key]; !ok {
 			t.Errorf("dashboard.json missing %s", key)
+		}
+	}
+	requireJSONKeys(t, persisted, "run", "id", "attempt", "url", "event", "workflow", "status", "conclusion", "title", "elapsedSeconds")
+	runObject := objectAt(t, persisted, "run")
+	if _, exists := runObject["run_attempt"]; exists {
+		t.Fatal("dashboard run must use attempt, not raw run_attempt")
+	}
+	if _, exists := runObject["html_url"]; exists {
+		t.Fatal("dashboard run must use url, not raw html_url")
+	}
+	requireJSONKeys(t, persisted, "candidate", "sha", "ref", "baseRef", "baseSha", "pullRequest")
+	requireJSONKeys(t, persisted, "gate", "status", "authoritative", "required", "failedJobs", "results")
+	requireJSONKeys(t, persisted, "visual", "status", "scope", "reason", "baseline", "capture", "comparison", "counts")
+	requireJSONKeys(t, persisted, "sonar", "status", "gateStatus", "analysisId", "projectKey", "reason", "dashboardUrl")
+	requireJSONKeys(t, persisted, "timings", "status", "elapsedSeconds", "completedJobSeconds", "reason", "jobs")
+	requireJSONKeys(t, persisted, "coverage", "status", "reason", "groups")
+	requireJSONKeys(t, persisted, "nx", "status", "reason", "executionMode", "executionReason", "cloud", "aggregate", "invocations", "slowestTasks", "failedTasks", "byProject", "byTarget", "timeline", "criticalPath", "resourceUsage", "workers", "credits")
+}
+
+func objectAt(t *testing.T, document map[string]any, key string) map[string]any {
+	t.Helper()
+	value, ok := document[key].(map[string]any)
+	if !ok {
+		t.Fatalf("%s must be a JSON object, got %T", key, document[key])
+	}
+	return value
+}
+
+func requireJSONKeys(t *testing.T, document map[string]any, key string, keys ...string) {
+	t.Helper()
+	object := objectAt(t, document, key)
+	for _, required := range keys {
+		if _, ok := object[required]; !ok {
+			t.Errorf("%s missing required key %s", key, required)
 		}
 	}
 }

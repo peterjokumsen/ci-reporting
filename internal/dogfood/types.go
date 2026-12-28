@@ -9,7 +9,7 @@ type DashboardReport struct {
 	Status          string          `json:"status"`
 	ReportingStatus string          `json:"reportingStatus"`
 	NoAffected      *bool           `json:"noAffected"`
-	Run             Run             `json:"run"`
+	Run             DashboardRun    `json:"run"`
 	Candidate       Candidate       `json:"candidate"`
 	Scope           Scope           `json:"scope"`
 	Gate            Gate            `json:"gate"`
@@ -23,6 +23,20 @@ type DashboardReport struct {
 	Diagnostics     []Diagnostic    `json:"diagnostics"`
 	Links           []DashboardLink `json:"links"`
 	Producers       []Producer      `json:"producers"`
+}
+
+// DashboardRun is the public dashboard run projection (distinct from the raw
+// GitHub Actions API evidence shape).
+type DashboardRun struct {
+	ID             int64    `json:"id"`
+	Attempt        int      `json:"attempt"`
+	URL            string   `json:"url"`
+	Event          string   `json:"event"`
+	Workflow       string   `json:"workflow"`
+	Status         string   `json:"status"`
+	Conclusion     string   `json:"conclusion"`
+	Title          string   `json:"title"`
+	ElapsedSeconds *float64 `json:"elapsedSeconds"`
 }
 
 type Candidate struct {
