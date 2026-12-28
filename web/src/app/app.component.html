@@ -68,7 +68,7 @@
         [runContextLabel]="runContextLabel()"
         [copyStatus]="copyStatus()"
         [copyFallbackUrl]="copyFallbackUrl()"
-        [viewerOpen]="false"
+        [viewerOpen]="!!viewerEntry()"
         (viewChange)="updateView($event)"
         (sortChange)="updateSort($event)"
         (searchChange)="updateSearch($event)"
@@ -119,9 +119,26 @@
           [showUnchangedInChanges]="showUnchangedInChanges()"
           (toggleUnchanged)="toggleUnchangedInChanges()"
           (groupToggle)="toggleGroup($event.platform, $event.app)"
-          (openEntry)="openEntry($event)"
+          (openEntry)="openGalleryEntry($event)"
         />
       }
+    }
+
+    @if (viewerEntry(); as entry) {
+      <ci-comparison-viewer
+        [entry]="entry"
+        [entries]="viewerEntries()"
+        [viewerIndex]="viewerIndex()"
+        [mode]="viewerMode()"
+        [reducedMotion]="reducedMotion()"
+        [copyStatus]="copyStatus()"
+        [copyFallbackUrl]="copyFallbackUrl()"
+        [runContextLabel]="runContextLabel()"
+        (modeChange)="setViewerMode($event)"
+        (viewerClose)="closeViewer()"
+        (step)="stepViewer($event)"
+        (copyScreenshotLink)="copyScreenshotLink()"
+      />
     }
   } @else {
     <section class="state-message report-empty" aria-label="Screenshot report unavailable">
