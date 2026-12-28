@@ -1,0 +1,37 @@
+# Changelog
+
+## 0.1.0 (2026-12-28)
+
+
+### Features
+
+* add affected-project reporting ([#1](https://github.com/peterjokumsen/ci-reporting/issues/1)) ([#41](https://github.com/peterjokumsen/ci-reporting/issues/41)) ([c1fcd52](https://github.com/peterjokumsen/ci-reporting/commit/c1fcd52d155436a6d20d65dad6fc9e1897fe939f))
+* add comparison viewer ([#1](https://github.com/peterjokumsen/ci-reporting/issues/1)) ([#36](https://github.com/peterjokumsen/ci-reporting/issues/36)) ([65c71e8](https://github.com/peterjokumsen/ci-reporting/commit/65c71e8fa291ea5caf3533ef79a4b0ce65ad3bec))
+* add dashboard data loading ([#1](https://github.com/peterjokumsen/ci-reporting/issues/1)) ([#39](https://github.com/peterjokumsen/ci-reporting/issues/39)) ([53d0bd1](https://github.com/peterjokumsen/ci-reporting/commit/53d0bd1f2bdae952c41e0ba0914a4eed0d2bb803))
+* add filter controls and report header ([#1](https://github.com/peterjokumsen/ci-reporting/issues/1)) ([#33](https://github.com/peterjokumsen/ci-reporting/issues/33)) ([716fc32](https://github.com/peterjokumsen/ci-reporting/commit/716fc325068bbd2dfb3c86c9872becf38afb88c9))
+* add filtering, metrics and expected coverage ([#1](https://github.com/peterjokumsen/ci-reporting/issues/1)) ([#31](https://github.com/peterjokumsen/ci-reporting/issues/31)) ([62cccca](https://github.com/peterjokumsen/ci-reporting/commit/62ccccaa54716f000885b783f0ac175a94ec913b))
+* add generic dashboard contract and synthetic fixtures ([#1](https://github.com/peterjokumsen/ci-reporting/issues/1)) ([#38](https://github.com/peterjokumsen/ci-reporting/issues/38)) ([0674fa8](https://github.com/peterjokumsen/ci-reporting/commit/0674fa840c46cf998411795e0b26f7a08093fc18))
+* add optional Nx execution reports ([#1](https://github.com/peterjokumsen/ci-reporting/issues/1)) ([#42](https://github.com/peterjokumsen/ci-reporting/issues/42)) ([632419f](https://github.com/peterjokumsen/ci-reporting/commit/632419f50348035016270332c76142e384e421a9))
+* add report state management ([#1](https://github.com/peterjokumsen/ci-reporting/issues/1)) ([#37](https://github.com/peterjokumsen/ci-reporting/issues/37)) ([53ccce9](https://github.com/peterjokumsen/ci-reporting/commit/53ccce9e334568439831af00f06169767ee29afe))
+* add screenshot coverage matrix ([#1](https://github.com/peterjokumsen/ci-reporting/issues/1)) ([#35](https://github.com/peterjokumsen/ci-reporting/issues/35)) ([08d1af4](https://github.com/peterjokumsen/ci-reporting/commit/08d1af46cf282a74727364c1b0b4cd028b5a4efb))
+* add screenshot gallery ([#1](https://github.com/peterjokumsen/ci-reporting/issues/1)) ([#34](https://github.com/peterjokumsen/ci-reporting/issues/34)) ([1a7b592](https://github.com/peterjokumsen/ci-reporting/commit/1a7b59254dc96ea9245e545b4255acb95dedc42b))
+* add screenshot manifest loading and provenance ([#1](https://github.com/peterjokumsen/ci-reporting/issues/1)) ([#30](https://github.com/peterjokumsen/ci-reporting/issues/30)) ([e4b6f2a](https://github.com/peterjokumsen/ci-reporting/commit/e4b6f2a947b461b125ff185c67088b3a094e837a))
+* add shareable report URLs ([#1](https://github.com/peterjokumsen/ci-reporting/issues/1)) ([#32](https://github.com/peterjokumsen/ci-reporting/issues/32)) ([fbab552](https://github.com/peterjokumsen/ci-reporting/commit/fbab55241c6b742cf003c0c9b3acc5e8a00a9f9f))
+* add shared report theming and application shell ([#1](https://github.com/peterjokumsen/ci-reporting/issues/1)) ([#29](https://github.com/peterjokumsen/ci-reporting/issues/29)) ([7e61007](https://github.com/peterjokumsen/ci-reporting/commit/7e6100752d968f7d157a77732385eb8803ac7bb6))
+* add test and quality reporting ([#1](https://github.com/peterjokumsen/ci-reporting/issues/1)) ([#43](https://github.com/peterjokumsen/ci-reporting/issues/43)) ([db6761e](https://github.com/peterjokumsen/ci-reporting/commit/db6761eecfa1348b13735cdc13e9cec27ec2bbe2))
+* add workflow overview and checks ([#1](https://github.com/peterjokumsen/ci-reporting/issues/1)) ([#40](https://github.com/peterjokumsen/ci-reporting/issues/40)) ([93283f9](https://github.com/peterjokumsen/ci-reporting/commit/93283f90fe35f18e17779e431eacd0e433f16b81))
+* automate releases with release-please ([#50](https://github.com/peterjokumsen/ci-reporting/issues/50)) ([b9bef40](https://github.com/peterjokumsen/ci-reporting/commit/b9bef40923c79dcbfe42fd66f745a4ea25a49ad8))
+* finalize release packaging and CLI integration validation ([#1](https://github.com/peterjokumsen/ci-reporting/issues/1)) ([#44](https://github.com/peterjokumsen/ci-reporting/issues/44)) ([85f205e](https://github.com/peterjokumsen/ci-reporting/commit/85f205eaeab1832f25d748aa29b5889c036110f3))
+* harden publishing workflow and release asset versioning ([#1](https://github.com/peterjokumsen/ci-reporting/issues/1)) ([#46](https://github.com/peterjokumsen/ci-reporting/issues/46)) ([1c9e378](https://github.com/peterjokumsen/ci-reporting/commit/1c9e3787d42f73b366f3f1fdd2d5265ff28b4026))
+* implement publish-report composite action ([#3](https://github.com/peterjokumsen/ci-reporting/issues/3)) ([#18](https://github.com/peterjokumsen/ci-reporting/issues/18)) ([7c3ad2c](https://github.com/peterjokumsen/ci-reporting/commit/7c3ad2ca615f4bbfc2638eb8e979e0918af04495))
+* scaffold standalone Angular report viewer and CI web job ([#1](https://github.com/peterjokumsen/ci-reporting/issues/1)) ([#28](https://github.com/peterjokumsen/ci-reporting/issues/28)) ([db40f14](https://github.com/peterjokumsen/ci-reporting/commit/db40f14c122617e6e5890e7d9a998f59a7deeb4f))
+* wire up baseline subcommand CLI flags ([#2](https://github.com/peterjokumsen/ci-reporting/issues/2)) ([#11](https://github.com/peterjokumsen/ci-reporting/issues/11)) ([dc9786c](https://github.com/peterjokumsen/ci-reporting/commit/dc9786c17c6b61f1af6bff3f6c43763722c32b3b))
+
+
+### Bug Fixes
+
+* correct create-github-app-token action SHA ([#51](https://github.com/peterjokumsen/ci-reporting/issues/51)) ([16dbef7](https://github.com/peterjokumsen/ci-reporting/commit/16dbef7f9bb13ce551f4ea2a259ad548db9c8aaf))
+* correct pnpm/action-setup commit SHA ([#8](https://github.com/peterjokumsen/ci-reporting/issues/8)) ([22eb81d](https://github.com/peterjokumsen/ci-reporting/commit/22eb81dfed8c680db39fdadf017fb1e49887ef0b))
+* quote on key and pin actions ([#9](https://github.com/peterjokumsen/ci-reporting/issues/9)) ([9556779](https://github.com/peterjokumsen/ci-reporting/commit/9556779767487176ebfbdc97b16134ff97bbe65f))
+* resolve release workflow warnings and improve run names ([#53](https://github.com/peterjokumsen/ci-reporting/issues/53)) ([9b021d9](https://github.com/peterjokumsen/ci-reporting/commit/9b021d9c2b88c45c4ab82960cccbe8a0597e461e))
+* update Node actions to Node 24 runtimes ([#54](https://github.com/peterjokumsen/ci-reporting/issues/54)) ([9da7b86](https://github.com/peterjokumsen/ci-reporting/commit/9da7b86a2291ebde3a9e226e8ab47e49d0d7e9c8))
