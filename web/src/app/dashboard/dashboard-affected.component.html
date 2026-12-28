@@ -99,15 +99,6 @@
             <dt>Plan tasks</dt>
             <dd>{{ formatCount(view.side.taskCount) }}</dd>
           </div>
-          @if (view.id === 'incremental') {
-            <div>
-              <dt>E2E applicability</dt>
-              <dd>
-                Web: {{ view.side.e2eWebStatus ?? 'not-applicable/not-recorded' }} · BFF:
-                {{ view.side.e2eBffStatus ?? 'not-applicable/not-recorded' }}
-              </dd>
-            </div>
-          }
         </dl>
 
         <p class="scope-count">{{ countLabel(view) }}</p>
