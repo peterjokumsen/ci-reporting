@@ -101,6 +101,33 @@ export function areVisualCountsComparable(report: DashboardReport): boolean {
   );
 }
 
+function gateTone(status: string): SummaryTone {
+  if (status === 'success') return 'success';
+  if (status === 'failure' || status === 'failed' || status === 'cancelled') return 'failure';
+  if (status === 'skipped' || status === 'not-run') return 'neutral';
+  return 'warning';
+}
+
+function emptyGateSummary(gate: DashboardReport['gate'], tone: SummaryTone): SummaryGate {
+  return {
+    status: gate.status,
+    statusLabel: statusLabel(gate.status),
+    tone,
+    authoritative: gate.authoritative,
+    required: gate.required,
+    totalRequired: 0,
+    passed: 0,
+    failed: 0,
+    cancelled: 0,
+    skipped: 0,
+    unknown: 0,
+    value: 'Unavailable',
+    detail: gate.authoritative
+      ? 'No required gate dependency outcomes were recorded; no zero or success result is inferred.'
+      : 'No authoritative required gate outcomes were recorded; no zero or success result is inferred.',
+  };
+}
+
 function summarizeGate(report: DashboardReport): SummaryGate {
   const gate = report.gate;
   const results = gate.results.filter((result) => result.required);
@@ -111,34 +138,9 @@ function summarizeGate(report: DashboardReport): SummaryGate {
   const cancelled = count((status) => status === 'cancelled');
   const skipped = count((status) => status === 'skipped');
   const unknown = results.length - passed - failed - cancelled - skipped;
-  const tone: SummaryTone =
-    gate.status === 'success'
-      ? 'success'
-      : gate.status === 'failure' ||
-          gate.status === 'failed' ||
-          gate.status === 'cancelled'
-        ? 'failure'
-        : gate.status === 'skipped' || gate.status === 'not-run'
-          ? 'neutral'
-          : 'warning';
+  const tone = gateTone(gate.status);
   if (results.length === 0) {
-    return {
-      status: gate.status,
-      statusLabel: statusLabel(gate.status),
-      tone,
-      authoritative: gate.authoritative,
-      required: gate.required,
-      totalRequired: 0,
-      passed: 0,
-      failed: 0,
-      cancelled: 0,
-      skipped: 0,
-      unknown: 0,
-      value: 'Unavailable',
-      detail: gate.authoritative
-        ? 'No required gate dependency outcomes were recorded; no zero or success result is inferred.'
-        : 'No authoritative required gate outcomes were recorded; no zero or success result is inferred.',
-    };
+    return emptyGateSummary(gate, tone);
   }
   const details = [
     `${formatCount(results.length)} required outcome${results.length === 1 ? '' : 's'}`,
@@ -176,15 +178,15 @@ function summarizeReporting(report: DashboardReport): SummaryReporting {
   };
 }
 
+function measuredDuration(value: number | null | undefined): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  return null;
+}
+
 function summarizeDuration(report: DashboardReport): SummaryDuration {
   const runElapsed = report.run.elapsedSeconds;
   const timingElapsed = report.timings.elapsedSeconds;
-  const seconds =
-    typeof runElapsed === 'number' && Number.isFinite(runElapsed)
-      ? runElapsed
-      : typeof timingElapsed === 'number' && Number.isFinite(timingElapsed)
-        ? timingElapsed
-        : null;
+  const seconds = measuredDuration(runElapsed) ?? measuredDuration(timingElapsed);
   if (seconds === null) {
     return {
       available: false,
@@ -195,14 +197,15 @@ function summarizeDuration(report: DashboardReport): SummaryDuration {
         : 'No measured duration was recorded; not treated as zero.',
     };
   }
+  const detail =
+    typeof runElapsed === 'number'
+      ? 'Measured workflow run elapsed duration.'
+      : 'Measured timing evidence (run elapsed duration unavailable).';
   return {
     available: true,
     seconds,
     value: formatDuration(seconds),
-    detail:
-      typeof runElapsed === 'number'
-        ? 'Measured workflow run elapsed duration.'
-        : 'Measured timing evidence (run elapsed duration unavailable).',
+    detail,
   };
 }
 
@@ -210,6 +213,16 @@ function hasCompleteTestCounts(test: DashboardTestRecord): boolean {
   return [test.total, test.passed, test.failed, test.skipped].every(
     (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0,
   );
+}
+
+function testSummaryTone(
+  anyFailureStatus: boolean,
+  failed: number,
+  incompleteCount: number,
+): SummaryTone {
+  if (anyFailureStatus || failed > 0) return 'failure';
+  if (incompleteCount > 0) return 'warning';
+  return 'success';
 }
 
 function summarizeTests(tests: readonly DashboardTestRecord[]): SummaryTests {
@@ -238,12 +251,7 @@ function summarizeTests(tests: readonly DashboardTestRecord[]): SummaryTests {
   const passed = sum('passed');
   const failed = sum('failed');
   const skipped = sum('skipped');
-  const tone: SummaryTone =
-    anyFailureStatus || failed > 0
-      ? 'failure'
-      : incompleteCount > 0
-        ? 'warning'
-        : 'success';
+  const tone = testSummaryTone(anyFailureStatus, failed, incompleteCount);
   return {
     availability: incompleteCount > 0 ? 'partial' : 'available',
     tone,
@@ -361,18 +369,25 @@ function summarizeCoverageGroup(group: DashboardCoverageGroup): CoverageGroupSum
   };
 }
 
+function coverageSummaryValue(
+  status: string,
+  groupCount: number,
+  groupsWithLine: number,
+): string {
+  if (groupCount === 0) {
+    if (status === 'not-applicable') return 'N/A';
+    return statusLabel(status);
+  }
+  return `${formatCount(groupsWithLine)} of ${formatCount(groupCount)} coverage group${groupCount === 1 ? '' : 's'} with line percentage`;
+}
+
 function summarizeCoverage(report: DashboardReport): SummaryCoverage {
   const coverage = report.coverage;
   const groups = coverage.groups.map(summarizeCoverageGroup);
   const groupsWithLine = groups.filter(
     (group) => group.line && group.line.percent !== null,
   ).length;
-  const value =
-    groups.length === 0
-      ? coverage.status === 'not-applicable'
-        ? 'N/A'
-        : statusLabel(coverage.status)
-      : `${formatCount(groupsWithLine)} of ${formatCount(groups.length)} coverage group${groups.length === 1 ? '' : 's'} with line percentage`;
+  const value = coverageSummaryValue(coverage.status, groups.length, groupsWithLine);
   const baseDetail =
     groups.length === 0
       ? 'No coverage groups were published; coverage is not inferred as zero.'
