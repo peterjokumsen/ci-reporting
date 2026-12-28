@@ -1,6 +1,7 @@
 package reporting
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -27,7 +29,10 @@ const (
 	artifactStatusMissingFile = "missing-file"
 )
 
-var secretPattern = regexp.MustCompile(`(gh[pso]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,})`)
+var (
+	secretPattern  = regexp.MustCompile(`(gh[pso]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,})`)
+	headSHAPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+)
 
 // APIRunner executes gh with provided arguments and returns stdout.
 type APIRunner func(ctx context.Context, args ...string) ([]byte, error)
@@ -89,6 +94,11 @@ type CollectResult struct {
 	Artifacts []ArtifactStatus
 }
 
+type attemptWindow struct {
+	start time.Time
+	end   *time.Time
+}
+
 // Collect fetches an exact workflow run attempt, its jobs/checks/artifacts and
 // configured optional evidence. Attempt identity and provenance mismatches fail
 // closed; absence of optional artifacts is recorded without fabricating data.
@@ -101,7 +111,7 @@ func Collect(ctx context.Context, opts CollectOptions) (result CollectResult, er
 	if err := validateCollectOptions(&opts); err != nil {
 		return CollectResult{}, err
 	}
-	run, runRaw, err := fetchRunAttempt(ctx, opts)
+	run, latestAttempt, runRaw, err := fetchRunAttempt(ctx, opts)
 	if err != nil {
 		return CollectResult{}, err
 	}
@@ -115,25 +125,18 @@ func Collect(ctx context.Context, opts CollectOptions) (result CollectResult, er
 	if err := os.WriteFile(filepath.Join(outputDir, "run.json"), runRaw, 0o644); err != nil {
 		return CollectResult{}, err
 	}
-	jobs, err := fetchAttemptJobs(ctx, opts, run)
+	if err := collectJobsAndChecks(ctx, opts, run, outputDir); err != nil {
+		return CollectResult{}, err
+	}
+	window, err := attemptWindowFor(ctx, opts, run, latestAttempt)
 	if err != nil {
 		return CollectResult{}, err
 	}
-	if err := writeJSON(filepath.Join(outputDir, "jobs.json"), jobs); err != nil {
-		return CollectResult{}, err
-	}
-	artifacts, err := fetchAttemptArtifacts(ctx, opts, run)
+	artifacts, err := fetchAttemptArtifacts(ctx, opts, window)
 	if err != nil {
 		return CollectResult{}, err
 	}
 	if err := writeJSON(filepath.Join(outputDir, "artifacts.json"), map[string]any{"artifacts": artifacts}); err != nil {
-		return CollectResult{}, err
-	}
-	checks, err := fetchCheckRuns(ctx, opts, run)
-	if err != nil {
-		return CollectResult{}, err
-	}
-	if err := writeJSON(filepath.Join(outputDir, "checks.json"), map[string]any{"check_runs": checks}); err != nil {
 		return CollectResult{}, err
 	}
 	runContext, err := buildRunContext(opts, run)
@@ -158,6 +161,21 @@ func Collect(ctx context.Context, opts CollectOptions) (result CollectResult, er
 		}
 	}
 	return CollectResult{Run: run, Context: runContext, Artifacts: statuses}, nil
+}
+
+func collectJobsAndChecks(ctx context.Context, opts CollectOptions, run Run, outputDir string) error {
+	jobs, err := fetchAttemptJobs(ctx, opts, run)
+	if err != nil {
+		return err
+	}
+	if err := writeJSON(filepath.Join(outputDir, "jobs.json"), jobs); err != nil {
+		return err
+	}
+	checks, err := fetchCheckRuns(ctx, opts, run)
+	if err != nil {
+		return err
+	}
+	return writeJSON(filepath.Join(outputDir, "checks.json"), map[string]any{"check_runs": checks})
 }
 
 func validateCollectOptions(opts *CollectOptions) error {
@@ -193,230 +211,335 @@ func validateCollectOptions(opts *CollectOptions) error {
 	return nil
 }
 
-type runAttemptDocument struct {
-	ID           int64  `json:"id"`
-	RunAttempt   int    `json:"run_attempt"`
-	HeadSHA      string `json:"head_sha"`
-	HeadBranch   string `json:"head_branch"`
-	Event        string `json:"event"`
-	Name         string `json:"name"`
-	Status       string `json:"status"`
-	Conclusion   string `json:"conclusion"`
-	HTMLURL      string `json:"html_url"`
-	RunStartedAt string `json:"run_started_at"`
-}
-
-func fetchRunAttempt(ctx context.Context, opts CollectOptions) (Run, []byte, error) {
+func fetchRunAttempt(ctx context.Context, opts CollectOptions) (Run, int, []byte, error) {
+	latestRaw, err := opts.Runner(ctx, "api", fmt.Sprintf("repos/%s/actions/runs/%d", opts.Repository, opts.RunID))
+	if err != nil {
+		return Run{}, 0, nil, fmt.Errorf("read source run %d: %w", opts.RunID, err)
+	}
+	var latest runAttemptDocument
+	if err := json.Unmarshal(latestRaw, &latest); err != nil {
+		return Run{}, 0, nil, fmt.Errorf("parse source run %d: %w", opts.RunID, err)
+	}
+	if latest.ID != opts.RunID || latest.RunAttempt < 1 {
+		return Run{}, 0, nil, fmt.Errorf("source run metadata does not match run id %d", opts.RunID)
+	}
 	attempt := opts.RunAttempt
 	if attempt == 0 {
-		raw, err := opts.Runner(ctx, "api", fmt.Sprintf("repos/%s/actions/runs/%d", opts.Repository, opts.RunID))
-		if err != nil {
-			return Run{}, nil, fmt.Errorf("read source run %d: %w", opts.RunID, err)
-		}
-		var latest runAttemptDocument
-		if err := json.Unmarshal(raw, &latest); err != nil {
-			return Run{}, nil, fmt.Errorf("parse source run %d: %w", opts.RunID, err)
-		}
-		if latest.ID != opts.RunID || latest.RunAttempt < 1 {
-			return Run{}, nil, fmt.Errorf("source run metadata does not match run id %d", opts.RunID)
-		}
 		attempt = latest.RunAttempt
+	}
+	if attempt > latest.RunAttempt {
+		return Run{}, 0, nil, fmt.Errorf("requested attempt %d exceeds latest attempt %d for run %d", attempt, latest.RunAttempt, opts.RunID)
 	}
 	raw, err := opts.Runner(ctx, "api", fmt.Sprintf("repos/%s/actions/runs/%d/attempts/%d", opts.Repository, opts.RunID, attempt))
 	if err != nil {
-		return Run{}, nil, fmt.Errorf("read source run %d attempt %d: %w", opts.RunID, attempt, err)
+		return Run{}, 0, nil, fmt.Errorf("read source run %d attempt %d: %w", opts.RunID, attempt, err)
 	}
 	var run Run
 	if err := json.Unmarshal(raw, &run); err != nil {
-		return Run{}, nil, fmt.Errorf("parse source run %d attempt %d: %w", opts.RunID, attempt, err)
+		return Run{}, 0, nil, fmt.Errorf("parse source run %d attempt %d: %w", opts.RunID, attempt, err)
 	}
-	if run.ID != opts.RunID {
-		return Run{}, nil, fmt.Errorf("source run metadata id %d does not match requested run %d", run.ID, opts.RunID)
-	}
-	if run.Attempt != attempt {
-		return Run{}, nil, fmt.Errorf("source run metadata attempt %d does not match requested attempt %d", run.Attempt, attempt)
-	}
-	if run.HeadSHA == "" {
-		return Run{}, nil, errors.New("source run metadata is missing head_sha")
+	if err := validateRunMetadata(opts, run, attempt); err != nil {
+		return Run{}, 0, nil, err
 	}
 	normalized, err := json.MarshalIndent(run, "", "  ")
 	if err != nil {
-		return Run{}, nil, err
+		return Run{}, 0, nil, err
 	}
 	normalized = append(normalized, '\n')
-	return run, normalized, nil
+	return run, latest.RunAttempt, normalized, nil
+}
+
+func validateRunMetadata(opts CollectOptions, run Run, attempt int) error {
+	if run.ID != opts.RunID {
+		return fmt.Errorf("source run metadata id %d does not match requested run %d", run.ID, opts.RunID)
+	}
+	if run.Attempt != attempt {
+		return fmt.Errorf("source run metadata attempt %d does not match requested attempt %d", run.Attempt, attempt)
+	}
+	if !headSHAPattern.MatchString(run.HeadSHA) {
+		return fmt.Errorf("source run metadata head_sha is invalid: %q", run.HeadSHA)
+	}
+	if strings.TrimSpace(run.Event) == "" || strings.TrimSpace(run.HeadBranch) == "" || strings.TrimSpace(run.Status) == "" {
+		return errors.New("source run metadata is missing event, head branch or status")
+	}
+	if run.Repository == nil || !strings.EqualFold(run.Repository.FullName, opts.Repository) {
+		return fmt.Errorf("source run repository does not match %s", opts.Repository)
+	}
+	if run.HeadRepository == nil || strings.TrimSpace(run.HeadRepository.FullName) == "" {
+		return errors.New("source run metadata is missing head_repository provenance")
+	}
+	return nil
+}
+
+type runAttemptDocument struct {
+	ID         int64 `json:"id"`
+	RunAttempt int   `json:"run_attempt"`
+}
+
+func fetchPaginated[T any](ctx context.Context, opts CollectOptions, description, prefix string, decode func([]byte) ([]T, int, error)) ([]T, error) {
+	var all []T
+	for page := 1; page <= maxAPIPages; page++ {
+		raw, err := opts.Runner(ctx, "api", fmt.Sprintf("%s?per_page=100&page=%d", prefix, page))
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", description, err)
+		}
+		items, total, err := decode(raw)
+		if err != nil {
+			return nil, fmt.Errorf("parse %s: %w", description, err)
+		}
+		all = append(all, items...)
+		if len(items) < 100 || (total > 0 && len(all) >= total) {
+			return nonNilSlice(all), nil
+		}
+	}
+	return nil, fmt.Errorf("%s exceeded %d pages", description, maxAPIPages)
+}
+
+func nonNilSlice[T any](values []T) []T {
+	if values == nil {
+		return make([]T, 0)
+	}
+	return values
 }
 
 func fetchAttemptJobs(ctx context.Context, opts CollectOptions, run Run) (jobsDocument, error) {
-	var all []Job
-	for page := 1; page <= maxAPIPages; page++ {
-		raw, err := opts.Runner(ctx, "api", fmt.Sprintf("repos/%s/actions/runs/%d/attempts/%d/jobs?per_page=100&page=%d", opts.Repository, opts.RunID, run.Attempt, page))
-		if err != nil {
-			return jobsDocument{}, fmt.Errorf("read jobs for run %d attempt %d: %w", opts.RunID, run.Attempt, err)
-		}
-		var pageDocument struct {
-			TotalCount int   `json:"total_count"`
-			Jobs       []Job `json:"jobs"`
-		}
-		if err := json.Unmarshal(raw, &pageDocument); err != nil {
-			return jobsDocument{}, fmt.Errorf("parse jobs for run %d attempt %d: %w", opts.RunID, run.Attempt, err)
-		}
-		all = append(all, pageDocument.Jobs...)
-		if len(pageDocument.Jobs) < 100 || (pageDocument.TotalCount > 0 && len(all) >= pageDocument.TotalCount) {
-			break
-		}
-		if page == maxAPIPages {
-			return jobsDocument{}, fmt.Errorf("jobs evidence for run %d exceeded %d pages", opts.RunID, maxAPIPages)
-		}
+	prefix := fmt.Sprintf("repos/%s/actions/runs/%d/attempts/%d/jobs", opts.Repository, opts.RunID, run.Attempt)
+	jobs, err := fetchPaginated(ctx, opts, fmt.Sprintf("jobs for run %d attempt %d", opts.RunID, run.Attempt), prefix, decodeJobsPage)
+	if err != nil {
+		return jobsDocument{}, err
 	}
-	if all == nil {
-		all = []Job{}
-	}
-	return jobsDocument{Jobs: all}, nil
+	return jobsDocument{Jobs: jobs}, nil
 }
 
-func fetchAttemptArtifacts(ctx context.Context, opts CollectOptions, run Run) ([]Artifact, error) {
-	var all []Artifact
-	for page := 1; page <= maxAPIPages; page++ {
-		raw, err := opts.Runner(ctx, "api", fmt.Sprintf("repos/%s/actions/runs/%d/artifacts?per_page=100&page=%d", opts.Repository, opts.RunID, page))
-		if err != nil {
-			return nil, fmt.Errorf("read artifacts for run %d: %w", opts.RunID, err)
-		}
-		var pageDocument struct {
-			TotalCount int        `json:"total_count"`
-			Artifacts  []Artifact `json:"artifacts"`
-		}
-		if err := json.Unmarshal(raw, &pageDocument); err != nil {
-			return nil, fmt.Errorf("parse artifacts for run %d: %w", opts.RunID, err)
-		}
-		all = append(all, pageDocument.Artifacts...)
-		if len(pageDocument.Artifacts) < 100 || (pageDocument.TotalCount > 0 && len(all) >= pageDocument.TotalCount) {
-			break
-		}
-		if page == maxAPIPages {
-			return nil, fmt.Errorf("artifact metadata for run %d exceeded %d pages", opts.RunID, maxAPIPages)
-		}
+func decodeJobsPage(raw []byte) ([]Job, int, error) {
+	var pageDocument struct {
+		TotalCount int   `json:"total_count"`
+		Jobs       []Job `json:"jobs"`
 	}
-	started, ok := parseTime(run.RunStartedAt)
-	if run.Attempt > 1 && !ok {
-		return nil, fmt.Errorf("run %d attempt %d is missing run_started_at; cannot scope artifacts to one attempt", opts.RunID, run.Attempt)
+	if err := json.Unmarshal(raw, &pageDocument); err != nil {
+		return nil, 0, err
+	}
+	return pageDocument.Jobs, pageDocument.TotalCount, nil
+}
+
+func fetchAttemptArtifacts(ctx context.Context, opts CollectOptions, window attemptWindow) ([]Artifact, error) {
+	prefix := fmt.Sprintf("repos/%s/actions/runs/%d/artifacts", opts.Repository, opts.RunID)
+	all, err := fetchPaginated(ctx, opts, fmt.Sprintf("artifacts for run %d", opts.RunID), prefix, decodeArtifactsPage)
+	if err != nil {
+		return nil, err
 	}
 	filtered := make([]Artifact, 0, len(all))
 	for _, artifact := range all {
-		if run.Attempt > 1 {
-			created, createdOK := parseTime(artifact.CreatedAt)
-			if !createdOK || created.Before(started) {
-				continue
-			}
+		include, includeErr := artifactInWindow(artifact, window)
+		if includeErr != nil {
+			return nil, includeErr
 		}
-		filtered = append(filtered, artifact)
-	}
-	if filtered == nil {
-		filtered = []Artifact{}
+		if include {
+			filtered = append(filtered, artifact)
+		}
 	}
 	return filtered, nil
 }
 
+func decodeArtifactsPage(raw []byte) ([]Artifact, int, error) {
+	var pageDocument struct {
+		TotalCount int        `json:"total_count"`
+		Artifacts  []Artifact `json:"artifacts"`
+	}
+	if err := json.Unmarshal(raw, &pageDocument); err != nil {
+		return nil, 0, err
+	}
+	return pageDocument.Artifacts, pageDocument.TotalCount, nil
+}
+
+func artifactInWindow(artifact Artifact, window attemptWindow) (bool, error) {
+	created, ok := parseTime(artifact.CreatedAt)
+	if !ok {
+		return false, fmt.Errorf("artifact %q is missing a valid created_at timestamp", artifact.Name)
+	}
+	if created.Before(window.start) {
+		return false, nil
+	}
+	if window.end != nil && !created.Before(*window.end) {
+		return false, nil
+	}
+	return true, nil
+}
+
+func attemptWindowFor(ctx context.Context, opts CollectOptions, run Run, latestAttempt int) (attemptWindow, error) {
+	started, ok := parseTime(run.RunStartedAt)
+	if !ok {
+		return attemptWindow{}, fmt.Errorf("run %d attempt %d is missing run_started_at; cannot scope artifacts to one attempt", opts.RunID, run.Attempt)
+	}
+	window := attemptWindow{start: started}
+	if run.Attempt >= latestAttempt {
+		return window, nil
+	}
+	raw, err := opts.Runner(ctx, "api", fmt.Sprintf("repos/%s/actions/runs/%d/attempts/%d", opts.Repository, opts.RunID, run.Attempt+1))
+	if err != nil {
+		return attemptWindow{}, fmt.Errorf("read next attempt %d for run %d: %w", run.Attempt+1, opts.RunID, err)
+	}
+	var next Run
+	if err := json.Unmarshal(raw, &next); err != nil {
+		return attemptWindow{}, fmt.Errorf("parse next attempt %d for run %d: %w", run.Attempt+1, opts.RunID, err)
+	}
+	if next.ID != opts.RunID || next.Attempt != run.Attempt+1 {
+		return attemptWindow{}, fmt.Errorf("next attempt metadata does not match run %d attempt %d", opts.RunID, run.Attempt+1)
+	}
+	nextStarted, ok := parseTime(next.RunStartedAt)
+	if !ok || nextStarted.Before(started) {
+		return attemptWindow{}, fmt.Errorf("next attempt %d for run %d has invalid run_started_at", run.Attempt+1, opts.RunID)
+	}
+	window.end = &nextStarted
+	return window, nil
+}
+
 func fetchCheckRuns(ctx context.Context, opts CollectOptions, run Run) ([]CheckRun, error) {
-	if !regexp.MustCompile(`^[0-9a-f]{40}$`).MatchString(run.HeadSHA) {
+	if !headSHAPattern.MatchString(run.HeadSHA) {
 		return nil, fmt.Errorf("source run head_sha is invalid: %q", run.HeadSHA)
 	}
-	var all []CheckRun
-	for page := 1; page <= maxAPIPages; page++ {
-		raw, err := opts.Runner(ctx, "api", fmt.Sprintf("repos/%s/commits/%s/check-runs?per_page=100&page=%d", opts.Repository, run.HeadSHA, page))
-		if err != nil {
-			return nil, fmt.Errorf("read check runs for commit %s: %w", run.HeadSHA, err)
-		}
-		var pageDocument struct {
-			TotalCount int        `json:"total_count"`
-			CheckRuns  []CheckRun `json:"check_runs"`
-		}
-		if err := json.Unmarshal(raw, &pageDocument); err != nil {
-			return nil, fmt.Errorf("parse check runs for commit %s: %w", run.HeadSHA, err)
-		}
-		all = append(all, pageDocument.CheckRuns...)
-		if len(pageDocument.CheckRuns) < 100 || (pageDocument.TotalCount > 0 && len(all) >= pageDocument.TotalCount) {
-			break
-		}
-		if page == maxAPIPages {
-			return nil, fmt.Errorf("check runs for commit %s exceeded %d pages", run.HeadSHA, maxAPIPages)
+	prefix := fmt.Sprintf("repos/%s/commits/%s/check-runs", opts.Repository, run.HeadSHA)
+	checks, err := fetchPaginated(ctx, opts, fmt.Sprintf("check runs for commit %s", run.HeadSHA), prefix, decodeChecksPage)
+	if err != nil {
+		return nil, err
+	}
+	for _, check := range checks {
+		if !headSHAPattern.MatchString(check.HeadSHA) || !strings.EqualFold(check.HeadSHA, run.HeadSHA) {
+			return nil, fmt.Errorf("check run %q is not attributed to commit %s", check.Name, run.HeadSHA)
 		}
 	}
-	if all == nil {
-		all = []CheckRun{}
+	return checks, nil
+}
+
+func decodeChecksPage(raw []byte) ([]CheckRun, int, error) {
+	var pageDocument struct {
+		TotalCount int        `json:"total_count"`
+		CheckRuns  []CheckRun `json:"check_runs"`
 	}
-	return all, nil
+	if err := json.Unmarshal(raw, &pageDocument); err != nil {
+		return nil, 0, err
+	}
+	return pageDocument.CheckRuns, pageDocument.TotalCount, nil
 }
 
 func buildRunContext(opts CollectOptions, run Run) (Context, error) {
+	contextValue, err := baseRunContext(opts, run)
+	if err != nil {
+		return Context{}, err
+	}
+	if err := applyRunIdentityOverrides(&contextValue, opts.Context, run); err != nil {
+		return Context{}, err
+	}
+	if err := applyPRContextOverrides(&contextValue, opts.Context); err != nil {
+		return Context{}, err
+	}
+	applyMetadataOverrides(&contextValue, opts.Context)
+	if err := validateContextProvenance(contextValue); err != nil {
+		return Context{}, err
+	}
+	return contextValue, nil
+}
+
+func baseRunContext(opts CollectOptions, run Run) (Context, error) {
 	contextValue := Context{
-		Repository: opts.Repository,
-		Event:      run.Event,
-		Ref:        run.HeadBranch,
-		HeadSHA:    run.HeadSHA,
-		Workflow:   run.Name,
-		RunID:      run.ID,
-		Attempt:    run.Attempt,
-		RunURL:     run.URL,
-		Conclusion: run.Conclusion,
-		Lane:       "source",
+		Repository:     opts.Repository,
+		Event:          run.Event,
+		Ref:            run.HeadBranch,
+		HeadSHA:        run.HeadSHA,
+		Workflow:       run.Name,
+		RunID:          run.ID,
+		Attempt:        run.Attempt,
+		RunURL:         run.URL,
+		Conclusion:     run.Conclusion,
+		Lane:           "source",
+		HeadRepository: run.HeadRepository.FullName,
+		Fork:           !strings.EqualFold(run.HeadRepository.FullName, opts.Repository),
 	}
 	if run.Event == "push" {
 		contextValue.BaseRef = run.HeadBranch
 		contextValue.BaseSHA = run.HeadSHA
 	}
-	if len(run.PullRequests) > 0 {
-		pr := run.PullRequests[0]
-		if pr.Number > 0 {
-			number := pr.Number
-			contextValue.PullRequest = &number
+	if len(run.PullRequests) == 0 {
+		return contextValue, nil
+	}
+	pr := run.PullRequests[0]
+	if pr.Number <= 0 || strings.TrimSpace(pr.Base.Ref) == "" || !headSHAPattern.MatchString(pr.Base.SHA) {
+		return Context{}, errors.New("source run pull request provenance is incomplete")
+	}
+	number := pr.Number
+	contextValue.PullRequest = &number
+	contextValue.BaseRef = pr.Base.Ref
+	contextValue.BaseSHA = pr.Base.SHA
+	return contextValue, nil
+}
+
+func applyRunIdentityOverrides(contextValue *Context, override Context, run Run) error {
+	checks := []struct {
+		destination *string
+		override    string
+		actual      string
+		name        string
+		fold        bool
+	}{
+		{&contextValue.Event, override.Event, run.Event, "event", false},
+		{&contextValue.Ref, override.Ref, run.HeadBranch, "ref", false},
+		{&contextValue.HeadSHA, override.HeadSHA, run.HeadSHA, "head SHA", true},
+		{&contextValue.RunURL, override.RunURL, run.URL, "run URL", false},
+		{&contextValue.Conclusion, override.Conclusion, run.Conclusion, "conclusion", false},
+	}
+	for _, check := range checks {
+		if err := applyStringOverride(check.destination, check.override, check.actual, check.name, check.fold); err != nil {
+			return err
 		}
-		contextValue.BaseRef = pr.Base.Ref
-		contextValue.BaseSHA = pr.Base.SHA
 	}
-	override := opts.Context
-	if override.Event != "" && override.Event != run.Event {
-		return Context{}, fmt.Errorf("event override %q does not match source run event %q", override.Event, run.Event)
+	return nil
+}
+
+func applyStringOverride(destination *string, override, actual, name string, fold bool) error {
+	if override == "" {
+		return nil
 	}
-	if override.Ref != "" && override.Ref != run.HeadBranch {
-		return Context{}, fmt.Errorf("ref override %q does not match source run branch %q", override.Ref, run.HeadBranch)
-	}
-	if override.HeadSHA != "" && !strings.EqualFold(override.HeadSHA, run.HeadSHA) {
-		return Context{}, fmt.Errorf("head SHA override %q does not match source run head_sha %q", override.HeadSHA, run.HeadSHA)
-	}
-	if override.RunURL != "" && run.URL != "" && override.RunURL != run.URL {
-		return Context{}, fmt.Errorf("run URL override %q does not match source run url %q", override.RunURL, run.URL)
-	}
-	if override.Conclusion != "" && run.Conclusion != "" && override.Conclusion != run.Conclusion {
-		return Context{}, fmt.Errorf("conclusion override %q does not match source run conclusion %q", override.Conclusion, run.Conclusion)
-	}
-	if override.PullRequest != nil {
-		if *override.PullRequest <= 0 {
-			return Context{}, errors.New("pull request override must be a positive integer")
+	if actual != "" {
+		matches := override == actual
+		if fold {
+			matches = strings.EqualFold(override, actual)
 		}
-		if contextValue.PullRequest != nil && *contextValue.PullRequest != *override.PullRequest {
-			return Context{}, fmt.Errorf("pull request override %d does not match source run pull request %d", *override.PullRequest, *contextValue.PullRequest)
+		if !matches {
+			return fmt.Errorf("%s override %q does not match source run %s %q", name, override, name, actual)
 		}
-		number := *override.PullRequest
-		contextValue.PullRequest = &number
 	}
-	if override.BaseRef != "" {
-		if contextValue.BaseRef != "" && contextValue.BaseRef != override.BaseRef {
-			return Context{}, fmt.Errorf("base ref override %q does not match source run base ref %q", override.BaseRef, contextValue.BaseRef)
-		}
-		contextValue.BaseRef = override.BaseRef
+	*destination = override
+	return nil
+}
+
+func applyPRContextOverrides(contextValue *Context, override Context) error {
+	if err := applyPullRequestOverride(&contextValue.PullRequest, override.PullRequest); err != nil {
+		return err
 	}
-	if override.BaseSHA != "" {
-		if contextValue.BaseSHA != "" && !strings.EqualFold(contextValue.BaseSHA, override.BaseSHA) {
-			return Context{}, fmt.Errorf("base SHA override %q does not match source run base sha %q", override.BaseSHA, contextValue.BaseSHA)
-		}
-		contextValue.BaseSHA = override.BaseSHA
+	if err := applyStringOverride(&contextValue.BaseRef, override.BaseRef, contextValue.BaseRef, "base ref", false); err != nil {
+		return err
 	}
+	return applyStringOverride(&contextValue.BaseSHA, override.BaseSHA, contextValue.BaseSHA, "base SHA", true)
+}
+
+func applyPullRequestOverride(destination **int, override *int) error {
+	if override == nil {
+		return nil
+	}
+	if *override <= 0 {
+		return errors.New("pull request override must be a positive integer")
+	}
+	if *destination != nil && **destination != *override {
+		return fmt.Errorf("pull request override %d does not match source run pull request %d", *override, **destination)
+	}
+	number := *override
+	*destination = &number
+	return nil
+}
+
+func applyMetadataOverrides(contextValue *Context, override Context) {
 	if override.Workflow != "" {
 		contextValue.Workflow = override.Workflow
-	}
-	if override.RunURL != "" {
-		contextValue.RunURL = override.RunURL
 	}
 	if override.Lane != "" {
 		contextValue.Lane = override.Lane
@@ -424,11 +547,16 @@ func buildRunContext(opts CollectOptions, run Run) (Context, error) {
 	if override.ReleaseTag != "" {
 		contextValue.ReleaseTag = override.ReleaseTag
 	}
-	if contextValue.BaseRef == "" && contextValue.Event == "push" {
-		contextValue.BaseRef = contextValue.Ref
-		contextValue.BaseSHA = contextValue.HeadSHA
+}
+
+func validateContextProvenance(contextValue Context) error {
+	if contextValue.Event != "pull_request" && contextValue.Event != "pull_request_target" {
+		return nil
 	}
-	return contextValue, nil
+	if contextValue.PullRequest == nil || contextValue.BaseRef == "" || !headSHAPattern.MatchString(contextValue.BaseSHA) {
+		return errors.New("pull request provenance is missing pull request number, base ref or base commit")
+	}
+	return nil
 }
 
 func collectArtifacts(ctx context.Context, opts CollectOptions, outputDir string, artifacts []Artifact) ([]ArtifactStatus, error) {
@@ -447,11 +575,10 @@ func collectArtifacts(ctx context.Context, opts CollectOptions, outputDir string
 	return statuses, nil
 }
 
-func selectArtifact(artifacts []Artifact, name string) (Artifact, string) {
-	var chosen *Artifact
+func selectArtifact(artifacts []Artifact, name string) (Artifact, string, error) {
+	matches := make([]Artifact, 0, 1)
 	sawExpired := false
-	for index := range artifacts {
-		artifact := &artifacts[index]
+	for _, artifact := range artifacts {
 		if artifact.Name != name {
 			continue
 		}
@@ -459,27 +586,26 @@ func selectArtifact(artifacts []Artifact, name string) (Artifact, string) {
 			sawExpired = true
 			continue
 		}
-		if chosen == nil {
-			chosen = artifact
-			continue
+		matches = append(matches, artifact)
+	}
+	switch len(matches) {
+	case 0:
+		if sawExpired {
+			return Artifact{}, artifactStatusExpired, nil
 		}
-		left, leftOK := parseTime(artifact.CreatedAt)
-		right, rightOK := parseTime(chosen.CreatedAt)
-		if leftOK && (!rightOK || left.After(right)) {
-			chosen = artifact
-		}
+		return Artifact{}, artifactStatusMissing, nil
+	case 1:
+		return matches[0], "found", nil
+	default:
+		return Artifact{}, "", fmt.Errorf("multiple non-expired artifacts named %q found in one run attempt", name)
 	}
-	if chosen != nil {
-		return *chosen, "found"
-	}
-	if sawExpired {
-		return Artifact{}, artifactStatusExpired
-	}
-	return Artifact{}, artifactStatusMissing
 }
 
 func collectArtifact(ctx context.Context, opts CollectOptions, outputDir string, artifacts []Artifact, mapping ArtifactMapping) (ArtifactStatus, error) {
-	selected, state := selectArtifact(artifacts, mapping.Name)
+	selected, state, err := selectArtifact(artifacts, mapping.Name)
+	if err != nil {
+		return ArtifactStatus{}, err
+	}
 	if state != "found" {
 		return ArtifactStatus{Name: mapping.Name, Status: state}, nil
 	}
@@ -491,11 +617,8 @@ func collectArtifact(ctx context.Context, opts CollectOptions, outputDir string,
 		return ArtifactStatus{}, err
 	}
 	defer os.RemoveAll(tempDir)
-	if _, err := opts.Runner(ctx, "run", "download", strconv.FormatInt(opts.RunID, 10), "--repo", opts.Repository, "--name", mapping.Name, "--dir", tempDir); err != nil {
+	if err := downloadArtifactZip(ctx, opts, selected.ID, tempDir); err != nil {
 		return ArtifactStatus{}, fmt.Errorf("download artifact %s: %w", mapping.Name, err)
-	}
-	if err := validateExtractedArtifact(tempDir, opts.Config.MaxArtifactBytes); err != nil {
-		return ArtifactStatus{}, fmt.Errorf("validate artifact %s: %w", mapping.Name, err)
 	}
 	if mapping.File != "" {
 		source, err := findArtifactFile(tempDir, mapping.File)
@@ -516,6 +639,83 @@ func collectArtifact(ctx context.Context, opts CollectOptions, outputDir string,
 		return ArtifactStatus{}, err
 	}
 	return ArtifactStatus{Name: mapping.Name, Status: artifactStatusDownloaded, Path: mapping.Path}, nil
+}
+
+func downloadArtifactZip(ctx context.Context, opts CollectOptions, artifactID int64, destination string) error {
+	raw, err := opts.Runner(ctx, "api", fmt.Sprintf("repos/%s/actions/artifacts/%d/zip", opts.Repository, artifactID))
+	if err != nil {
+		return err
+	}
+	reader, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		return fmt.Errorf("open artifact archive: %w", err)
+	}
+	var total int64
+	entries := 0
+	for _, file := range reader.File {
+		entries++
+		if entries > maxArtifactEntries {
+			return fmt.Errorf("artifact exceeds %d entries", maxArtifactEntries)
+		}
+		if err := extractZipEntry(file, destination, &total, opts.Config.MaxArtifactBytes); err != nil {
+			return err
+		}
+	}
+	return validateExtractedArtifact(destination, opts.Config.MaxArtifactBytes)
+}
+
+func extractZipEntry(file *zip.File, destination string, total *int64, maxBytes int64) error {
+	cleanName, err := safeZipEntryName(file.Name)
+	if err != nil {
+		return err
+	}
+	if file.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("artifact contains symbolic link %q", file.Name)
+	}
+	target := filepath.Join(destination, filepath.FromSlash(cleanName))
+	if file.FileInfo().IsDir() || strings.HasSuffix(file.Name, "/") {
+		return os.MkdirAll(target, 0o755)
+	}
+	if !file.Mode().IsRegular() {
+		return fmt.Errorf("artifact contains non-regular file %q", file.Name)
+	}
+	if file.UncompressedSize64 > uint64(maxBytes) || *total+int64(file.UncompressedSize64) > maxBytes {
+		return fmt.Errorf("artifact exceeds %d bytes", maxBytes)
+	}
+	reader, err := file.Open()
+	if err != nil {
+		return err
+	}
+	defer reader.Close()
+	data, err := io.ReadAll(io.LimitReader(reader, maxBytes-*total+1))
+	if err != nil {
+		return err
+	}
+	if *total+int64(len(data)) > maxBytes {
+		return fmt.Errorf("artifact exceeds %d bytes", maxBytes)
+	}
+	*total += int64(len(data))
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(target, data, 0o644)
+}
+
+func safeZipEntryName(name string) (string, error) {
+	if name == "" || strings.Contains(name, "\\") || strings.ContainsRune(name, '\x00') || strings.HasPrefix(name, "/") {
+		return "", fmt.Errorf("artifact contains unsafe path %q", name)
+	}
+	trimmed := strings.TrimSuffix(name, "/")
+	cleaned := path.Clean(trimmed)
+	if cleaned == "." || cleaned == ".." || path.IsAbs(cleaned) || strings.HasPrefix(cleaned, "../") {
+		return "", fmt.Errorf("artifact contains unsafe path %q", name)
+	}
+	for _, segment := range strings.Split(cleaned, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return "", fmt.Errorf("artifact contains unsafe path %q", name)
+		}
+	}
+	return cleaned, nil
 }
 
 func validateExtractedArtifact(root string, maxBytes int64) error {
