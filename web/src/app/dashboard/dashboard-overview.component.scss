@@ -19,3 +19,25 @@ h3 {
   margin: var(--report-space-4) 0 var(--report-space-2);
   font-size: var(--report-font-size-base);
 }
+
+.dashboard-provenance {
+  margin-top: var(--report-space-2);
+}
+
+.dashboard-provenance__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+  gap: var(--report-space-2);
+  margin: 0;
+}
+
+.dashboard-provenance__details {
+  margin-top: var(--report-space-3);
+}
+
+.dashboard-provenance__details summary {
+  color: var(--report-primary);
+  font-size: var(--report-font-size-sm);
+  font-weight: 600;
+  cursor: pointer;
+}

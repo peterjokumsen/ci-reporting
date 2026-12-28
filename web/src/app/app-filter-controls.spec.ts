@@ -67,7 +67,8 @@ describe('AppComponent filter controls integration', () => {
     fixture.detectChanges();
 
     const element = fixture.nativeElement as HTMLElement;
-    expect(element.querySelector('h1')?.textContent).toContain('Screenshot report');
+    expect(element.querySelector('h1')?.textContent).toContain('CI Report Dashboard');
+    expect(element.querySelector('#screenshots-section-title')?.textContent).toContain('Screenshots');
     expect(element.querySelector('[data-testid="filter-search"]')).not.toBeNull();
 
     const search = element.querySelector<HTMLInputElement>('[data-testid="filter-search"]')!;

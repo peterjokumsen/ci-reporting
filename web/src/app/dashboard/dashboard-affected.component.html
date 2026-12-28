@@ -1,6 +1,11 @@
 <section class="dashboard-panel" aria-labelledby="dashboard-affected-title">
   <h2 id="dashboard-affected-title">Affected projects</h2>
 
+  @if (notApplicable()) {
+    <p class="dashboard-notice" data-testid="affected-not-applicable">
+      <strong>N/A</strong> — affected-project scope is not applicable to this report ({{ notApplicableReason() }}).
+    </p>
+  } @else {
   @if (report().noAffected === true) {
     <output class="dashboard-notice">
       Verified no-affected run: the candidate plan recorded an empty task graph for the selected
@@ -138,4 +143,5 @@
       </article>
     }
   </div>
+  }
 </section>

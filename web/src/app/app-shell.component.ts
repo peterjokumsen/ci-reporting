@@ -1,16 +1,15 @@
-import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import {
+  DASHBOARD_SECTIONS,
+  sectionLabel,
+  type DashboardSection,
+} from './report-navigation';
 import type { ReportThemePreference } from './report-theme';
 import { ReportThemeSelectorComponent } from './report-theme-selector.component';
 
-export const DASHBOARD_SECTIONS = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'affected', label: 'Affected projects' },
-  { id: 'nx', label: 'Nx execution' },
-  { id: 'quality', label: 'Tests & quality' },
-  { id: 'screenshots', label: 'Screenshots' },
-] as const;
+export { DASHBOARD_SECTIONS, type DashboardSection };
 
-export type DashboardSection = (typeof DASHBOARD_SECTIONS)[number]['id'];
+export const APP_FALLBACK_TITLE = 'CI Report Dashboard';
 
 @Component({
   selector: 'ci-app-shell',
@@ -24,16 +23,29 @@ export class AppShellComponent {
   readonly activeSection = input.required<DashboardSection>();
   readonly dashboardAvailable = input(false);
   readonly screenshotsAvailable = input(false);
-  readonly showThemeControl = input(true);
+  readonly repository = input<string | null>(null);
+  readonly indexHref = input<string | null>(null);
+  readonly visibleSections = input<readonly DashboardSection[] | null>(null);
   readonly themePreference = input.required<ReportThemePreference>();
 
   readonly sectionChange = output<DashboardSection>();
   readonly themePreferenceChange = output<ReportThemePreference>();
 
   readonly sections = DASHBOARD_SECTIONS;
+  readonly displayedSections = computed(() => {
+    const visible = this.visibleSections();
+    if (!visible) return DASHBOARD_SECTIONS;
+    return DASHBOARD_SECTIONS.filter((section) => visible.includes(section.id));
+  });
+  readonly hasRepository = computed(() => Boolean(this.repository()?.trim()));
+  readonly repositoryName = computed(() => this.repository()?.trim() || APP_FALLBACK_TITLE);
 
   sectionAvailable(section: DashboardSection): boolean {
     return section === 'screenshots' ? this.screenshotsAvailable() : this.dashboardAvailable();
+  }
+
+  label(section: DashboardSection): string {
+    return sectionLabel(section);
   }
 
   selectSection(section: DashboardSection): void {

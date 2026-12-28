@@ -11,9 +11,10 @@ configuration, permissions and security boundaries. For adoption steps, see
 |---|---|---|
 | Source CI run | Reads run/job/check metadata and configured artifacts via GitHub API | Runs its normal CI workflow; optionally emits evidence artifacts |
 | Dashboard report | `reusable-report.yml` calls `ci-report collect` and `dashboard`, generating and validating `dashboard.json` automatically | Nothing in basic mode; optional evidence/config for progressive mode; advanced prebuilt reports may supply custom `dashboard.json` |
-| Screenshots/visual | Baseline selection, comparison, manifest/report and viewer rendering | Optionally captures screenshots and supplies expected coverage/config |
+| Screenshots and visual reporting | Baseline selection, comparison, manifest/report generation, responsive gallery/Changes views and comparison viewer | Optionally captures screenshots and supplies expected coverage/config |
+| Angular viewer and landing pages | Repository identity, URL-backed section navigation, overview summary/coverage meters, capability-aware sections, readable metadata disclosures, shared themes and metadata-rich root index cards | Supplies optional dashboard/visual data (and screenshots when enabled); no viewer code or hosting required |
 | Expected coverage | Loads and renders optional consumer JSON | Defines expected apps/devices/states if desired |
-| Publication assembly | Builds report, updates `nightly/` or `pr/<number>/`, prunes PRs and generates root index/theme | Nothing in basic mode; advanced callers provide a prebuilt report artifact |
+| Publication assembly | Builds report, updates `nightly/` or `pr/<number>/`, prunes PRs and regenerates the responsive root index/theme | Nothing in basic mode; advanced callers provide a prebuilt report artifact |
 | Hosting/deployment | None; never requests Pages/OIDC or write permissions | Owns GitHub Pages/static hosting, credentials, permissions and environments in a separate job |
 | Release assets | Publishes versioned CLI/viewer archives and checksums | Pins one exact matching release tag; reusable workflows verify assets |
 

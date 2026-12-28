@@ -1,17 +1,27 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import { DashboardCoverageMeterComponent } from './dashboard-coverage-meter.component';
+import { DashboardLinksComponent } from './dashboard-links.component';
 import {
   formatCount,
   formatPercent,
   safeHttpUrl,
-  shortSha,
   statusClass,
   statusLabel,
 } from './dashboard-format';
-import type { DashboardReport, DashboardRunProvenance } from './dashboard-report';
+import { areVisualCountsComparable } from './dashboard-metrics';
+import { ReportCommitComponent } from '../report-commit.component';
+import { ReportTimestampComponent } from '../report-timestamp.component';
+import type { DashboardReport } from './dashboard-report';
 
 @Component({
   selector: 'ci-dashboard-quality',
   standalone: true,
+  imports: [
+    DashboardCoverageMeterComponent,
+    DashboardLinksComponent,
+    ReportCommitComponent,
+    ReportTimestampComponent,
+  ],
   templateUrl: './dashboard-quality.component.html',
   styleUrl: './dashboard-quality.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -32,28 +42,12 @@ export class DashboardQualityComponent {
   readonly formatCount = formatCount;
   readonly formatPercent = formatPercent;
   readonly safeUrl = safeHttpUrl;
-  readonly shortSha = shortSha;
   readonly statusClass = statusClass;
   readonly statusLabel = statusLabel;
 
   visualCountsComparable(): boolean {
-    const visual = this.report().visual;
-    return (
-      visual.baseline.status === 'valid' &&
-      visual.comparison.status === 'compared' &&
-      visual.comparison.complete === true &&
-      visual.comparison.comparable === true &&
-      visual.comparison.counts !== null
-    );
+    return areVisualCountsComparable(this.report());
   }
 
-  provenanceRun(run: DashboardRunProvenance | null): string {
-    if (!run) return 'unavailable';
-    const parts: string[] = [];
-    if (run.runId !== null) parts.push(`run #${run.runId}`);
-    if (run.commit) parts.push(`commit ${shortSha(run.commit)}`);
-    if (run.branch) parts.push(`branch ${run.branch}`);
-    if (run.pullRequest !== null) parts.push(`PR #${run.pullRequest}`);
-    return parts.length > 0 ? parts.join(' · ') : 'unavailable';
-  }
+
 }

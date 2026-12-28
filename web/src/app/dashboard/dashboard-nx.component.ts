@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { isNxApplicable } from './dashboard-capabilities';
 import {
   formatCount,
   formatDuration,
@@ -20,6 +21,7 @@ export class DashboardNxComponent {
   readonly report = input.required<DashboardReport>();
 
   readonly nx = computed(() => this.report().nx);
+  readonly notApplicable = computed(() => !isNxApplicable(this.report()));
   readonly aggregate = computed(() => this.report().nx.aggregate);
   readonly cloudUrl = computed(() => safeHttpUrl(this.report().nx.cloud.runUrl));
   readonly resourceUrl = computed(() =>

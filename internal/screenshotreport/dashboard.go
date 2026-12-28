@@ -20,11 +20,15 @@ const (
 
 type dashboardMeta struct {
 	GeneratedAt  string
+	Repository   string
 	Title        string
 	CandidateSha string
+	CandidateRef string
 	Conclusion   string
 	Status       string
 	RunAttempt   int
+	RunID        int64
+	RunURL       string
 }
 
 var dashboardRequiredKeys = []string{
@@ -138,13 +142,21 @@ func dashboardMetaFromPayload(payload map[string]any) (dashboardMeta, error) {
 	if runURL, _ := run["url"].(string); runURL != "" && !validPublicHTTPSURL(runURL) {
 		return dashboardMeta{}, errors.New("dashboard.json run.url must be a safe https URL")
 	}
+	runID := int64(0)
+	if value, ok := run["id"].(float64); ok && value > 0 && value == float64(int64(value)) {
+		runID = int64(value)
+	}
 	return dashboardMeta{
 		GeneratedAt:  cleanExtract(stringValue(payload["generatedAt"])),
+		Repository:   cleanExtract(stringValue(payload["repository"])),
 		Title:        cleanExtract(stringValue(run["title"])),
 		CandidateSha: cleanExtract(stringValue(candidate["sha"])),
+		CandidateRef: cleanExtract(stringValue(candidate["ref"])),
 		Conclusion:   cleanExtract(stringValue(run["conclusion"])),
 		Status:       cleanExtract(stringValue(gate["status"])),
 		RunAttempt:   attempt,
+		RunID:        runID,
+		RunURL:       cleanExtract(stringValue(run["url"])),
 	}, nil
 }
 

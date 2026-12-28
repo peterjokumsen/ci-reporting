@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
+import { isAffectedApplicable } from './dashboard-capabilities';
 import { formatCount } from './dashboard-format';
 import type { DashboardReport, DashboardScopeSide } from './dashboard-report';
 
@@ -22,6 +23,16 @@ export interface ScopeView {
 export class DashboardAffectedComponent {
   readonly report = input.required<DashboardReport>();
 
+  readonly notApplicable = computed(() => !isAffectedApplicable(this.report()));
+  readonly notApplicableReason = computed(() => {
+    const report = this.report();
+    return (
+      report.scope.incremental.reason ||
+      report.scope.cumulative.reason ||
+      report.scope.reason ||
+      'affected-project scope was explicitly marked not applicable'
+    );
+  });
   readonly search = signal('');
   readonly target = signal('');
   readonly scopeSelection = signal<ScopeSelection>('both');

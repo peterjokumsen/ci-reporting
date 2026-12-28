@@ -203,11 +203,17 @@ func reportMetaFor(opts AssembleOptions, manifest Manifest, hasManifest bool, da
 		meta.PRNumber = opts.PRNumber
 	}
 	if dashboard != nil {
+		meta.Repository = dashboard.Repository
 		meta.Title = dashboard.Title
 		meta.CandidateSha = dashboard.CandidateSha
+		meta.CandidateRef = dashboard.CandidateRef
 		meta.Conclusion = dashboard.Conclusion
 		meta.Status = dashboard.Status
 		meta.RunAttempt = dashboard.RunAttempt
+		meta.RunID = dashboard.RunID
+		if meta.RunURL == "" {
+			meta.RunURL = dashboard.RunURL
+		}
 		if dashboard.GeneratedAt != "" {
 			meta.GeneratedAt = dashboard.GeneratedAt
 		}
@@ -272,16 +278,14 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
 	if err := writeSiteThemeAssets(siteDir); err != nil {
 		return err
 	}
-	nightlyDir := filepath.Join(siteDir, "nightly")
-	hasNightly := false
-	var nightlyMeta ReportMeta
-	if info, err := os.Stat(nightlyDir); err == nil && info.IsDir() {
-		hasNightly = true
-		nightlyMeta = loadReportMeta(nightlyDir)
-	}
+	nightlyMeta, hasNightly := loadNightlyMeta(siteDir)
 	if len(prs) > maxPRs {
 		prs = prs[:maxPRs]
 	}
+	repository := resolveReportRepository(nightlyMeta, prs)
+	pageTitle, heading, identityNote := rootIndexIdentity(repository)
+	escapedTitle := html.EscapeString(pageTitle)
+	escapedHeading := html.EscapeString(heading)
 
 	var builder strings.Builder
 	builder.WriteString(`<!doctype html>
@@ -290,7 +294,7 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>CI Report Dashboard</title>
+    <title>` + escapedTitle + `</title>
     <link rel="stylesheet" href="./` + reportThemeCSSFileName + `" />
     <script src="./` + reportThemeJSFileName + `"></script>
     <script>
@@ -303,7 +307,7 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
       * { box-sizing: border-box; }
       body {
         margin: 0 auto;
-        max-width: 880px;
+        max-width: 960px;
         padding: var(--report-space-6);
         background: var(--report-bg);
         color: var(--report-text);
@@ -317,11 +321,27 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
         gap: var(--report-space-4);
         margin-bottom: var(--report-space-4);
       }
+      .identity { min-width: 0; flex: 1 1 18rem; }
+      .identity .eyebrow {
+        margin: 0 0 var(--report-space-1);
+        color: var(--report-primary);
+        font-size: var(--report-font-size-xs);
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+      .identity-note {
+        margin: var(--report-space-1) 0 0;
+        color: var(--report-text-muted);
+        font-size: var(--report-font-size-sm);
+      }
       h1 {
         margin: 0;
+        max-width: 100%;
         font-size: var(--report-font-size-xl);
         line-height: 1.15;
         letter-spacing: -0.02em;
+        overflow-wrap: anywhere;
       }
       h2 { margin-top: 0; font-size: var(--report-font-size-lg); }
       section {
@@ -332,11 +352,122 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
         background: var(--report-surface);
         box-shadow: var(--report-shadow-sm);
       }
-      ul { margin: 0; padding-left: 1.25rem; }
-      li { margin: 0.5rem 0; }
       a { color: var(--report-primary); font-weight: 600; }
-      .meta { color: var(--report-text-muted); font-size: var(--report-font-size-sm); }
       .empty { color: var(--report-text-muted); }
+      .report-cards {
+        display: grid;
+        gap: var(--report-space-3);
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .report-cards > li { margin: 0; }
+      .report-card {
+        display: grid;
+        gap: var(--report-space-2);
+        min-width: 0;
+        padding: var(--report-space-4);
+        border: var(--report-border-width) solid var(--report-border);
+        border-radius: var(--report-radius-md);
+        background: var(--report-surface-variant);
+      }
+      .report-card__header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: var(--report-space-2);
+      }
+      .report-card__header h3 {
+        margin: 0;
+        min-width: 0;
+        font-size: var(--report-font-size-base);
+        line-height: 1.3;
+        overflow-wrap: anywhere;
+      }
+      .report-card__header h3 a { text-decoration: none; }
+      .report-card__header h3 a:hover,
+      .report-card__header h3 a:focus-visible { text-decoration: underline; }
+      .status-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 0.15rem 0.55rem;
+        border: var(--report-border-width) solid var(--report-border);
+        border-radius: var(--report-radius-pill);
+        font-size: var(--report-font-size-xs);
+        font-weight: 700;
+        line-height: 1.3;
+        white-space: nowrap;
+      }
+      .status-success {
+        border-color: var(--report-status-new-border);
+        background: var(--report-status-new-bg);
+        color: var(--report-status-new-fg);
+      }
+      .status-failure {
+        border-color: var(--report-status-changed-border);
+        background: var(--report-status-changed-bg);
+        color: var(--report-status-changed-fg);
+      }
+      .status-neutral,
+      .status-unknown {
+        border-color: var(--report-status-unchanged-border);
+        background: var(--report-status-unchanged-bg);
+        color: var(--report-status-unchanged-fg);
+      }
+      .report-card__meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: var(--report-space-2) var(--report-space-4);
+        min-width: 0;
+      }
+      .meta-item {
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 0.3rem;
+        min-width: 0;
+        color: var(--report-text-muted);
+        font-size: var(--report-font-size-sm);
+        overflow-wrap: anywhere;
+      }
+      .meta-label {
+        color: var(--report-text-muted);
+        font-size: var(--report-font-size-xs);
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+      .meta-item code {
+        color: var(--report-text);
+        font-family: var(--report-font-mono);
+        font-size: var(--report-font-size-xs);
+        overflow-wrap: anywhere;
+      }
+      .meta-details {
+        min-width: 0;
+        color: var(--report-text-muted);
+        font-size: var(--report-font-size-xs);
+      }
+      .meta-details summary { color: var(--report-primary); cursor: pointer; }
+      .meta-details code {
+        display: block;
+        margin-top: 0.2rem;
+        padding: 0.15rem 0.3rem;
+        border-radius: var(--report-radius-sm);
+        background: var(--report-surface);
+        color: var(--report-text);
+        font-family: var(--report-font-mono);
+        overflow-wrap: anywhere;
+        user-select: all;
+      }
+      .report-card__links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--report-space-3);
+        margin-top: var(--report-space-1);
+      }
       .theme-picker {
         display: flex;
         flex-direction: column;
@@ -374,7 +505,7 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
         background: var(--report-primary);
         color: var(--report-primary-contrast);
       }
-      :where(a, button):focus-visible {
+      :where(a, button, summary):focus-visible {
         outline: var(--report-focus-width) solid var(--report-focus);
         outline-offset: 2px;
       }
@@ -382,12 +513,18 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
         body { padding: var(--report-space-4); }
         header { flex-direction: column; }
         .theme-picker { width: 100%; }
+        section { padding: var(--report-space-3); }
+        .report-card { padding: var(--report-space-3); }
       }
     </style>
   </head>
   <body>
     <header>
-      <h1>CI Report Dashboard</h1>
+      <div class="identity">
+        <p class="eyebrow">CI Report</p>
+        <h1>` + escapedHeading + `</h1>
+        <p class="identity-note">` + html.EscapeString(identityNote) + `</p>
+      </div>
       <fieldset class="theme-picker" aria-labelledby="report-theme-label">
         <legend id="report-theme-label">Report theme</legend>
         <div class="theme-options">
@@ -398,34 +535,8 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
       </fieldset>
     </header>
 `)
-	builder.WriteString("    <section>\n      <h2>Latest nightly report</h2>\n")
-	if hasNightly {
-		label := "Nightly screenshot gallery"
-		if nightlyMeta.Title != "" {
-			label = "Nightly CI dashboard — " + nightlyMeta.Title
-		}
-		writeReportLink(&builder, "nightly/", label, nightlyMeta)
-	} else {
-		builder.WriteString("      <p class=\"empty\">No nightly report has been published yet.</p>\n")
-	}
-	builder.WriteString("    </section>\n    <section>\n      <h2>Recent pull request reports (last ")
-	builder.WriteString(strconv.Itoa(maxPRs))
-	builder.WriteString(")</h2>\n")
-	if len(prs) == 0 {
-		builder.WriteString("      <p class=\"empty\">No pull request reports have been published yet.</p>\n")
-	} else {
-		builder.WriteString("      <ul>\n")
-		for _, report := range prs {
-			label := fmt.Sprintf("PR #%d screenshot gallery", report.number)
-			if report.meta.Title != "" {
-				label = fmt.Sprintf("PR #%d — %s", report.number, report.meta.Title)
-			}
-			builder.WriteString("        <li>")
-			writeReportLink(&builder, fmt.Sprintf("pr/%d/", report.number), label, report.meta)
-			builder.WriteString("</li>\n")
-		}
-		builder.WriteString("      </ul>\n")
-	}
+	writeNightlyReportSection(&builder, nightlyMeta, hasNightly)
+	writePRReportSection(&builder, prs, maxPRs, hasNightly)
 	builder.WriteString(`    </section>
     <script>
       if (window.CiReportTheme) {
@@ -438,46 +549,240 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
 	return os.WriteFile(filepath.Join(siteDir, indexFileName), []byte(builder.String()), 0o644)
 }
 
-func writeReportLink(builder *strings.Builder, href, label string, meta ReportMeta) {
-	fmt.Fprintf(builder, "<a href=\"%s\">%s</a>", html.EscapeString(href), html.EscapeString(label))
-	if meta.UpdatedAt != "" {
-		fmt.Fprintf(builder, " <span class=\"meta\">updated %s</span>", html.EscapeString(meta.UpdatedAt))
+func loadNightlyMeta(siteDir string) (ReportMeta, bool) {
+	nightlyDir := filepath.Join(siteDir, "nightly")
+	info, err := os.Stat(nightlyDir)
+	if err != nil || !info.IsDir() {
+		return ReportMeta{}, false
 	}
-	if meta.GeneratedAt != "" {
-		fmt.Fprintf(builder, " <span class=\"meta\">· generated %s</span>", html.EscapeString(meta.GeneratedAt))
+	return loadReportMeta(nightlyDir), true
+}
+
+func resolveReportRepository(nightlyMeta ReportMeta, prs []prReport) string {
+	if repository := strings.TrimSpace(nightlyMeta.Repository); repository != "" {
+		return repository
 	}
-	if meta.CandidateSha != "" {
-		sha := meta.CandidateSha
-		if len(sha) > 12 {
-			sha = sha[:12]
+	for _, report := range prs {
+		if candidate := strings.TrimSpace(report.meta.Repository); candidate != "" {
+			return candidate
 		}
-		fmt.Fprintf(builder, " <span class=\"meta\">· candidate <code>%s</code></span>", html.EscapeString(sha))
+	}
+	return ""
+}
+
+func rootIndexIdentity(repository string) (pageTitle, heading, identityNote string) {
+	if repository == "" {
+		return "CI Report Dashboard", "CI Report Dashboard", "Repository identity unavailable in report metadata"
+	}
+	return repository + " · CI Report", repository, "CI reports for this repository"
+}
+
+func reportCardTitle(kind string, number int, meta ReportMeta) string {
+	title := strings.TrimSpace(meta.Title)
+	if kind == "nightly" {
+		if title != "" {
+			return "Nightly CI dashboard — " + title
+		}
+		if meta.HasScreenshots {
+			return "Nightly screenshot gallery"
+		}
+		return "Nightly report"
+	}
+	if title != "" {
+		return fmt.Sprintf("PR #%d — %s", number, title)
+	}
+	if meta.HasScreenshots || (meta.Status == "" && meta.Conclusion == "") {
+		return fmt.Sprintf("PR #%d screenshot gallery", number)
+	}
+	return fmt.Sprintf("PR #%d report", number)
+}
+
+func reportStatusPill(meta ReportMeta) (string, string) {
+	value := strings.TrimSpace(meta.Conclusion)
+	if value == "" {
+		value = strings.TrimSpace(meta.Status)
+	}
+	if value == "" {
+		return "Status not recorded", "status-unknown"
+	}
+	switch strings.ToLower(value) {
+	case "success":
+		return value, "status-success"
+	case "failure", "failed", "cancelled", "error", "timed_out":
+		return value, "status-failure"
+	case "skipped", "neutral":
+		return value, "status-neutral"
+	default:
+		return value, "status-unknown"
+	}
+}
+
+func humanTimestampUTC(value string) (string, bool) {
+	parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(value))
+	if err != nil {
+		return "", false
+	}
+	return parsed.UTC().Format("Jan 2, 2006, 15:04 UTC"), true
+}
+
+func writeTimestampItem(builder *strings.Builder, label, value string) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return
+	}
+	if display, ok := humanTimestampUTC(value); ok {
+		fmt.Fprintf(
+			builder,
+			"        <span class=\"meta-item\"><span class=\"meta-label\">%s</span> <time datetime=\"%s\" title=\"%s\">%s</time></span>\n",
+			html.EscapeString(label),
+			html.EscapeString(value),
+			html.EscapeString(value),
+			html.EscapeString(display),
+		)
+		return
+	}
+	fmt.Fprintf(
+		builder,
+		"        <span class=\"meta-item\"><span class=\"meta-label\">%s</span> <span>%s</span></span>\n",
+		html.EscapeString(label),
+		html.EscapeString(value),
+	)
+}
+
+func writeReportCard(builder *strings.Builder, href, title string, meta ReportMeta) {
+	escapedHref := html.EscapeString(href)
+	statusText, statusClass := reportStatusPill(meta)
+	builder.WriteString("      <article class=\"report-card\">\n")
+	builder.WriteString("        <header class=\"report-card__header\">\n")
+	fmt.Fprintf(
+		builder,
+		"          <h3><a href=\"%s\">%s</a></h3>\n",
+		escapedHref,
+		html.EscapeString(title),
+	)
+	fmt.Fprintf(
+		builder,
+		"          <span class=\"status-pill %s\">%s</span>\n",
+		statusClass,
+		html.EscapeString(statusText),
+	)
+	builder.WriteString("        </header>\n")
+	builder.WriteString("        <div class=\"report-card__meta\">\n")
+	candidateSha := strings.TrimSpace(meta.CandidateSha)
+	if candidateSha != "" {
+		short := candidateSha
+		if len([]rune(short)) > 12 {
+			short = string([]rune(short)[:12])
+		}
+		fmt.Fprintf(
+			builder,
+			"        <span class=\"meta-item\"><span class=\"meta-label\">Candidate</span> <code title=\"%s\">%s</code></span>\n",
+			html.EscapeString(candidateSha),
+			html.EscapeString(short),
+		)
+		if short != candidateSha {
+			fmt.Fprintf(
+				builder,
+				"        <details class=\"meta-details\"><summary>Full candidate SHA</summary><code>%s</code></details>\n",
+				html.EscapeString(candidateSha),
+			)
+		}
+	}
+	if ref := strings.TrimSpace(meta.CandidateRef); ref != "" {
+		fmt.Fprintf(
+			builder,
+			"        <span class=\"meta-item\"><span class=\"meta-label\">Ref</span> <code>%s</code></span>\n",
+			html.EscapeString(ref),
+		)
 	}
 	if meta.RunAttempt > 0 {
-		fmt.Fprintf(builder, " <span class=\"meta\">· attempt %d</span>", meta.RunAttempt)
+		fmt.Fprintf(
+			builder,
+			"        <span class=\"meta-item\"><span class=\"meta-label\">Attempt</span> %d</span>\n",
+			meta.RunAttempt,
+		)
 	}
-	if meta.Conclusion != "" || meta.Status != "" {
-		conclusion := meta.Conclusion
-		if conclusion == "" {
-			conclusion = meta.Status
-		}
-		fmt.Fprintf(builder, " <span class=\"meta\">· result %s</span>", html.EscapeString(conclusion))
+	writeTimestampItem(builder, "Updated", meta.UpdatedAt)
+	if meta.GeneratedAt != "" && meta.GeneratedAt != meta.UpdatedAt {
+		writeTimestampItem(builder, "Generated", meta.GeneratedAt)
 	}
 	if meta.HasScreenshots {
 		fmt.Fprintf(
 			builder,
-			" <span class=\"meta\">· %d changed, %d new, %d removed, %d unchanged</span>",
+			"        <span class=\"meta-item\"><span class=\"meta-label\">Screenshots</span> %d changed · %d new · %d removed · %d unchanged · %d total</span>\n",
 			meta.Summary.Changed,
 			meta.Summary.New,
 			meta.Summary.Removed,
 			meta.Summary.Unchanged,
+			meta.Summary.Total,
 		)
-	} else if meta.Title != "" || meta.Status != "" {
-		builder.WriteString(" <span class=\"meta\">· screenshots not included</span>")
+	} else if meta.Title != "" || meta.Status != "" || meta.Conclusion != "" {
+		builder.WriteString("        <span class=\"meta-item\"><span class=\"meta-label\">Screenshots</span> unavailable</span>\n")
 	}
-	if meta.RunURL != "" {
-		fmt.Fprintf(builder, " <span class=\"meta\">· <a href=\"%s\">run</a></span>", html.EscapeString(meta.RunURL))
+	builder.WriteString("        </div>\n")
+	builder.WriteString("        <footer class=\"report-card__links\">\n")
+	fmt.Fprintf(builder, "          <a href=\"%s\">Open report</a>\n", escapedHref)
+	if runURL := strings.TrimSpace(meta.RunURL); runURL != "" {
+		runLabel := "Workflow run"
+		if meta.RunID > 0 {
+			runLabel = fmt.Sprintf("Workflow run #%d", meta.RunID)
+		}
+		fmt.Fprintf(
+			builder,
+			"          <a href=\"%s\" target=\"_blank\" rel=\"noopener noreferrer\">%s</a>\n",
+			html.EscapeString(runURL),
+			html.EscapeString(runLabel),
+		)
 	}
+	builder.WriteString("        </footer>\n")
+	builder.WriteString("      </article>\n")
+}
+
+func writeNightlyReportSection(builder *strings.Builder, meta ReportMeta, hasNightly bool) {
+	builder.WriteString("    <section>\n      <h2>Latest nightly report</h2>\n")
+	if !hasNightly {
+		builder.WriteString("      <p class=\"empty\">No nightly report has been published yet.</p>\n")
+	} else {
+		writeReportCard(builder, "nightly/", reportCardTitle("nightly", 0, meta), meta)
+	}
+	builder.WriteString("    </section>\n")
+}
+
+func writePRReportSection(builder *strings.Builder, prs []prReport, maxPRs int, hasNightly bool) {
+	builder.WriteString("    <section>\n      <h2>Recent pull request reports (last ")
+	builder.WriteString(strconv.Itoa(maxPRs))
+	builder.WriteString(")</h2>\n")
+	if len(prs) == 0 {
+		writeEmptyPRSection(builder, hasNightly)
+	} else {
+		writePRReportCards(builder, prs)
+	}
+	builder.WriteString("    </section>\n")
+}
+
+func writeEmptyPRSection(builder *strings.Builder, hasNightly bool) {
+	builder.WriteString("      <p class=\"empty\">No pull request reports have been published yet.")
+	if hasNightly {
+		builder.WriteString(" Open the <a href=\"nightly/\">latest nightly report</a>.")
+	} else {
+		builder.WriteString(" Published pull request reports will appear here after they are assembled.")
+	}
+	builder.WriteString("</p>\n")
+}
+
+func writePRReportCards(builder *strings.Builder, prs []prReport) {
+	builder.WriteString("      <ul class=\"report-cards\">\n")
+	for _, report := range prs {
+		builder.WriteString("        <li>\n")
+		writeReportCard(
+			builder,
+			fmt.Sprintf("pr/%d/", report.number),
+			reportCardTitle("pr", report.number, report.meta),
+			report.meta,
+		)
+		builder.WriteString("        </li>\n")
+	}
+	builder.WriteString("      </ul>\n")
 }
 
 const indexFileName = "index.html"

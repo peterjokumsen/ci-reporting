@@ -7,6 +7,7 @@ import {
   groupPanelId,
   imageCaption,
   sameEntry,
+  screenshotLayout,
   statusIcon,
 } from './report-display';
 
@@ -46,5 +47,14 @@ describe('report display helpers', () => {
     expect(downloadName(entry, 'current')).toBe('consumer-app-desktop-ready-current.png');
     expect(sameEntry(entry, { ...entry })).toBe(true);
     expect(sameEntry(entry, { ...entry, device: 'phone' })).toBe(false);
+  });
+
+  it('selects responsive card layouts for desktop and mobile captures', () => {
+    expect(screenshotLayout({ platform: 'web', device: 'desktop-1280' })).toBe('desktop');
+    expect(screenshotLayout({ platform: 'web', device: 'desktop-chrome' })).toBe('desktop');
+    expect(screenshotLayout({ platform: 'web', device: 'mobile-390' })).toBe('mobile');
+    expect(screenshotLayout({ platform: 'web', device: 'phone' })).toBe('mobile');
+    expect(screenshotLayout({ platform: 'mobile', device: 'pixel-7' })).toBe('mobile');
+    expect(screenshotLayout({ platform: 'mobile', device: 'custom-device' })).toBe('mobile');
   });
 });

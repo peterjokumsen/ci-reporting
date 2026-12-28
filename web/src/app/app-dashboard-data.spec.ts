@@ -16,6 +16,7 @@ const manifest: ScreenshotManifest = {
 
 afterEach(() => {
   window.history.replaceState(null, '', '/');
+  document.title = 'CI Report Dashboard';
   TestBed.resetTestingModule();
   vi.restoreAllMocks();
 });
@@ -86,5 +87,144 @@ describe('AppComponent dashboard data loading', () => {
 
     expect(fixture.componentInstance.dashboardState()).toBe('error');
     expect(fixture.componentInstance.dashboardError()).toContain('Invalid CI dashboard report');
+  });
+
+  it('shows consumer repository identity in the header and document titles for every section', async () => {
+    await TestBed.configureTestingModule({
+      imports: [AppComponent],
+      providers: [
+        { provide: ReportDataService, useValue: { load: vi.fn(async () => manifest) } },
+        {
+          provide: DashboardDataService,
+          useValue: {
+            load: vi.fn(async () => ({ status: 'loaded', report: GREEN_DASHBOARD_FIXTURE })),
+          },
+        },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('h1')?.textContent).toContain('example-org/example-app');
+    expect(document.title).toContain('example-org/example-app');
+    expect(document.title).toContain('Overview');
+
+    element.querySelector<HTMLButtonElement>('[data-testid="nav-screenshots"]')!.click();
+    fixture.detectChanges();
+    expect(document.title).toContain('Screenshots · example-org/example-app');
+  });
+
+  it('supports long consumer repository names and legacy reports without repository metadata', async () => {
+    const longRepository = `owner/${'very-long-repository-name-'.repeat(8)}end`;
+    await TestBed.configureTestingModule({
+      imports: [AppComponent],
+      providers: [
+        { provide: ReportDataService, useValue: { load: vi.fn(async () => manifest) } },
+        {
+          provide: DashboardDataService,
+          useValue: {
+            load: vi.fn(async () => ({
+              status: 'loaded' as const,
+              report: { ...GREEN_DASHBOARD_FIXTURE, repository: longRepository },
+            })),
+          },
+        },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).querySelector('h1')?.textContent).toContain(
+      longRepository,
+    );
+    expect(document.title).toContain(longRepository);
+
+    TestBed.resetTestingModule();
+    document.title = 'CI Report Dashboard';
+    await TestBed.configureTestingModule({
+      imports: [AppComponent],
+      providers: [
+        { provide: ReportDataService, useValue: { load: vi.fn(async () => manifest) } },
+        {
+          provide: DashboardDataService,
+          useValue: { load: vi.fn(async () => ({ status: 'missing' as const })) },
+        },
+      ],
+    }).compileComponents();
+    const legacy = TestBed.createComponent(AppComponent);
+    legacy.detectChanges();
+    await legacy.whenStable();
+    legacy.detectChanges();
+    const legacyElement = legacy.nativeElement as HTMLElement;
+    expect(legacyElement.querySelector('h1')?.textContent).toContain('CI Report Dashboard');
+    expect(legacyElement.textContent).not.toContain('ci-reporting');
+    expect(document.title).toContain('CI Report Dashboard');
+  });
+
+  it('includes consumer identity in document titles for direct screenshot deep links', async () => {
+    const shotManifest: ScreenshotManifest = {
+      ...manifest,
+      entries: [
+        {
+          platform: 'web',
+          app: 'consumer-app',
+          device: 'desktop',
+          state: 'ready',
+          status: 'changed',
+          images: {
+            current: 'images/current/consumer-app/desktop/ready.png',
+            previous: 'images/previous/consumer-app/desktop/ready.png',
+            diff: 'images/diff/consumer-app/desktop/ready.png',
+          },
+          diffPixels: 25,
+          comparisonPixels: 100,
+        },
+      ],
+      summary: summarizeEntries([
+        {
+          platform: 'web',
+          app: 'consumer-app',
+          device: 'desktop',
+          state: 'ready',
+          status: 'changed',
+          images: {
+            current: 'images/current/consumer-app/desktop/ready.png',
+            previous: 'images/previous/consumer-app/desktop/ready.png',
+            diff: 'images/diff/consumer-app/desktop/ready.png',
+          },
+          diffPixels: 25,
+          comparisonPixels: 100,
+        },
+      ]),
+    };
+    window.history.replaceState(
+      null,
+      '',
+      '/pr/42/?shot=web%2Fconsumer-app%2Fdesktop%2Fready&mode=side-by-side',
+    );
+    await TestBed.configureTestingModule({
+      imports: [AppComponent],
+      providers: [
+        { provide: ReportDataService, useValue: { load: vi.fn(async () => shotManifest) } },
+        {
+          provide: DashboardDataService,
+          useValue: {
+            load: vi.fn(async () => ({ status: 'loaded', report: GREEN_DASHBOARD_FIXTURE })),
+          },
+        },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('[data-testid="lightbox"]')).not.toBeNull();
+    expect(document.title).toContain('example-org/example-app');
+    expect(document.title).toContain('Screenshots');
   });
 });

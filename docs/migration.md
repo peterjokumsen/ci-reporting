@@ -81,7 +81,11 @@ The working advanced example is
 - **Pinning/upgrades:** upgrade CLI and viewer together on exact tags.
   `reusable-report.yml` callers update only the pinned workflow reference;
   `reusable-publish.yml` callers also update `ci_report_version`. Never use
-  floating `latest` or branch references.
+  floating `latest` or branch references. Upgrading the packaged viewer brings
+  repository identity, section navigation, summary/coverage meters,
+  capability-aware sections, readable metadata disclosures and responsive
+  gallery/comparison layouts without consumer UI code; legacy or
+  screenshot-only reports keep truthful fallbacks.
 - **Artifacts/retention:** `reusable-report.yml` defaults to 14-day artifact
   retention (configurable 1–90 days) and `max_prs: 5` (1–100). Existing site
   snapshots can be preserved with `existing_site_artifact_name` +

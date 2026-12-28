@@ -932,7 +932,7 @@ func TestRootIndexEmptyStatesAndMetadataEscaping(t *testing.T) {
 	for _, want := range []string{
 		"PR #9 screenshot gallery",
 		`href="pr/9/"`,
-		"0 changed, 0 new, 0 removed, 2 unchanged",
+		"0 changed · 0 new · 0 removed · 2 unchanged · 2 total",
 		"&lt;script&gt;alert(1)&lt;/script&gt;",
 		"No nightly report has been published yet.",
 	} {

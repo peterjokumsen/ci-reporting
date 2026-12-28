@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it } from 'vitest';
 import { DashboardAffectedComponent } from './dashboard-affected.component';
+import { DashboardNxComponent } from './dashboard-nx.component';
 import { DashboardOverviewComponent } from './dashboard-overview.component';
 import {
   FAILED_DASHBOARD_FIXTURE,
@@ -38,7 +39,7 @@ describe('DashboardOverviewComponent', () => {
     fixture.componentRef.setInput('report', NO_AFFECTED_DASHBOARD_FIXTURE);
     fixture.detectChanges();
     const element = fixture.nativeElement as HTMLElement;
-    expect(element.textContent).toContain('Yes — verified no affected tasks');
+    expect(element.textContent).toContain('None — verified no affected tasks');
     expect(element.textContent).toContain('affected');
     expect(element.querySelector('[role="alert"]')).toBeNull();
 
@@ -47,7 +48,9 @@ describe('DashboardOverviewComponent', () => {
       makeDashboardFixture({ noAffected: null, gate: { status: 'unknown' } }),
     );
     fixture.detectChanges();
+    expect(element.textContent).toContain('Affected-task status');
     expect(element.textContent).toContain('Unknown — task metadata unavailable or incomplete');
+    expect(element.textContent).not.toContain('No affected tasks');
     expect(element.querySelector('[role="alert"]')?.textContent).toContain('not success');
   });
 });
@@ -114,5 +117,100 @@ describe('DashboardAffectedComponent', () => {
     );
     fixture.detectChanges();
     expect(element.textContent).toContain('Full-scope validation fallback');
+  });
+});
+
+describe('Dashboard section capability states', () => {
+  const nonApplicable = makeDashboardFixture({
+    noAffected: null,
+    nx: { status: 'not-applicable', reason: 'Nx is not configured in this repository.' },
+    scope: {
+      mode: 'full',
+      reason: 'repository-ci',
+      incremental: {
+        mode: 'full',
+        reason: 'no-affected-task-graph',
+        status: 'not-applicable',
+        planStatus: 'not-applicable',
+        targets: [],
+        taskCount: null,
+        affectedProjects: [],
+        affectedProjectCount: null,
+        affectedProjectsKnown: false,
+      },
+      cumulative: {
+        mode: 'full',
+        reason: 'no-affected-task-graph',
+        status: 'not-applicable',
+        planStatus: 'not-applicable',
+        targets: [],
+        taskCount: null,
+        affectedProjects: [],
+        affectedProjectCount: null,
+        affectedProjectsKnown: false,
+      },
+      overlap: {
+        available: false,
+        overlapProjectCount: null,
+        cumulativeOnlyProjectCount: null,
+        cumulativeOnlyProjects: [],
+      },
+    },
+  });
+
+  it('renders concise N/A states when affected projects are explicitly not applicable', async () => {
+    await TestBed.configureTestingModule({
+      imports: [DashboardAffectedComponent],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(DashboardAffectedComponent);
+    fixture.componentRef.setInput('report', nonApplicable);
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('[data-testid="affected-not-applicable"]')?.textContent).toContain(
+      'N/A',
+    );
+    expect(element.querySelector('[data-testid="affected-search"]')).toBeNull();
+    expect(element.querySelectorAll('.scope-card')).toHaveLength(0);
+  });
+
+  it('keeps applicable partial affected-project evidence visible with warnings', async () => {
+    await TestBed.configureTestingModule({
+      imports: [DashboardAffectedComponent],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(DashboardAffectedComponent);
+    fixture.componentRef.setInput('report', PARTIAL_DASHBOARD_FIXTURE);
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('[data-testid="affected-search"]')).not.toBeNull();
+    expect(element.textContent).toContain('do not treat this list as complete');
+  });
+
+  it('renders concise N/A Nx state without unavailable metric walls', async () => {
+    await TestBed.configureTestingModule({
+      imports: [DashboardNxComponent],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(DashboardNxComponent);
+    fixture.componentRef.setInput('report', nonApplicable);
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('[data-testid="nx-not-applicable"]')?.textContent).toContain('N/A');
+    expect(element.textContent).not.toContain('Task and cache measurements are unavailable');
+    expect(element.querySelector('table')).toBeNull();
+  });
+
+  it('preserves full-scope fallback provenance and affected status wording in the overview', async () => {
+    await TestBed.configureTestingModule({
+      imports: [DashboardOverviewComponent],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(DashboardOverviewComponent);
+    fixture.componentRef.setInput('report', nonApplicable);
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.textContent).toContain('Full-scope validation fallback (repository-ci)');
+    expect(element.textContent).toContain('Affected-task status');
+    expect(element.textContent).toContain(
+      'N/A — affected-project scope is explicitly not applicable',
+    );
+    expect(element.textContent).not.toContain('No affected tasks');
   });
 });

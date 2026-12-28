@@ -100,6 +100,7 @@ describe('ReportGalleryComponent', () => {
       true,
     );
     expect(element.textContent).toContain('1 changed/new/removed screenshot');
+    expect(element.textContent).toContain('1 changed · 0 new · 0 removed');
     expect(
       element.querySelector('[data-testid="unchanged-toggle"]')?.getAttribute('aria-expanded'),
     ).toBe('false');

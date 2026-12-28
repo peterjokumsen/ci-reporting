@@ -2,6 +2,7 @@ package screenshotreport
 
 import (
 	"encoding/json"
+	"html"
 	"os"
 	"path/filepath"
 	"strings"
@@ -134,7 +135,8 @@ func TestAssembleSitePublishesDashboardOnlyReportAndLandingMetadata(t *testing.T
 		t.Fatal(err)
 	}
 	if meta.HasScreenshots || meta.CandidateSha != sha || meta.Conclusion != "failure" ||
-		meta.Status != "failure" || meta.RunAttempt != 2 || meta.Title == "" {
+		meta.Status != "failure" || meta.RunAttempt != 2 || meta.Title == "" ||
+		meta.Repository != "example-org/example-app" {
 		t.Fatalf("unexpected dashboard meta: %+v", meta)
 	}
 	indexRaw, err := os.ReadFile(filepath.Join(output, indexFileName))
@@ -143,12 +145,14 @@ func TestAssembleSitePublishesDashboardOnlyReportAndLandingMetadata(t *testing.T
 	}
 	text := string(indexRaw)
 	for _, want := range []string{
-		"CI Report Dashboard",
+		"<title>example-org/example-app · CI Report</title>",
+		"<h1>example-org/example-app</h1>",
 		"PR #9 — &lt;script&gt;alert(1)&lt;/script&gt;",
-		"candidate <code>f9e8d7c6b5a4</code>",
-		"result failure",
-		"attempt 2",
-		"screenshots not included",
+		`<code title="f9e8d7c6b5a4938271605f4e3d2c1b0a99887766">f9e8d7c6b5a4</code>`,
+		`<details class="meta-details"><summary>Full candidate SHA</summary><code>f9e8d7c6b5a4938271605f4e3d2c1b0a99887766</code></details>`,
+		`status-pill status-failure">failure</span>`,
+		">Attempt</span> 2<",
+		"Screenshots</span> unavailable",
 		"pr/9/",
 	} {
 		if !strings.Contains(text, want) {
@@ -157,6 +161,65 @@ func TestAssembleSitePublishesDashboardOnlyReportAndLandingMetadata(t *testing.T
 	}
 	if strings.Contains(text, "<script>alert(1)</script>") {
 		t.Fatalf("root index did not escape dashboard metadata: %s", text)
+	}
+}
+
+func TestRootIndexRepositoryIdentityLongNamesAndLegacyFallback(t *testing.T) {
+	root := t.TempDir()
+	longRepository := "owner/" + strings.Repeat("very-long-repository-name-", 8) + "<script>"
+	doc := dashboardDocument("Long repository report", strings.Repeat("c", 40), "success", "success")
+	doc["repository"] = longRepository
+	longReport := filepath.Join(root, "long-report")
+	writeDashboardReport(t, longReport, doc)
+	longOutput := filepath.Join(root, "long-site")
+	if err := AssembleSite(AssembleOptions{Report: longReport, Output: longOutput, Kind: "pr", PRNumber: 4}); err != nil {
+		t.Fatal(err)
+	}
+	indexRaw, err := os.ReadFile(filepath.Join(longOutput, indexFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexText := string(indexRaw)
+	escapedRepository := html.EscapeString(longRepository)
+	for _, want := range []string{
+		"<title>" + escapedRepository + " · CI Report</title>",
+		"<h1>" + escapedRepository + "</h1>",
+		"overflow-wrap: anywhere",
+	} {
+		if !strings.Contains(indexText, want) {
+			t.Errorf("long repository index missing %q: %s", want, indexText)
+		}
+	}
+	if strings.Contains(indexText, longRepository) {
+		t.Fatalf("long repository index did not escape identity: %s", indexText)
+	}
+	meta := loadReportMeta(filepath.Join(longOutput, "pr", "4"))
+	if meta.Repository != longRepository {
+		t.Fatalf("meta repository = %q", meta.Repository)
+	}
+
+	legacyReport := filepath.Join(root, "legacy-report")
+	writeTestReport(t, legacyReport, "2026-12-25T10:00:00Z", 1)
+	legacyOutput := filepath.Join(root, "legacy-site")
+	if err := AssembleSite(AssembleOptions{Report: legacyReport, Output: legacyOutput, Kind: "nightly"}); err != nil {
+		t.Fatal(err)
+	}
+	legacyRaw, err := os.ReadFile(filepath.Join(legacyOutput, indexFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyText := string(legacyRaw)
+	for _, want := range []string{
+		"<title>CI Report Dashboard</title>",
+		"<h1>CI Report Dashboard</h1>",
+		"Repository identity unavailable in report metadata",
+	} {
+		if !strings.Contains(legacyText, want) {
+			t.Errorf("legacy index missing %q: %s", want, legacyText)
+		}
+	}
+	if strings.Contains(legacyText, "ci-reporting") {
+		t.Fatalf("legacy index fabricated repository identity: %s", legacyText)
 	}
 }
 
@@ -237,5 +300,82 @@ func TestDashboardReportValidationRejectsUnsafeOrMalformedInput(t *testing.T) {
 				t.Fatal("expected invalid dashboard report to fail")
 			}
 		})
+	}
+}
+
+func TestRootIndexReportCardsUseReadableMetadataAndSafeLinks(t *testing.T) {
+	root := t.TempDir()
+	reportDir := filepath.Join(root, "report")
+	doc := dashboardDocument("Scannable report", "f9e8d7c6b5a4938271605f4e3d2c1b0a99887766", "failure", "failure")
+	writeDashboardReport(t, reportDir, doc)
+	output := filepath.Join(root, "site")
+	if err := AssembleSite(AssembleOptions{
+		Report:    reportDir,
+		Output:    output,
+		Kind:      "pr",
+		PRNumber:  9,
+		UpdatedAt: time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(output, indexFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	for _, want := range []string{
+		`<time datetime="2026-12-25T10:00:00Z" title="2026-12-25T10:00:00Z">Dec 25, 2026, 10:00 UTC</time>`,
+		`<span class="meta-label">Candidate</span> <code title="f9e8d7c6b5a4938271605f4e3d2c1b0a99887766">f9e8d7c6b5a4</code>`,
+		`<span class="meta-label">Ref</span> <code>feat/x</code>`,
+		`<span class="meta-label">Screenshots</span> unavailable`,
+		`<a href="https://github.com/example-org/example-app/actions/runs/100" target="_blank" rel="noopener noreferrer">Workflow run #100</a>`,
+		`<span class="status-pill status-failure">failure</span>`,
+		`<a href="pr/9/">Open report</a>`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("root index missing %q", want)
+		}
+	}
+	meta := loadReportMeta(filepath.Join(output, "pr", "9"))
+	if meta.CandidateRef != "feat/x" || meta.RunID != 100 || meta.RunURL == "" {
+		t.Fatalf("meta lost run/candidate metadata: %+v", meta)
+	}
+	if meta.GeneratedAt != "2026-12-25T10:00:00Z" {
+		t.Fatalf("meta lost generated timestamp: %+v", meta)
+	}
+	if _, ok := humanTimestampUTC("2026-12-25T12:00:00+02:00"); !ok {
+		t.Fatal("expected offset timestamp to format")
+	}
+	if got, _ := humanTimestampUTC("2026-12-25T12:00:00+02:00"); got != "Dec 25, 2026, 10:00 UTC" {
+		t.Fatalf("UTC conversion = %q", got)
+	}
+}
+
+func TestRootIndexEmptyPullRequestStatePointsToNightlyWhenAvailable(t *testing.T) {
+	root := t.TempDir()
+	nightlyReport := filepath.Join(root, "nightly-report")
+	writeTestReport(t, nightlyReport, "2026-12-25T10:00:00Z", 1)
+	output := filepath.Join(root, "site")
+	if err := AssembleSite(AssembleOptions{
+		Report:    nightlyReport,
+		Output:    output,
+		Kind:      "nightly",
+		UpdatedAt: time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(output, indexFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	for _, want := range []string{
+		`No pull request reports have been published yet. Open the <a href="nightly/">latest nightly report</a>.`,
+		`Status not recorded`,
+		`<span class="meta-label">Screenshots</span> 0 changed · 0 new · 0 removed · 1 unchanged · 1 total`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("nightly-only index missing %q: %s", want, text)
+		}
 	}
 }

@@ -8,13 +8,15 @@ publish static CI dashboards and screenshot reports from existing CI evidence.
 
 [Live demo](https://peterjokumsen.github.io/ci-reporting/) · [Quickstart](docs/quickstart.md) · [Architecture](docs/architecture.md) · [Workflow reference](docs/workflows.md)
 
-![CI report dashboard](docs/assets/dashboard.png)
+![CI report dashboard showing repository identity, section navigation, overview summary and coverage meters](docs/assets/dashboard.jpg)
 
 ## Architecture
 
 `ci-report` owns evidence collection, dashboard/report generation, publication
-layout, retention, landing pages and the Angular viewer; consumers own their CI
-workflow and optional deployment. See [docs/architecture.md](docs/architecture.md).
+layout, retention, landing pages and the Angular viewer, which adds repository
+identity, URL-backed section navigation, summary/coverage meters, capability-aware
+sections, readable metadata and responsive gallery/comparison layouts. Consumers
+own CI and optional deployment; see [docs/architecture.md](docs/architecture.md).
 
 ## Prerequisites
 
@@ -74,5 +76,5 @@ GitHub Actions minutes, artifact quotas and hosting costs. See
 ## Documentation
 
 - [Quickstart](docs/quickstart.md) · [Architecture](docs/architecture.md) · [Workflow reference](docs/workflows.md) · [CLI reference](docs/cli.md)
-- [Migration](docs/migration.md) · [Release guide](docs/release.md) · [Viewer contracts](web/README.md) · [Consumer example](examples/consumer-repo/README.md)
+- [Migration](docs/migration.md) · [Release guide](docs/release.md) · [Viewer contracts](web/README.md) · [UX/UI evidence](docs/ux-evidence/README.md) · [Consumer example](examples/consumer-repo/README.md)
 - [Dogfooding](docs/dogfooding.md) · [Contributing](CONTRIBUTING.md) · [Agent requirements](AGENTS.md)

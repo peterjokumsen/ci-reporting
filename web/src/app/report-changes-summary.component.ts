@@ -12,6 +12,10 @@ import { formatInteger } from './report-display';
           changeCount() === 1 ? '' : 's'
         }}
         match the current filters.
+        <span class="changes-breakdown">
+          {{ format(changedCount()) }} changed · {{ format(newCount()) }} new ·
+          {{ format(removedCount()) }} removed
+        </span>
       </p>
       @if (unchangedCount() > 0) {
         <button
@@ -51,11 +55,21 @@ import { formatInteger } from './report-display';
       margin: 0;
       font-size: var(--report-font-size-sm);
     }
+
+    .changes-breakdown {
+      display: block;
+      margin-top: 0.15rem;
+      color: var(--report-text-muted);
+      font-size: var(--report-font-size-xs);
+    }
   `,
 })
 export class ReportChangesSummaryComponent {
   readonly changeCount = input.required<number>();
   readonly unchangedCount = input.required<number>();
+  readonly changedCount = input(0);
+  readonly newCount = input(0);
+  readonly removedCount = input(0);
   readonly showUnchanged = input.required<boolean>();
   readonly toggleUnchanged = output<void>();
   readonly format = formatInteger;

@@ -15,6 +15,11 @@
   { "version": "v0.3.0", "manifestSchemaVersion": 1 }
   ```
 
+- The packaged viewer delivers the current report UI (repository identity,
+  URL-backed section navigation, summary/coverage meters, capability-aware
+  sections, readable metadata disclosures, responsive gallery/comparison layouts
+  and shared themes); upgrade viewer and CLI together on matching tags.
+
 - CLI/viewer compatibility requires the same manifest schema (`1`) and the same
   major version. Breaking changes bump major and schema together. Local source
   builds without `version.json` remain accepted by `ci-report build`.
