@@ -159,7 +159,7 @@ report-minimal:
     checks: read
   uses: ./.github/workflows/reusable-report.yml
   with:
-    pre_release_tooling_run_id: ${{ inputs.run_id || github.event.workflow_run.id }}
+    pre_release_tooling_run_id: auto
 ```
 
 It has no checkout, scripts, dogfood helpers, custom evidence artifacts,
@@ -168,16 +168,19 @@ attempt, jobs, durations, links and run-conclusion gate evidence; it does not
 enable test/coverage/Sonar/screenshot adapters. Because `reusable-report.yml`
 is not yet present in a published release, this lane uses same-revision local
 workflow orchestration and explicitly trusted pre-release candidate tooling
-from the source CI run. That is pre-release validation only and is clearly
-distinct from a real pinned-release consumer smoke test; it does not claim a
-released workflow was tested. Its report and site artifacts use the default
-`ci-report-report` and `ci-report-site` names with bounded retention.
+resolved from the latest successful trusted-branch `push` CI run (validated
+same-repository, non-fork provenance). It never executes candidate binaries
+from PR or fork source runs, so PR/fork reports remain safe. That is pre-release
+validation only and is clearly distinct from a real pinned-release consumer smoke test; it does not claim a released workflow was tested. Its report and
+site artifacts use the default `ci-report-report` and `ci-report-site` names
+with bounded retention.
 
 ### Rich opt-in lane (`dogfood-rich.yml`)
 
 `dogfood-rich.yml` is a manual-dispatch-only lane that exercises progressive
 enhancements through the public reusable workflow and a source-run config
-artifact (`report-config`). The config enables the existing Go/Vitest/
+artifact (`report-config`). It resolves pre-release candidate tooling from the
+latest trusted-branch CI run, never from the source PR run. The config enables the existing Go/Vitest/
 Playwright test adapters, Go/LCOV coverage adapters, SonarCloud evidence,
 viewer screenshot artifact and baseline selection/comparison, plus the standard
 dashboard links/extension behavior. It uses custom artifact names
@@ -191,12 +194,12 @@ The minimal lane validates basic mode offline and on real source evidence via
 local workflow orchestration and candidate tooling. A live pinned-release
 consumer smoke test for `reusable-report.yml` is a post-release validation
 requirement that needs a subsequent human-merged release publishing the
-workflow and matching CLI/viewer assets. Once that release exists, update a
-live consumer lane to reference
-`reusable-report.yml@<exact-tag>` with no `pre_release_tooling_run_id` and
-verify the derived exact tag, checksum-verified assets, generated report and
-artifact outputs. Do not treat the pre-release candidate lane as released
-consumer evidence.
+workflow and matching CLI/viewer assets; `v0.2.0` predates the workflow and
+`v0.3.0` is the next exact target tag. Once that release exists, update a live
+consumer lane to reference `reusable-report.yml@<exact-tag>` with no
+`pre_release_tooling_run_id` and verify the derived exact tag from `refs/tags/`,
+checksum-verified assets, generated report and native artifact outputs. Do not
+treat the pre-release candidate lane as released consumer evidence.
 
 ## Trusted GitHub Pages publishing
 

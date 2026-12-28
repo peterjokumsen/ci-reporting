@@ -316,7 +316,7 @@ func TestMinimalAndRichDogfoodWorkflowContracts(t *testing.T) {
 		"workflow_dispatch:",
 		"permissions:\n      contents: read\n      actions: read\n      checks: read",
 		"uses: ./.github/workflows/reusable-report.yml",
-		"pre_release_tooling_run_id: ${{ inputs.run_id || github.event.workflow_run.id }}",
+		"pre_release_tooling_run_id: auto",
 		"run_id: ${{ inputs.run_id || '' }}",
 		"run_attempt: ${{ inputs.run_attempt || '' }}",
 		"pre-release candidate",
@@ -335,17 +335,19 @@ func TestMinimalAndRichDogfoodWorkflowContracts(t *testing.T) {
 		"actions: write",
 		"@latest",
 	)
-	if strings.Contains(minimal, "pre_release_tooling_run_id") == false {
-		t.Fatal("minimal lane must explicitly declare its pre-release candidate tooling boundary")
+	if strings.Count(minimal, "pre_release_tooling_run_id: auto") != 1 {
+		t.Fatal("minimal lane must explicitly request trusted pre-release candidate tooling, never source PR artifacts")
 	}
+	rejectText(t, "dogfood-minimal.yml", minimal, "pre_release_tooling_run_id: ${{ github.event.workflow_run.id", "pre_release_tooling_run_id: ${{ inputs.run_id")
 
 	rich := readContractFile(t, root, ".github/workflows/dogfood-rich.yml")
+	rejectText(t, "dogfood-rich.yml", rich, "pre_release_tooling_run_id: ${{ inputs.run_id")
 	requireText(t, "dogfood-rich.yml", rich,
 		"name: dogfood-rich",
 		"workflow_dispatch:",
 		"permissions:\n      contents: read\n      actions: read\n      checks: read",
 		"uses: ./.github/workflows/reusable-report.yml",
-		"pre_release_tooling_run_id: ${{ inputs.run_id }}",
+		"pre_release_tooling_run_id: auto",
 		"report_config_artifact_name: report-config",
 		"report_artifact_name: ci-report-rich-report",
 		"site_artifact_name: ci-report-rich-site",
