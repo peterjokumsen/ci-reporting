@@ -8,7 +8,7 @@
 *.out
 vendor/
 dist/
-ci-report
+/ci-report
 
 # Node / Angular
 node_modules/
