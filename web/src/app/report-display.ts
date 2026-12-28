@@ -59,3 +59,15 @@ export function sameEntry(left: ScreenshotManifestEntry, right: ScreenshotManife
     left.state === right.state
   );
 }
+
+export type ScreenshotLayout = 'desktop' | 'mobile';
+
+const MOBILE_DEVICE_PATTERN =
+  /(?:^|[-_.])(?:mobile|phone|iphone|android|pixel|ipad|tablet)(?:[-_.]|$)/i;
+
+export function screenshotLayout(
+  entry: Pick<ScreenshotManifestEntry, 'platform' | 'device'>,
+): ScreenshotLayout {
+  if (entry.platform === 'mobile') return 'mobile';
+  return MOBILE_DEVICE_PATTERN.test(entry.device) ? 'mobile' : 'desktop';
+}

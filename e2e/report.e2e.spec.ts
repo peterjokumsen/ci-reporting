@@ -6,13 +6,57 @@ import { copyFileSync, cpSync, existsSync, readFileSync, mkdirSync, mkdtempSync,
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { deflateSync } from 'node:zlib';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const themeStorageKey = 'ci-screenshot-report-theme';
-const png = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nS8AAAAASUVORK5CYII=',
-  'base64',
-);
+
+function crc32(buffer: Buffer): number {
+  let crc = 0xffffffff;
+  for (const byte of buffer) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const typeBytes = Buffer.from(type, 'ascii');
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length);
+  const checksum = Buffer.alloc(4);
+  checksum.writeUInt32BE(crc32(Buffer.concat([typeBytes, data])));
+  return Buffer.concat([length, typeBytes, data, checksum]);
+}
+
+function makePng(width: number, height: number): Buffer {
+  const stride = 1 + width * 3;
+  const raw = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y += 1) {
+    const row = y * stride;
+    raw[row] = 0;
+    for (let x = 0; x < width; x += 1) {
+      const offset = row + 1 + x * 3;
+      const header = y < Math.min(64, height) || (x < Math.min(32, width) && y < height / 2);
+      raw[offset] = header ? 27 : 226;
+      raw[offset + 1] = header ? 75 : 232;
+      raw[offset + 2] = header ? 170 : 240;
+    }
+  }
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 2;
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    pngChunk('IHDR', header),
+    pngChunk('IDAT', deflateSync(raw)),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -88,10 +132,15 @@ function startStaticServer(root: string, prefix = '/ci-reporting'): Promise<stri
 test.beforeAll(async () => {
   tempRoot = mkdtempSync(join(tmpdir(), 'ci-report-e2e-'));
   const currentDir = join(tempRoot, 'current');
+  const desktopPng = makePng(1280, 800);
+  const mobilePng = makePng(390, 844);
   mkdirSync(join(currentDir, 'consumer-app', 'desktop'), { recursive: true });
   mkdirSync(join(currentDir, 'consumer-app', 'phone'), { recursive: true });
-  writeFileSync(join(currentDir, 'consumer-app', 'desktop', 'ready.png'), png);
-  writeFileSync(join(currentDir, 'consumer-app', 'phone', 'ready.png'), png);
+  writeFileSync(join(currentDir, 'consumer-app', 'desktop', 'ready.png'), desktopPng);
+  writeFileSync(join(currentDir, 'consumer-app', 'desktop', 'secondary.png'), desktopPng);
+  writeFileSync(join(currentDir, 'consumer-app', 'desktop', 'new-state.png'), desktopPng);
+  writeFileSync(join(currentDir, 'consumer-app', 'phone', 'ready.png'), mobilePng);
+  writeFileSync(join(currentDir, 'consumer-app', 'phone', 'onboarding.png'), mobilePng);
 
   const expectedCoveragePath = join(tempRoot, 'expected-coverage.json');
   writeFileSync(
@@ -157,19 +206,29 @@ test.beforeAll(async () => {
     }),
   );
   const comparisonDir = join(tempRoot, 'comparison');
-  const changedAssetDir = join(comparisonDir, 'changes', 'consumer-app', 'desktop', 'ready');
-  mkdirSync(changedAssetDir, { recursive: true });
-  writeFileSync(join(changedAssetDir, 'previous.png'), png);
-  writeFileSync(join(changedAssetDir, 'current.png'), png);
-  writeFileSync(join(changedAssetDir, 'diff.png'), png);
+  const writeAssets = (relativeDir: string, data: Buffer, includeDiff: boolean): void => {
+    const dir = join(comparisonDir, relativeDir);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'previous.png'), data);
+    writeFileSync(join(dir, 'current.png'), data);
+    if (includeDiff) writeFileSync(join(dir, 'diff.png'), data);
+  };
+  writeAssets('changes/consumer-app/desktop/ready', desktopPng, true);
+  writeAssets('changes/consumer-app/desktop/secondary', desktopPng, true);
+  writeAssets('changes/consumer-app/phone/onboarding', mobilePng, true);
+  mkdirSync(join(comparisonDir, 'removed', 'consumer-app', 'desktop'), { recursive: true });
+  writeFileSync(
+    join(comparisonDir, 'removed', 'consumer-app', 'desktop', 'removed-state.png'),
+    desktopPng,
+  );
   const resultsPath = join(comparisonDir, 'results.json');
   writeFileSync(
     resultsPath,
     JSON.stringify({
-      baseline: { label: 'e2e baseline', directory: null, screenshotCount: 1 },
-      current: { directory: currentDir, screenshotCount: 2 },
+      baseline: { label: 'e2e baseline', directory: null, screenshotCount: 4 },
+      current: { directory: currentDir, screenshotCount: 5 },
       scope: { apps: ['consumer-app'] },
-      summary: { changed: 1, new: 0, removed: 0, unchanged: 1, current: 2, baseline: 1 },
+      summary: { changed: 3, new: 1, removed: 1, unchanged: 1, current: 5, baseline: 4 },
       changed: [
         {
           app: 'consumer-app',
@@ -178,18 +237,68 @@ test.beforeAll(async () => {
           key: 'consumer-app/desktop/ready',
           anchor: 'change-consumer-app-desktop-ready',
           diffPixels: 1,
-          comparisonPixels: 1,
-          previous: { width: 1, height: 1 },
-          current: { width: 1, height: 1 },
+          comparisonPixels: 100,
+          previous: { width: 1280, height: 800 },
+          current: { width: 1280, height: 800 },
           assets: {
             previous: 'changes/consumer-app/desktop/ready/previous.png',
             current: 'changes/consumer-app/desktop/ready/current.png',
             diff: 'changes/consumer-app/desktop/ready/diff.png',
           },
         },
+        {
+          app: 'consumer-app',
+          device: 'desktop',
+          state: 'secondary',
+          key: 'consumer-app/desktop/secondary',
+          anchor: 'change-consumer-app-desktop-secondary',
+          diffPixels: 50,
+          comparisonPixels: 100,
+          previous: { width: 1280, height: 800 },
+          current: { width: 1280, height: 800 },
+          assets: {
+            previous: 'changes/consumer-app/desktop/secondary/previous.png',
+            current: 'changes/consumer-app/desktop/secondary/current.png',
+            diff: 'changes/consumer-app/desktop/secondary/diff.png',
+          },
+        },
+        {
+          app: 'consumer-app',
+          device: 'phone',
+          state: 'onboarding',
+          key: 'consumer-app/phone/onboarding',
+          anchor: 'change-consumer-app-phone-onboarding',
+          diffPixels: 25,
+          comparisonPixels: 100,
+          previous: { width: 390, height: 844 },
+          current: { width: 390, height: 844 },
+          assets: {
+            previous: 'changes/consumer-app/phone/onboarding/previous.png',
+            current: 'changes/consumer-app/phone/onboarding/current.png',
+            diff: 'changes/consumer-app/phone/onboarding/diff.png',
+          },
+        },
       ],
-      newScreenshots: [],
-      removed: [],
+      newScreenshots: [
+        {
+          app: 'consumer-app',
+          device: 'desktop',
+          state: 'new-state',
+          key: 'consumer-app/desktop/new-state',
+          anchor: 'new-consumer-app-desktop-new-state',
+          asset: '',
+        },
+      ],
+      removed: [
+        {
+          app: 'consumer-app',
+          device: 'desktop',
+          state: 'removed-state',
+          key: 'consumer-app/desktop/removed-state',
+          anchor: 'removed-consumer-app-desktop-removed-state',
+          asset: 'removed/consumer-app/desktop/removed-state.png',
+        },
+      ],
     }),
   );
 
@@ -925,6 +1034,216 @@ test('hides non-applicable sections, keeps Nx and zero-task evidence, and preser
   await page.waitForSelector('#dashboard-affected-title');
   await expect(page.locator('body')).toContainText('Verified empty affected scope (0 projects)');
   expect(errors).toEqual([]);
+});
+
+test('renders responsive Changes/Gallery layout, filtering, sorting and comparison viewer', async () => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const local = await context.newPage();
+  const errors: string[] = [];
+  local.on('pageerror', (error) => errors.push(error.message));
+
+  await local.goto(`${baseUrl}/pr/42/?section=screenshots&view=changes`);
+  await local.waitForSelector('[data-testid="filter-toolbar"]');
+  await expect(local.locator('[data-testid="view-changes"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(local.locator('[data-testid="result-count"]')).toContainText(
+    'Showing 5 changed/new/removed of 6 matching screenshots',
+  );
+  await expect(local.locator('[data-testid="result-count"]')).toContainText(
+    '1 unchanged hidden in Changes view',
+  );
+  await expect(local.locator('.changes-summary')).toContainText('3 changed · 1 new · 1 removed');
+  await expect(local.locator('.entry-card')).toHaveCount(5);
+  await expect(local.locator('.entry-card[data-status="unchanged"]')).toHaveCount(0);
+
+  const desktopChanged = local
+    .locator('.entry-card[data-status="changed"][data-layout="desktop"]')
+    .first();
+  await expect(desktopChanged.locator('.compare-figure figcaption')).toHaveText([
+    'Baseline',
+    'Current',
+    'Pixel diff',
+  ]);
+  const desktopImage = desktopChanged.locator('.compare-figure img').first();
+  await expect
+    .poll(() => desktopImage.evaluate((image) => (image as HTMLImageElement).naturalWidth))
+    .toBeGreaterThan(0);
+  const desktopMetrics = await desktopImage.evaluate((image) => {
+    const img = image as HTMLImageElement;
+    const rect = img.getBoundingClientRect();
+    return { width: rect.width, height: rect.height, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight };
+  });
+  expect(desktopMetrics.width).toBeGreaterThan(300);
+  expect(
+    Math.abs(
+      desktopMetrics.width / desktopMetrics.height -
+        desktopMetrics.naturalWidth / desktopMetrics.naturalHeight,
+    ),
+  ).toBeLessThan(0.05);
+
+  const mobileCard = local
+    .locator('.entry-card[data-status="changed"][data-layout="mobile"]')
+    .first();
+  await expect(mobileCard).toBeVisible();
+  const mobileWidth = await mobileCard.evaluate((element) => element.getBoundingClientRect().width);
+  expect(mobileWidth).toBeLessThan(560);
+  const mobileImage = mobileCard.locator('.compare-figure img').first();
+  await expect
+    .poll(() => mobileImage.evaluate((image) => (image as HTMLImageElement).naturalWidth))
+    .toBeGreaterThan(0);
+  const mobileMetrics = await mobileImage.evaluate((image) => {
+    const img = image as HTMLImageElement;
+    const rect = img.getBoundingClientRect();
+    return { width: rect.width, height: rect.height, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight };
+  });
+  expect(
+    Math.abs(
+      mobileMetrics.width / mobileMetrics.height -
+        mobileMetrics.naturalWidth / mobileMetrics.naturalHeight,
+    ),
+  ).toBeLessThan(0.05);
+
+  await local.locator('[data-testid="unchanged-toggle"]').click();
+  await expect(local.locator('.entry-card')).toHaveCount(6);
+  await expect(local.locator('[data-testid="result-count"]')).toContainText(
+    'Showing 6 of 6 screenshots',
+  );
+  await expect(local.locator('.entry-card[data-status="unchanged"]')).toHaveCount(1);
+
+  await local.locator('[data-testid="view-gallery"]').click();
+  await local.waitForSelector('.gallery-grid');
+  await expect(local.locator('[data-testid="view-gallery"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(local.locator('.gallery-grid .entry-card')).toHaveCount(6);
+
+  await local.goto(`${baseUrl}/pr/42/?section=screenshots&view=changes&sort=largest-change`);
+  await local.waitForSelector('[data-testid="filter-toolbar"]');
+  await expect(local.locator('[data-testid="sort-order"]')).toHaveValue('largest-change');
+  await expect(local.locator('.entry-card[data-status="changed"] h3').first()).toContainText(
+    'secondary',
+  );
+
+  await local.goto(`${baseUrl}/pr/42/?section=screenshots&view=changes&status=new`);
+  await local.waitForSelector('[data-testid="filter-toolbar"]');
+  await expect(local.locator('.entry-card')).toHaveCount(1);
+  await expect(local.locator('.entry-card')).toHaveAttribute('data-status', 'new');
+  await expect(local.locator('[data-testid="active-filters"]')).toContainText('Status: new');
+
+  await local.goto(
+    `${baseUrl}/pr/42/?section=screenshots&view=changes&status=changed&sort=largest-change`,
+  );
+  await local.waitForSelector('[data-testid="filter-toolbar"]');
+  await local.locator('.entry-card .inspect-button').first().click();
+  await local.waitForSelector('[data-testid="lightbox"]');
+  const dialog = local.locator('[data-testid="lightbox"]');
+  await expect(dialog.locator('.viewer-figure figcaption')).toHaveText(['Baseline', 'Current']);
+  const stageBox = await dialog.locator('.viewer-stage').boundingBox();
+  expect(stageBox?.height ?? 0).toBeGreaterThan(260);
+  await expect(dialog.locator('.viewer-downloads a')).toHaveCount(3);
+  await dialog.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(dialog.locator('.viewer-zoom')).toContainText('1.25');
+  await dialog.getByRole('button', { name: 'Pixel diff' }).click();
+  await expect(dialog.locator('.viewer-figure figcaption')).toHaveText(['Pixel diff']);
+  await dialog.getByRole('button', { name: 'Overlay slider' }).click();
+  await expect(dialog.locator('[data-testid="overlay-controls"]')).toBeVisible();
+  await expect(dialog.locator('.viewer-figure figcaption')).toHaveText([
+    'Overlay — Baseline / Current',
+  ]);
+  await expect(dialog.locator('input[type="range"]')).toHaveCount(1);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(local.locator('[data-testid="lightbox"]')).toHaveCount(0);
+
+  await local.goto(`${baseUrl}/pr/42/?section=screenshots&view=changes&status=new`);
+  await local.waitForSelector('[data-testid="filter-toolbar"]');
+  await local.locator('.entry-card .image-button').first().click();
+  await expect(local.locator('[data-testid="lightbox"]')).toContainText(
+    'New screenshot — no baseline is available yet.',
+  );
+  await expect(
+    local.locator('[data-testid="lightbox"]').getByRole('button', { name: 'Baseline only' }),
+  ).toBeDisabled();
+  await local.locator('[data-testid="lightbox"]').getByRole('button', { name: 'Close', exact: true }).click();
+
+  await local.goto(`${baseUrl}/pr/42/?section=screenshots&view=changes&status=removed`);
+  await local.waitForSelector('[data-testid="filter-toolbar"]');
+  await local.locator('.entry-card .image-button').first().click();
+  await expect(local.locator('[data-testid="lightbox"]')).toContainText(
+    'Removed screenshot — only the baseline image is available.',
+  );
+  await expect(
+    local.locator('[data-testid="lightbox"]').getByRole('button', { name: 'Current only' }),
+  ).toBeDisabled();
+  await local.keyboard.press('Escape');
+  await expect(local.locator('[data-testid="lightbox"]')).toHaveCount(0);
+
+  expect(errors).toEqual([]);
+  await context.close();
+});
+
+test('keeps screenshot gallery and comparison viewer usable at mobile width', async () => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const local = await context.newPage();
+  await local.goto(`${baseUrl}/pr/42/?section=screenshots&view=changes`);
+  await local.waitForSelector('[data-testid="filter-toolbar"]');
+  await expect(local.locator('.entry-card')).toHaveCount(5);
+  const overflow = await local.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(1);
+  const changed = local.locator('.entry-card[data-status="changed"]').first();
+  const image = changed.locator('.compare-figure img').first();
+  await expect
+    .poll(() => image.evaluate((node) => (node as HTMLImageElement).naturalWidth))
+    .toBeGreaterThan(0);
+  const metrics = await image.evaluate((node) => {
+    const img = node as HTMLImageElement;
+    const rect = img.getBoundingClientRect();
+    return { width: rect.width, height: rect.height, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight };
+  });
+  expect(metrics.width).toBeLessThanOrEqual(390);
+  expect(
+    Math.abs(
+      metrics.width / metrics.height - metrics.naturalWidth / metrics.naturalHeight,
+    ),
+  ).toBeLessThan(0.05);
+
+  await changed.locator('.inspect-button').click();
+  await local.waitForSelector('[data-testid="lightbox"]');
+  const dialog = local.locator('[data-testid="lightbox"]');
+  const stageBox = await dialog.locator('.viewer-stage').boundingBox();
+  expect(stageBox?.height ?? 0).toBeGreaterThan(220);
+  await expect(dialog.locator('.viewer-figure figcaption')).toHaveText(['Baseline', 'Current']);
+  const toolbarBox = await dialog.locator('.viewer-toolbar').first().boundingBox();
+  expect(toolbarBox?.width ?? 0).toBeLessThanOrEqual(390);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await context.close();
+});
+
+test('shows screenshot loading and error states on the production viewer', async () => {
+  const context = await browser.newContext();
+  const local = await context.newPage();
+  let releaseManifest!: () => void;
+  const manifestGate = new Promise<void>((resolve) => {
+    releaseManifest = resolve;
+  });
+  await local.route('**/manifest.json', async (route) => {
+    const response = await route.fetch();
+    await manifestGate;
+    await route.fulfill({ response });
+  });
+  await local.goto(`${baseUrl}/pr/42/?section=screenshots`, { waitUntil: 'domcontentloaded' });
+  await expect(local.getByText('Loading screenshot report…')).toBeVisible();
+  releaseManifest();
+  await local.waitForSelector('[data-testid="filter-toolbar"]');
+  await local.unroute('**/manifest.json');
+
+  await local.route('**/manifest.json', (route) =>
+    route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }),
+  );
+  await local.goto(`${baseUrl}/pr/44/?section=screenshots`);
+  await expect(local.locator('.error-message')).toContainText(
+    'Unable to load the screenshot report',
+  );
+  await local.unroute('**/manifest.json');
+  await context.close();
 });
 
 test('renders minimal generic dashboard from arbitrary evidence without optional integrations', async () => {

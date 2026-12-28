@@ -42,6 +42,12 @@ describe('ReportScreenshotCardComponent', () => {
     const events: CardOpenEvent[] = [];
     fixture.componentInstance.open.subscribe((event) => events.push(event));
     expect(element.querySelectorAll('.compare-figure')).toHaveLength(3);
+    expect(
+      Array.from(element.querySelectorAll('.compare-figure figcaption')).map((caption) =>
+        caption.textContent?.trim(),
+      ),
+    ).toEqual(['Baseline', 'Current', 'Pixel diff']);
+    expect(element.querySelector('.entry-card')?.getAttribute('data-layout')).toBe('desktop');
     expect(element.textContent).toContain('25 of 100 pixels changed (25.00%)');
     expect(element.textContent).toContain('Inspect comparison');
     const images = Array.from(element.querySelectorAll('img'));
@@ -80,5 +86,13 @@ describe('ReportScreenshotCardComponent', () => {
       expect(element.querySelector('img')?.getAttribute('loading')).toBe('lazy');
       TestBed.resetTestingModule();
     }
+  });
+
+  it('marks mobile captures for responsive card layout and preserves full image aspect ratios', async () => {
+    const fixture = await render({ ...changed, platform: 'web', device: 'mobile-390' });
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('.entry-card')?.getAttribute('data-layout')).toBe('mobile');
+    const images = Array.from(element.querySelectorAll('img'));
+    expect(images.length).toBe(3);
   });
 });

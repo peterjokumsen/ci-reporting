@@ -15,7 +15,7 @@ import {
 } from './report-filters';
 import { REPORT_SORT_OPTIONS, type ReportSortKey } from './report-metrics';
 
-export const REPORT_VIEWS = ['matrix', 'gallery', 'changes'] as const;
+export const REPORT_VIEWS = ['changes', 'gallery', 'matrix'] as const;
 export type ReportView = (typeof REPORT_VIEWS)[number];
 
 export const VIEWER_MODES = [

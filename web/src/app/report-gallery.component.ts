@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { ReportChangesSummaryComponent } from './report-changes-summary.component';
 import { formatInteger, groupPanelId } from './report-display';
 import type { ReportAppGroup } from './report-filters';
@@ -34,6 +34,14 @@ export class ReportGalleryComponent {
   readonly openEntry = output<CardOpenEvent>();
 
   readonly format = formatInteger;
+  readonly changeBreakdown = computed(() => {
+    const entries = this.groups().flatMap((group) => group.entries);
+    return {
+      changed: entries.filter((entry) => entry.status === 'changed').length,
+      new: entries.filter((entry) => entry.status === 'new').length,
+      removed: entries.filter((entry) => entry.status === 'removed').length,
+    };
+  });
 
   isCollapsed(platform: string, app: string): boolean {
     return this.collapsedGroups().has(`${platform}/${app}`);

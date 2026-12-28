@@ -1,5 +1,5 @@
 @let shot = entry();
-<article class="entry-card" [attr.data-status]="shot.status">
+<article class="entry-card" [attr.data-status]="shot.status" [attr.data-layout]="layout()">
   <header class="entry-header">
     <h3>{{ shot.state }}</h3>
     <span [class]="'status-badge status-' + shot.status">

@@ -212,6 +212,20 @@ analysis/documentation groups. Comparison views consistently use Baseline and
 Current labels, and copied-link mutability warnings use one concise shared
 notice component.
 
+## Screenshot gallery and comparison layout
+
+Gallery and Changes views consume available width with responsive cards and
+natural-aspect previews: desktop captures render landscape previews side by
+side, mobile/portrait captures use narrower cards and preserved full-image
+aspect ratios (no stretch or misleading crop). Changed entries span the
+available width and show Baseline, Current and Pixel diff previews with
+change counts/percentages; new/removed entries are prioritized in Changes with
+unchanged entries behind an explicit toggle. Matrix, Gallery and Changes views
+remain available, the Changes view exposes visible and hidden result counts,
+and the comparison viewer preserves a flex-filling image stage, responsive
+toolbars, clear Baseline/Current/Diff captions, zoom/pan/download/deep links
+and the existing overlay reveal slider behavior.
+
 ## Shared theme and compatibility
 
 - Theme preference is stored under

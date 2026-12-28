@@ -6,9 +6,11 @@ Playwright end-to-end validation for the real publication pipeline:
 2. Generate screenshots, expected coverage and provenance metadata, then run
    `ci-report build` with `--app-dir`.
 3. Assemble a PR site with `ci-report assemble --pr-number`.
-4. Serve the assembled site, render it in Chromium and verify matrix coverage,
-   the screenshot gallery/viewer and shared theme persistence with the Go
-   landing page.
+4. Serve the assembled site under a non-root base path, render it in Chromium
+   and verify matrix coverage, responsive desktop/mobile gallery and Changes
+   layouts, comparison viewer behaviours, loading/error states, section deep
+   links/history, capability-aware sections, metadata readability and shared
+   theme persistence with the Go landing page.
 5. Capture deterministic production viewer screenshots for
    `dist/.playwright/screenshots/ci-report-viewer/<device>/<state>.png` across
    desktop (`desktop-1280`) and mobile (`mobile-390`) viewports and light/dark

@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, input, output } from '@an
 import { DashboardCheckMatrixComponent } from './dashboard-check-matrix.component';
 import { DashboardLinksComponent } from './dashboard-links.component';
 import { DashboardSummaryComponent } from './dashboard-summary.component';
+import { isAffectedApplicable } from './dashboard-capabilities';
 import { ReportCommitComponent } from '../report-commit.component';
 import { ReportTimestampComponent } from '../report-timestamp.component';
 import {
@@ -33,6 +34,8 @@ export class DashboardOverviewComponent {
 
   readonly openQuality = output<void>();
   readonly openScreenshots = output<void>();
+
+  readonly affectedApplicable = computed(() => isAffectedApplicable(this.report()));
 
   readonly failedChecks = computed<DashboardCheck[]>(() =>
     this.report().checks.filter((check) => check.required && isFailureStatus(check.status)),
@@ -69,6 +72,9 @@ export class DashboardOverviewComponent {
   }
 
   noAffectedLabel(): string {
+    if (!this.affectedApplicable()) {
+      return 'N/A — affected-project scope is explicitly not applicable';
+    }
     const value = this.report().noAffected;
     if (value === true) return 'None — verified no affected tasks';
     if (value === false) return 'Present — affected tasks were recorded';

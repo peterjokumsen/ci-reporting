@@ -160,23 +160,139 @@
           <div class="viewer-compare-grid">
             <figure class="viewer-figure">
               <figcaption>Baseline</figcaption>
-              @if (current.images.previous && !isImageFailed(current, 'previous')) {
+              <div class="viewer-figure-body">
+                @if (current.images.previous && !isImageFailed(current, 'previous')) {
+                  <img
+                    class="viewer-image"
+                    [class.viewer-image--actual]="actualSize()"
+                    [style.transform]="viewerTransform()"
+                    [src]="current.images.previous"
+                    [alt]="'Baseline screenshot of ' + current.app + ' ' + current.state"
+                    draggable="false"
+                    (load)="onImageLoad(current, 'previous', $event)"
+                    (error)="onImageError(current, 'previous')"
+                  />
+                } @else {
+                  <p class="image-fallback">Baseline image unavailable</p>
+                }
+              </div>
+            </figure>
+            <figure class="viewer-figure">
+              <figcaption>Current</figcaption>
+              <div class="viewer-figure-body">
+                @if (current.images.current && !isImageFailed(current, 'current')) {
+                  <img
+                    class="viewer-image"
+                    [class.viewer-image--actual]="actualSize()"
+                    [style.transform]="viewerTransform()"
+                    [src]="current.images.current"
+                    [alt]="'Current screenshot of ' + current.app + ' ' + current.state"
+                    draggable="false"
+                    (load)="onImageLoad(current, 'current', $event)"
+                    (error)="onImageError(current, 'current')"
+                  />
+                } @else {
+                  <p class="image-fallback">Current image unavailable</p>
+                }
+              </div>
+            </figure>
+          </div>
+        }
+        @case ('overlay') {
+          <figure class="viewer-figure viewer-figure--single">
+            <figcaption>Overlay — Baseline / Current</figcaption>
+            <div class="viewer-figure-body viewer-figure-body--overlay">
+              <div class="overlay-stage" [class.overlay-stage--actual]="actualSize()">
+                <div class="overlay-layer">
+                  @if (current.images.previous && !isImageFailed(current, 'previous')) {
+                    <img
+                      class="viewer-image"
+                      [class.viewer-image--actual]="actualSize()"
+                      [style.transform]="viewerTransform()"
+                      [src]="current.images.previous"
+                      [alt]="'Baseline overlay screenshot of ' + current.app + ' ' + current.state"
+                      draggable="false"
+                      (load)="onImageLoad(current, 'previous', $event)"
+                      (error)="onImageError(current, 'previous')"
+                    />
+                  } @else {
+                    <p class="image-fallback">Baseline image unavailable</p>
+                  }
+                </div>
+                <div class="overlay-layer overlay-layer--current" [style.clip-path]="overlayClipPath()">
+                  @if (current.images.current && !isImageFailed(current, 'current')) {
+                    <img
+                      class="viewer-image"
+                      [class.viewer-image--actual]="actualSize()"
+                      [style.transform]="viewerTransform()"
+                      [src]="current.images.current"
+                      [alt]="'Current overlay screenshot of ' + current.app + ' ' + current.state"
+                      draggable="false"
+                      (load)="onImageLoad(current, 'current', $event)"
+                      (error)="onImageError(current, 'current')"
+                    />
+                  } @else {
+                    <p class="image-fallback">Current image unavailable</p>
+                  }
+                </div>
+              </div>
+            </div>
+          </figure>
+        }
+        @case ('diff') {
+          <figure class="viewer-figure viewer-figure--single">
+            <figcaption>Pixel diff</figcaption>
+            <div class="viewer-figure-body">
+              @if (current.images.diff && !isImageFailed(current, 'diff')) {
                 <img
                   class="viewer-image"
                   [class.viewer-image--actual]="actualSize()"
                   [style.transform]="viewerTransform()"
-                  [src]="current.images.previous"
-                  [alt]="'Baseline screenshot of ' + current.app + ' ' + current.state"
+                  [src]="current.images.diff"
+                  [alt]="'Pixel diff of ' + current.app + ' ' + current.state"
                   draggable="false"
-                  (load)="onImageLoad(current, 'previous', $event)"
-                  (error)="onImageError(current, 'previous')"
+                  (load)="onImageLoad(current, 'diff', $event)"
+                  (error)="onImageError(current, 'diff')"
                 />
               } @else {
-                <p class="image-fallback">Baseline image unavailable</p>
+                <p class="image-fallback">Pixel-diff image unavailable</p>
               }
-            </figure>
-            <figure class="viewer-figure">
-              <figcaption>Current</figcaption>
+            </div>
+          </figure>
+        }
+        @case ('blink') {
+          @let blinkSource = blinkShowCurrent() ? current.images.current : current.images.previous;
+          @let blinkKind = blinkShowCurrent() ? 'current' : 'previous';
+          <figure class="viewer-figure viewer-figure--single">
+            <figcaption>Blink — Baseline / Current</figcaption>
+            <div class="viewer-figure-body">
+              @if (blinkSource && !isImageFailed(current, blinkKind)) {
+                <img
+                  class="viewer-image"
+                  [class.viewer-image--actual]="actualSize()"
+                  [style.transform]="viewerTransform()"
+                  [src]="blinkSource"
+                  [alt]="
+                    (blinkShowCurrent() ? 'Current' : 'Baseline') +
+                    ' blink screenshot of ' +
+                    current.app +
+                    ' ' +
+                    current.state
+                  "
+                  draggable="false"
+                  (load)="onImageLoad(current, blinkKind, $event)"
+                  (error)="onImageError(current, blinkKind)"
+                />
+              } @else {
+                <p class="image-fallback">Blink image unavailable</p>
+              }
+            </div>
+          </figure>
+        }
+        @case ('current') {
+          <figure class="viewer-figure viewer-figure--single">
+            <figcaption>Current</figcaption>
+            <div class="viewer-figure-body">
               @if (current.images.current && !isImageFailed(current, 'current')) {
                 <img
                   class="viewer-image"
@@ -191,19 +307,20 @@
               } @else {
                 <p class="image-fallback">Current image unavailable</p>
               }
-            </figure>
-          </div>
+            </div>
+          </figure>
         }
-        @case ('overlay') {
-          <div class="overlay-stage" [class.overlay-stage--actual]="actualSize()">
-            <div class="overlay-layer">
+        @case ('baseline') {
+          <figure class="viewer-figure viewer-figure--single">
+            <figcaption>Baseline</figcaption>
+            <div class="viewer-figure-body">
               @if (current.images.previous && !isImageFailed(current, 'previous')) {
                 <img
                   class="viewer-image"
                   [class.viewer-image--actual]="actualSize()"
                   [style.transform]="viewerTransform()"
                   [src]="current.images.previous"
-                  [alt]="'Baseline overlay screenshot of ' + current.app + ' ' + current.state"
+                  [alt]="'Baseline screenshot of ' + current.app + ' ' + current.state"
                   draggable="false"
                   (load)="onImageLoad(current, 'previous', $event)"
                   (error)="onImageError(current, 'previous')"
@@ -212,95 +329,7 @@
                 <p class="image-fallback">Baseline image unavailable</p>
               }
             </div>
-            <div class="overlay-layer overlay-layer--current" [style.clip-path]="overlayClipPath()">
-              @if (current.images.current && !isImageFailed(current, 'current')) {
-                <img
-                  class="viewer-image"
-                  [class.viewer-image--actual]="actualSize()"
-                  [style.transform]="viewerTransform()"
-                  [src]="current.images.current"
-                  [alt]="'Current overlay screenshot of ' + current.app + ' ' + current.state"
-                  draggable="false"
-                  (load)="onImageLoad(current, 'current', $event)"
-                  (error)="onImageError(current, 'current')"
-                />
-              } @else {
-                <p class="image-fallback">Current image unavailable</p>
-              }
-            </div>
-          </div>
-        }
-        @case ('diff') {
-          @if (current.images.diff && !isImageFailed(current, 'diff')) {
-            <img
-              class="viewer-image"
-              [class.viewer-image--actual]="actualSize()"
-              [style.transform]="viewerTransform()"
-              [src]="current.images.diff"
-              [alt]="'Pixel diff of ' + current.app + ' ' + current.state"
-              draggable="false"
-              (load)="onImageLoad(current, 'diff', $event)"
-              (error)="onImageError(current, 'diff')"
-            />
-          } @else {
-            <p class="image-fallback">Pixel-diff image unavailable</p>
-          }
-        }
-        @case ('blink') {
-          @let blinkSource = blinkShowCurrent() ? current.images.current : current.images.previous;
-          @let blinkKind = blinkShowCurrent() ? 'current' : 'previous';
-          @if (blinkSource && !isImageFailed(current, blinkKind)) {
-            <img
-              class="viewer-image"
-              [class.viewer-image--actual]="actualSize()"
-              [style.transform]="viewerTransform()"
-              [src]="blinkSource"
-              [alt]="
-                (blinkShowCurrent() ? 'Current' : 'Baseline') +
-                ' blink screenshot of ' +
-                current.app +
-                ' ' +
-                current.state
-              "
-              draggable="false"
-              (load)="onImageLoad(current, blinkKind, $event)"
-              (error)="onImageError(current, blinkKind)"
-            />
-          } @else {
-            <p class="image-fallback">Blink image unavailable</p>
-          }
-        }
-        @case ('current') {
-          @if (current.images.current && !isImageFailed(current, 'current')) {
-            <img
-              class="viewer-image"
-              [class.viewer-image--actual]="actualSize()"
-              [style.transform]="viewerTransform()"
-              [src]="current.images.current"
-              [alt]="'Current screenshot of ' + current.app + ' ' + current.state"
-              draggable="false"
-              (load)="onImageLoad(current, 'current', $event)"
-              (error)="onImageError(current, 'current')"
-            />
-          } @else {
-            <p class="image-fallback">Current image unavailable</p>
-          }
-        }
-        @case ('baseline') {
-          @if (current.images.previous && !isImageFailed(current, 'previous')) {
-            <img
-              class="viewer-image"
-              [class.viewer-image--actual]="actualSize()"
-              [style.transform]="viewerTransform()"
-              [src]="current.images.previous"
-              [alt]="'Baseline screenshot of ' + current.app + ' ' + current.state"
-              draggable="false"
-              (load)="onImageLoad(current, 'previous', $event)"
-              (error)="onImageError(current, 'previous')"
-            />
-          } @else {
-            <p class="image-fallback">Baseline image unavailable</p>
-          }
+          </figure>
         }
       }
     </div>

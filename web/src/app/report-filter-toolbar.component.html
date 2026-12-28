@@ -15,6 +15,9 @@
           (click)="viewChange.emit(view)"
         >
           {{ viewLabel(view) }}
+          @if (view === 'changes' && changeCount() !== null) {
+            <span class="view-count">{{ format(changeCount() ?? 0) }}</span>
+          }
         </button>
       }
     </fieldset>
@@ -26,7 +29,9 @@
         (change)="sortChange.emit($any($event.target).value)"
       >
         @for (option of sortOptions; track option) {
-          <option [value]="option">{{ sortLabel(option) }}</option>
+          <option [value]="option" [selected]="option === sortKey()">
+            {{ sortLabel(option) }}
+          </option>
         }
       </select>
     </label>
@@ -45,8 +50,19 @@
       />
     </label>
     <div class="filter-actions">
-      <p class="result-count" aria-live="polite">
-        Showing {{ format(displayedCount()) }} of {{ format(entriesCount()) }} screenshots
+      <p class="result-count" data-testid="result-count" aria-live="polite">
+        @if (reportView() === 'changes' && hiddenUnchangedCount() > 0) {
+          Showing {{ format(visibleLabel()) }} changed/new/removed of
+          {{ format(displayedCount()) }} matching screenshots
+          <span class="result-detail">
+            · {{ format(hiddenUnchangedCount()) }} unchanged hidden in Changes view
+          </span>
+        } @else {
+          Showing {{ format(visibleLabel()) }} of {{ format(entriesCount()) }} screenshots
+          @if (reportView() === 'changes') {
+            <span class="result-detail">· Changes view</span>
+          }
+        }
       </p>
       <div class="filter-buttons">
         <button
