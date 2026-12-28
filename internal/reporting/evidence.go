@@ -1,7 +1,6 @@
-// Package dogfood contains repository-specific evidence collection and report
-// projection for peterjokumsen/ci-reporting. It is intentionally separate from
-// the generic ci-report contracts and tooling.
-package dogfood
+// Package reporting contains generic, configuration-driven CI evidence
+// collection and dashboard projection for the versioned report contracts.
+package reporting
 
 import (
 	"encoding/json"
@@ -30,21 +29,30 @@ type Evidence struct {
 }
 
 type Run struct {
-	ID           int64            `json:"id"`
-	Attempt      int              `json:"run_attempt"`
-	URL          string           `json:"html_url"`
-	Event        string           `json:"event"`
-	Name         string           `json:"name"`
-	DisplayTitle string           `json:"display_title"`
-	Status       string           `json:"status"`
-	Conclusion   string           `json:"conclusion"`
-	HeadSHA      string           `json:"head_sha"`
-	HeadBranch   string           `json:"head_branch"`
-	Path         string           `json:"path"`
-	CreatedAt    string           `json:"created_at"`
-	UpdatedAt    string           `json:"updated_at"`
-	RunStartedAt string           `json:"run_started_at"`
-	PullRequests []RunPullRequest `json:"pull_requests"`
+	ID             int64            `json:"id"`
+	Attempt        int              `json:"run_attempt"`
+	URL            string           `json:"html_url"`
+	Event          string           `json:"event"`
+	Name           string           `json:"name"`
+	DisplayTitle   string           `json:"display_title"`
+	Status         string           `json:"status"`
+	Conclusion     string           `json:"conclusion"`
+	HeadSHA        string           `json:"head_sha"`
+	HeadBranch     string           `json:"head_branch"`
+	Path           string           `json:"path"`
+	CreatedAt      string           `json:"created_at"`
+	UpdatedAt      string           `json:"updated_at"`
+	RunStartedAt   string           `json:"run_started_at"`
+	HeadRepository *RepositoryRef   `json:"head_repository,omitempty"`
+	Repository     *RepositoryRef   `json:"repository,omitempty"`
+	PullRequests   []RunPullRequest `json:"pull_requests"`
+}
+
+// RepositoryRef identifies a repository in GitHub API evidence.
+type RepositoryRef struct {
+	FullName string `json:"full_name"`
+	Fork     bool   `json:"fork,omitempty"`
+	HTMLURL  string `json:"html_url,omitempty"`
 }
 
 type RunPullRequest struct {
@@ -96,20 +104,22 @@ type CheckRun struct {
 // Context carries trusted workflow event metadata that is not present in the
 // actions run API response (for example an explicit base commit SHA).
 type Context struct {
-	Repository  string `json:"repository"`
-	Event       string `json:"event"`
-	Ref         string `json:"ref"`
-	HeadSHA     string `json:"headSha"`
-	BaseRef     string `json:"baseRef"`
-	BaseSHA     string `json:"baseSha"`
-	PullRequest *int   `json:"pullRequest"`
-	Workflow    string `json:"workflow"`
-	RunID       int64  `json:"runId"`
-	Attempt     int    `json:"attempt"`
-	RunURL      string `json:"runUrl"`
-	Conclusion  string `json:"conclusion"`
-	Lane        string `json:"lane,omitempty"`
-	ReleaseTag  string `json:"releaseTag,omitempty"`
+	Repository     string `json:"repository"`
+	Event          string `json:"event"`
+	Ref            string `json:"ref"`
+	HeadSHA        string `json:"headSha"`
+	BaseRef        string `json:"baseRef"`
+	BaseSHA        string `json:"baseSha"`
+	PullRequest    *int   `json:"pullRequest"`
+	Workflow       string `json:"workflow"`
+	RunID          int64  `json:"runId"`
+	Attempt        int    `json:"attempt"`
+	RunURL         string `json:"runUrl"`
+	Conclusion     string `json:"conclusion"`
+	HeadRepository string `json:"headRepository,omitempty"`
+	Fork           bool   `json:"fork,omitempty"`
+	Lane           string `json:"lane,omitempty"`
+	ReleaseTag     string `json:"releaseTag,omitempty"`
 }
 
 type jobsDocument struct {
@@ -211,6 +221,15 @@ func (evidence *Evidence) hasFile(name string) bool {
 func (evidence *Evidence) findJob(name string) (Job, bool) {
 	for _, job := range evidence.Jobs {
 		if job.Name == name {
+			return job, true
+		}
+	}
+	return Job{}, false
+}
+
+func (evidence *Evidence) findJobByID(id int64) (Job, bool) {
+	for _, job := range evidence.Jobs {
+		if job.ID == id {
 			return job, true
 		}
 	}

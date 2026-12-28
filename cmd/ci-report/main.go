@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/peterjokumsen/ci-reporting/internal/reporting"
 	"github.com/peterjokumsen/ci-reporting/internal/screenshotreport"
 	"github.com/peterjokumsen/ci-reporting/internal/version"
 	"github.com/peterjokumsen/ci-reporting/internal/visualdiff"
@@ -28,6 +30,12 @@ func main() {
 		runBaseline(os.Args[2:])
 	case "compare":
 		runCompare(os.Args[2:])
+	case "collect":
+		runCollect(os.Args[2:])
+	case "dashboard":
+		runDashboard(os.Args[2:])
+	case "visual":
+		runVisual(os.Args[2:])
 	case "version", "--version", "-version":
 		runVersion(os.Stdout)
 	default:
@@ -37,7 +45,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "Usage: ci-report build|assemble|baseline|compare|version [options]")
+	fmt.Fprintln(os.Stderr, "Usage: ci-report build|assemble|baseline|compare|collect|dashboard|visual|version [options]")
 }
 
 func runVersion(out io.Writer) {
@@ -203,4 +211,150 @@ func runBaseline(args []string) {
 		}
 	}
 	fmt.Printf("baseline: %s (%s)\n", sel.Status, sel.Label)
+}
+
+func loadReportConfig(path string) *reporting.Config {
+	if strings.TrimSpace(path) == "" {
+		return nil
+	}
+	config, err := reporting.LoadConfig(path)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	return &config
+}
+
+func runCollect(args []string) {
+	fs := flag.NewFlagSet("collect", flag.ExitOnError)
+	repository := fs.String("repository", os.Getenv("GITHUB_REPOSITORY"), "GitHub repository owner/name")
+	runID := fs.Int64("run-id", 0, "source workflow run id")
+	runAttempt := fs.Int("run-attempt", 0, "source workflow run attempt (defaults to latest attempt)")
+	outputDir := fs.String("output-dir", "evidence", "evidence output directory")
+	configPath := fs.String("config", "", "reporting config JSON file")
+	event := fs.String("event", "", "source run event override (validated against run metadata)")
+	ref := fs.String("ref", "", "source run branch override (validated against run metadata)")
+	headSHA := fs.String("head-sha", "", "source commit SHA override (validated against run metadata)")
+	baseRef := fs.String("base-ref", "", "base branch override")
+	baseSHA := fs.String("base-sha", "", "base commit SHA override")
+	pullRequest := fs.Int("pull-request", 0, "pull request number override")
+	runURL := fs.String("run-url", "", "source run URL override")
+	conclusion := fs.String("conclusion", "", "source run conclusion override")
+	workflow := fs.String("workflow", "", "source workflow name override")
+	lane := fs.String("lane", "", "reporting lane")
+	releaseTag := fs.String("release-tag", "", "release tag for released lane")
+	fs.Parse(args)
+	config := loadReportConfig(*configPath)
+	var pr *int
+	if *pullRequest != 0 {
+		value := *pullRequest
+		pr = &value
+	}
+	result, err := reporting.Collect(context.Background(), reporting.CollectOptions{
+		Repository: *repository,
+		RunID:      *runID,
+		RunAttempt: *runAttempt,
+		OutputDir:  *outputDir,
+		Config:     config,
+		Context: reporting.Context{
+			Event: *event, Ref: *ref, HeadSHA: *headSHA,
+			BaseRef: *baseRef, BaseSHA: *baseSHA, PullRequest: pr,
+			RunURL: *runURL, Conclusion: *conclusion, Workflow: *workflow,
+			Lane: *lane, ReleaseTag: *releaseTag,
+		},
+		Out: os.Stdout,
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	fmt.Printf("collected run #%d attempt %d into %s\n", result.Run.ID, result.Run.Attempt, *outputDir)
+}
+
+func runDashboard(args []string) {
+	fs := flag.NewFlagSet("dashboard", flag.ExitOnError)
+	evidence := fs.String("evidence", "evidence", "evidence directory")
+	manifestPath := fs.String("manifest", "", "screenshot manifest.json")
+	output := fs.String("output", "dashboard.json", "dashboard.json output path")
+	configPath := fs.String("config", "", "reporting config JSON file")
+	extensionPath := fs.String("extension", "", "extra dashboard JSON object file")
+	repository := fs.String("repository", os.Getenv("GITHUB_REPOSITORY"), "GitHub repository owner/name")
+	lane := fs.String("lane", "source", "reporting lane")
+	releaseTag := fs.String("release-tag", "", "verified release tag for released lane")
+	generatedAt := fs.String("generated-at", "", "RFC3339 generation timestamp (defaults to now)")
+	fs.Parse(args)
+	var timestamp time.Time
+	if strings.TrimSpace(*generatedAt) != "" {
+		parsed, err := time.Parse(time.RFC3339, *generatedAt)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "invalid --generated-at: %v\n", err)
+			os.Exit(1)
+		}
+		timestamp = parsed
+	}
+	var extension map[string]any
+	if *extensionPath != "" {
+		data, err := os.ReadFile(*extensionPath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if err := json.Unmarshal(data, &extension); err != nil {
+			fmt.Fprintf(os.Stderr, "invalid --extension: %v\n", err)
+			os.Exit(1)
+		}
+		if extension == nil {
+			fmt.Fprintln(os.Stderr, "invalid --extension: expected a JSON object")
+			os.Exit(1)
+		}
+	}
+	config := loadReportConfig(*configPath)
+	report, err := reporting.GenerateDashboard(reporting.DashboardOptions{
+		EvidenceDir:  *evidence,
+		ManifestPath: *manifestPath,
+		OutputPath:   *output,
+		Repository:   *repository,
+		Lane:         *lane,
+		ReleaseTag:   *releaseTag,
+		GeneratedAt:  timestamp,
+		Config:       config,
+		Extension:    extension,
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	fmt.Printf("dashboard: %s (status=%s reportingStatus=%s)\n", *output, report.Status, report.ReportingStatus)
+}
+
+func runVisual(args []string) {
+	fs := flag.NewFlagSet("visual", flag.ExitOnError)
+	baselineSelection := fs.String("baseline-selection", "", "baseline selection JSON from ci-report baseline")
+	expectedCoverage := fs.String("expected-coverage", "", "expected coverage JSON")
+	screenshots := fs.String("screenshots", "", "captured screenshot directory")
+	contextPath := fs.String("context", "", "workflow context JSON")
+	jobsPath := fs.String("jobs", "", "jobs evidence JSON")
+	captureJob := fs.String("capture-job", "e2e", "screenshot capture job name")
+	captureResult := fs.String("capture-result", "", "capture job result (success/failure/skipped/cancelled)")
+	compareResult := fs.String("compare-result", "", "comparison command result (success/failure/skipped)")
+	metadataOutput := fs.String("metadata-output", "", "generic report metadata output path")
+	evidenceOutput := fs.String("evidence-output", "", "visual evidence JSON output path")
+	fs.Parse(args)
+	evidence, _, err := reporting.GenerateVisualMetadata(reporting.VisualOptions{
+		BaselineSelectionPath: *baselineSelection,
+		ExpectedCoveragePath:  *expectedCoverage,
+		ScreenshotsDir:        *screenshots,
+		ContextPath:           *contextPath,
+		JobsPath:              *jobsPath,
+		CaptureJob:            *captureJob,
+		CaptureResult:         *captureResult,
+		CompareResult:         *compareResult,
+		MetadataOutputPath:    *metadataOutput,
+		EvidenceOutputPath:    *evidenceOutput,
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	fmt.Printf("visual: status=%s baseline=%s capture=%s comparison=%s\n", evidence.Status, evidence.Baseline.Status, evidence.Capture.Status, evidence.Comparison.Status)
 }

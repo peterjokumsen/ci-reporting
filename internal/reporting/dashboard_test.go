@@ -1,7 +1,8 @@
-package dogfood
+package reporting
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -159,7 +160,7 @@ func TestGenerateDashboardFromRealEvidence(t *testing.T) {
 	f := newFixture(t, "success")
 	f.allSuccessEvidence()
 	output := filepath.Join(t.TempDir(), "dashboard.json")
-	report, err := GenerateDashboard(DashboardOptions{
+	report, err := generateRichDashboard(t, DashboardOptions{
 		EvidenceDir: f.dir, OutputPath: output, Repository: "peterjokumsen/ci-reporting",
 		GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC),
 	})
@@ -310,7 +311,7 @@ func TestGenerateDashboardFailedAndPartialCI(t *testing.T) {
 		`{"Action":"fail","Package":"example/a","Test":"TestFailed"}`,
 		`{"Action":"fail","Package":"example/a"}`,
 	}, "\n"))
-	report, err := GenerateDashboard(DashboardOptions{
+	report, err := generateRichDashboard(t, DashboardOptions{
 		EvidenceDir: f.dir, Repository: "peterjokumsen/ci-reporting",
 		GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC),
 	})
@@ -367,7 +368,7 @@ func TestGenerateDashboardCancelledAndMissingEvidence(t *testing.T) {
 		map[string]any{"id": 106, "name": "ci-success", "status": "completed", "conclusion": "cancelled"},
 	}})
 	f.checks("cancelled", 106)
-	report, err := GenerateDashboard(DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
+	report, err := generateRichDashboard(t, DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +390,7 @@ func TestGenerateDashboardCancelledAndMissingEvidence(t *testing.T) {
 		"id": 501, "run_attempt": 1, "status": "completed", "conclusion": "",
 		"head_sha": strings.Repeat("d", 40),
 	})
-	missing, err := GenerateDashboard(DashboardOptions{EvidenceDir: partial.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
+	missing, err := generateRichDashboard(t, DashboardOptions{EvidenceDir: partial.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +433,7 @@ func TestGenerateDashboardRetryUsesCurrentAttemptAndChecks(t *testing.T) {
 		"conclusion": "success", "lane": "source",
 	})
 	f.jobs("success")
-	report, err := GenerateDashboard(DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
+	report, err := generateRichDashboard(t, DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -457,9 +458,9 @@ func TestGenerateDashboardGateMismatchAndFailureInference(t *testing.T) {
 		map[string]any{"id": 106, "name": "ci-success", "status": "completed", "conclusion": "failure"},
 	}})
 	writeFixtureJSON(t, filepath.Join(f.dir, "checks.json"), map[string]any{"check_runs": []any{
-		map[string]any{"name": "ci-success", "status": "completed", "conclusion": "success", "details_url": "https://github.com/peterjokumsen/ci-reporting/actions/runs/500/job/106"},
+		map[string]any{"name": "ci-success", "status": "completed", "conclusion": "success", "head_sha": strings.Repeat("a", 40), "details_url": "https://github.com/peterjokumsen/ci-reporting/actions/runs/500/job/106"},
 	}})
-	report, err := GenerateDashboard(DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
+	report, err := generateRichDashboard(t, DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -476,27 +477,12 @@ func TestGenerateDashboardGateMismatchAndFailureInference(t *testing.T) {
 		t.Fatalf("expected gate mismatch diagnostic: %+v", report.Diagnostics)
 	}
 
-	lone := &fixture{dir: t.TempDir()}
-	writeFixtureJSON(t, filepath.Join(lone.dir, "run.json"), map[string]any{
-		"id": 502, "run_attempt": 1, "status": "completed", "conclusion": "failure", "head_sha": strings.Repeat("e", 40),
-	})
-	writeFixtureJSON(t, filepath.Join(lone.dir, "jobs.json"), map[string]any{"jobs": []any{}})
-	writeFixtureJSON(t, filepath.Join(lone.dir, "checks.json"), map[string]any{"check_runs": []any{
-		map[string]any{"name": "ci-success", "status": "completed", "conclusion": "failure", "head_sha": strings.Repeat("e", 40)},
-	}})
-	inferred, err := GenerateDashboard(DashboardOptions{EvidenceDir: lone.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if inferred.Gate.Status != "failure" || !inferred.Gate.Authoritative {
-		t.Fatalf("loose check fallback failed: %+v", inferred.Gate)
-	}
 }
 
 func TestGenerateDashboardVisualEvidenceVariants(t *testing.T) {
 	cases := []struct {
 		name     string
-		evidence *visualEvidence
+		evidence *VisualEvidence
 		manifest map[string]any
 		check    func(*testing.T, Visual)
 	}{
@@ -546,7 +532,7 @@ func TestGenerateDashboardVisualEvidenceVariants(t *testing.T) {
 		},
 		{
 			name: "explicit visual evidence overrides manifest",
-			evidence: &visualEvidence{
+			evidence: &VisualEvidence{
 				Status: "partial", Scope: "full", Reason: stringPtr("partial capture"),
 				Baseline:   VisualBaseline{Status: "valid", Label: "main baseline"},
 				Capture:    VisualCapture{Status: "partial", Scope: "full", Complete: boolPtr(false)},
@@ -579,7 +565,7 @@ func TestGenerateDashboardVisualEvidenceVariants(t *testing.T) {
 			if testCase.manifest != nil {
 				writeFixtureJSON(t, filepath.Join(f.dir, "manifest.json"), testCase.manifest)
 			}
-			report, err := GenerateDashboard(DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
+			report, err := generateRichDashboard(t, DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -602,7 +588,7 @@ func TestGenerateDashboardProblemEvidenceAndParseErrors(t *testing.T) {
 		map[string]any{"key": "61", "status": map[string]any{"qualityGateStatus": "ERROR"}, "commit": map[string]any{"sha": strings.Repeat("a", 40)}},
 	}})
 	writeFixtureFile(t, filepath.Join(f.dir, "manifest.json"), "{broken")
-	report, err := GenerateDashboard(DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
+	report, err := generateRichDashboard(t, DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -649,7 +635,7 @@ func TestSonarEvidenceRequiresMatchingJobAndCommit(t *testing.T) {
 	}
 	generate := func(t *testing.T, f *fixture) DashboardReport {
 		t.Helper()
-		report, err := GenerateDashboard(DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
+		report, err := generateRichDashboard(t, DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -791,7 +777,7 @@ func TestEvidenceValidationAndParsers(t *testing.T) {
 	if _, err := LoadEvidence(dir); err == nil {
 		t.Fatal("invalid jobs JSON should fail")
 	}
-	if _, err := GenerateDashboard(DashboardOptions{EvidenceDir: dir, Repository: ""}); err == nil {
+	if _, err := generateRichDashboard(t, DashboardOptions{EvidenceDir: dir, Repository: ""}); err == nil {
 		t.Fatal("missing repository should fail")
 	}
 
@@ -894,4 +880,214 @@ func TestEvidenceValidationAndParsers(t *testing.T) {
 	if got := playwrightOutcome(playwrightTest{}); got != "failed" {
 		t.Fatalf("unknown status should be failed: %s", got)
 	}
+}
+
+func looseGateJob(id int64, attempt int, name, conclusion string) map[string]any {
+	return map[string]any{
+		"id": id, "run_id": 502, "run_attempt": attempt, "name": name,
+		"status": "completed", "conclusion": conclusion,
+	}
+}
+
+func looseGateCheck(id int64, jobID int64, conclusion string) map[string]any {
+	return map[string]any{
+		"id": id, "name": "ci-success", "status": "completed", "conclusion": conclusion,
+		"head_sha":    strings.Repeat("e", 40),
+		"details_url": fmt.Sprintf("https://github.com/peterjokumsen/ci-reporting/actions/runs/502/job/%d", jobID),
+	}
+}
+
+func generateLooseGateReport(t *testing.T, attempt int, runConclusion string, jobs, checks []any) DashboardReport {
+	t.Helper()
+	dir := t.TempDir()
+	writeFixtureJSON(t, filepath.Join(dir, "run.json"), map[string]any{
+		"id": 502, "run_attempt": attempt,
+		"html_url": "https://github.com/peterjokumsen/ci-reporting/actions/runs/502",
+		"event":    "push", "name": "ci", "status": "completed", "conclusion": runConclusion,
+		"head_sha": strings.Repeat("e", 40), "head_branch": "main",
+		"run_started_at": "2026-12-28T10:00:00Z", "updated_at": "2026-12-28T10:02:00Z",
+	})
+	writeFixtureJSON(t, filepath.Join(dir, "jobs.json"), map[string]any{"jobs": jobs})
+	writeFixtureJSON(t, filepath.Join(dir, "checks.json"), map[string]any{"check_runs": checks})
+	config := &Config{Gate: &GateConfig{
+		Job: "ci-success", Producer: "ci",
+		RequiredJobs: []RequiredJob{{ID: "ci-success", Label: "Required gate"}},
+	}}
+	report, err := GenerateDashboard(DashboardOptions{
+		EvidenceDir: dir, Repository: "repo", Config: config,
+		GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report
+}
+
+func hasDiagnosticCode(report DashboardReport, code string) bool {
+	for _, diagnostic := range report.Diagnostics {
+		if diagnostic.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
+func TestLooseCheckRequiresExactAttemptAttribution(t *testing.T) {
+	t.Run("correct run attempt and job identity", func(t *testing.T) {
+		report := generateLooseGateReport(t, 2, "success",
+			[]any{looseGateJob(200, 2, "renamed-gate", "success")},
+			[]any{looseGateCheck(900, 200, "success")},
+		)
+		if report.Gate.Status != "success" || !report.Gate.Authoritative {
+			t.Fatalf("exact attempt attribution failed: %+v", report.Gate)
+		}
+		if hasDiagnosticCode(report, "gate-check-attribution-unavailable") {
+			t.Fatalf("unexpected attribution diagnostic: %+v", report.Diagnostics)
+		}
+	})
+
+	t.Run("same run and commit from different attempt is rejected", func(t *testing.T) {
+		report := generateLooseGateReport(t, 2, "success",
+			[]any{looseGateJob(201, 1, "renamed-gate", "success"), looseGateJob(203, 2, "current-attempt", "failure")},
+			[]any{looseGateCheck(900, 201, "success")},
+		)
+		if report.Gate.Status != "unknown" || report.Gate.Authoritative {
+			t.Fatalf("different-attempt check must not be authoritative: %+v", report.Gate)
+		}
+		if !hasDiagnosticCode(report, "gate-check-attribution-unavailable") {
+			t.Fatalf("missing attribution diagnostic: %+v", report.Diagnostics)
+		}
+	})
+
+	t.Run("missing job in exact attempt is rejected", func(t *testing.T) {
+		report := generateLooseGateReport(t, 2, "success",
+			[]any{looseGateJob(203, 2, "current-attempt", "success")},
+			[]any{looseGateCheck(900, 201, "success")},
+		)
+		if report.Gate.Status != "unknown" || report.Gate.Authoritative {
+			t.Fatalf("unattributed check must not be authoritative: %+v", report.Gate)
+		}
+	})
+
+	t.Run("historical replay uses exact attempt check not successful rerun", func(t *testing.T) {
+		report := generateLooseGateReport(t, 1, "success",
+			[]any{looseGateJob(101, 1, "renamed-gate", "failure")},
+			[]any{
+				looseGateCheck(901, 101, "failure"),
+				looseGateCheck(902, 202, "success"),
+			},
+		)
+		if report.Gate.Status != "failure" || !report.Gate.Authoritative {
+			t.Fatalf("historical replay should use attempt 1 failure: %+v", report.Gate)
+		}
+	})
+
+	t.Run("historical replay never falls back to later successful check", func(t *testing.T) {
+		report := generateLooseGateReport(t, 1, "success",
+			[]any{looseGateJob(101, 1, "renamed-gate", "success")},
+			[]any{looseGateCheck(902, 202, "success")},
+		)
+		if report.Gate.Status != "unknown" || report.Gate.Authoritative {
+			t.Fatalf("later attempt success must not be used: %+v", report.Gate)
+		}
+		if !hasDiagnosticCode(report, "gate-check-attribution-unavailable") {
+			t.Fatalf("missing attribution diagnostic: %+v", report.Diagnostics)
+		}
+	})
+
+	t.Run("missing or invalid check identity rejected", func(t *testing.T) {
+		for name, check := range map[string]map[string]any{
+			"missing check id": func() map[string]any {
+				value := looseGateCheck(0, 200, "success")
+				delete(value, "id")
+				return value
+			}(),
+			"missing details url": func() map[string]any {
+				value := looseGateCheck(900, 200, "success")
+				delete(value, "details_url")
+				return value
+			}(),
+			"wrong run details": func() map[string]any {
+				value := looseGateCheck(900, 200, "success")
+				value["details_url"] = "https://github.com/peterjokumsen/ci-reporting/actions/runs/999/job/200"
+				return value
+			}(),
+			"missing commit": func() map[string]any {
+				value := looseGateCheck(900, 200, "success")
+				value["head_sha"] = ""
+				return value
+			}(),
+			"incomplete check": func() map[string]any {
+				value := looseGateCheck(900, 200, "success")
+				value["status"] = "in_progress"
+				return value
+			}(),
+		} {
+			t.Run(name, func(t *testing.T) {
+				report := generateLooseGateReport(t, 2, "success",
+					[]any{looseGateJob(200, 2, "renamed-gate", "success")},
+					[]any{check},
+				)
+				if report.Gate.Status != "unknown" || report.Gate.Authoritative {
+					t.Fatalf("invalid check identity should not be authoritative: %+v", report.Gate)
+				}
+				if !hasDiagnosticCode(report, "gate-check-attribution-unavailable") {
+					t.Fatalf("missing attribution diagnostic: %+v", report.Diagnostics)
+				}
+			})
+		}
+	})
+
+	t.Run("missing attempt job evidence rejected", func(t *testing.T) {
+		report := generateLooseGateReport(t, 2, "success",
+			[]any{},
+			[]any{looseGateCheck(900, 200, "success")},
+		)
+		if report.Gate.Status != "unknown" || report.Gate.Authoritative {
+			t.Fatalf("missing jobs evidence must not authenticate check: %+v", report.Gate)
+		}
+		if !hasDiagnosticCode(report, "gate-check-attribution-unavailable") {
+			t.Fatalf("missing attribution diagnostic: %+v", report.Diagnostics)
+		}
+	})
+
+	t.Run("ambiguous check attribution rejected", func(t *testing.T) {
+		report := generateLooseGateReport(t, 2, "success",
+			[]any{looseGateJob(200, 2, "renamed-gate", "failure")},
+			[]any{
+				looseGateCheck(901, 200, "success"),
+				looseGateCheck(902, 200, "failure"),
+			},
+		)
+		if report.Gate.Status != "unknown" || report.Gate.Authoritative {
+			t.Fatalf("ambiguous check attribution must not be authoritative: %+v", report.Gate)
+		}
+		if !hasDiagnosticCode(report, "gate-check-attribution-unavailable") {
+			t.Fatalf("missing attribution diagnostic: %+v", report.Diagnostics)
+		}
+	})
+
+	t.Run("conflicting check and job outcomes report mismatch", func(t *testing.T) {
+		checkSuccessJobFailure := generateLooseGateReport(t, 2, "success",
+			[]any{looseGateJob(200, 2, "renamed-gate", "failure")},
+			[]any{looseGateCheck(900, 200, "success")},
+		)
+		if checkSuccessJobFailure.Gate.Status != "success" || !checkSuccessJobFailure.Gate.Authoritative {
+			t.Fatalf("check outcome should remain authoritative with mismatch diagnostic: %+v", checkSuccessJobFailure.Gate)
+		}
+		if !hasDiagnosticCode(checkSuccessJobFailure, "gate-check-mismatch") {
+			t.Fatalf("missing gate-check-mismatch diagnostic: %+v", checkSuccessJobFailure.Diagnostics)
+		}
+
+		checkFailureJobSuccess := generateLooseGateReport(t, 2, "success",
+			[]any{looseGateJob(200, 2, "renamed-gate", "success")},
+			[]any{looseGateCheck(900, 200, "failure")},
+		)
+		if checkFailureJobSuccess.Gate.Status != "failure" || !checkFailureJobSuccess.Gate.Authoritative {
+			t.Fatalf("failing check should remain authoritative: %+v", checkFailureJobSuccess.Gate)
+		}
+		if !hasDiagnosticCode(checkFailureJobSuccess, "gate-check-mismatch") {
+			t.Fatalf("missing gate-check-mismatch diagnostic: %+v", checkFailureJobSuccess.Diagnostics)
+		}
+	})
 }

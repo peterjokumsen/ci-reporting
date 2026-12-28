@@ -121,6 +121,86 @@ prior trusted baseline returns `awaiting-baseline`/
 is missing or lacks access, the selector returns `unavailable` with reason
 `baseline-query-failed` instead of treating the failure as an empty baseline.
 
+### `ci-report collect`
+
+Fetches exact-attempt GitHub Actions run metadata (`run.json`), jobs,
+check runs, artifact metadata, a provenance `context.json`, and any configured
+optional evidence artifact mappings into an evidence directory. The run
+attempt is validated against the API response; configured artifacts are scoped
+to the current attempt and validated for symlinks, size and destination paths.
+
+| Flag | Default | Description |
+|---|---|---|
+| `--repository` | `GITHUB_REPOSITORY` | Source repository `owner/repo`. |
+| `--run-id` | required | Positive workflow run ID. |
+| `--run-attempt` | latest attempt | Positive run attempt to fetch; defaults to the run's latest attempt. |
+| `--output-dir` | `evidence` | Evidence output directory. |
+| `--config` | `""` | Optional reporting config JSON file (artifact mappings and quality settings). |
+| `--event` | `""` | Optional event override, validated against run metadata. |
+| `--ref` | `""` | Optional branch override, validated against run metadata. |
+| `--head-sha` | `""` | Optional commit SHA override, validated against run metadata. |
+| `--base-ref` | `""` | Optional base branch override, validated against run metadata. |
+| `--base-sha` | `""` | Optional base SHA override, validated against run metadata. |
+| `--pull-request` | `0` | Optional positive PR number override, validated against run metadata. |
+| `--run-url` | `""` | Optional run URL override, validated against run metadata. |
+| `--conclusion` | `""` | Optional conclusion override, validated against run metadata. |
+| `--workflow` | `""` | Optional source workflow name override. |
+| `--lane` | `""` | Optional reporting lane label. |
+| `--release-tag` | `""` | Optional verified release tag for a released lane. |
+
+Configured artifacts are selected by artifact ID within the exact attempt time
+window (`run_started_at` through the next attempt start for historical replays),
+never by name across attempts; ambiguous duplicate artifacts fail closed. Check
+runs must be attributed to the source commit, and gate-authoritative checks must
+also reference the exact source workflow run and a job verified in the
+attempt-scoped jobs evidence; otherwise gate status remains unknown/unavailable
+with an attribution diagnostic. When GitHub omits pull request
+association metadata for a PR/fork run, `collect` discovers the association via
+the commit pull-request and head-branch APIs, failing closed on ambiguity or API
+errors. Missing or expired optional artifacts are recorded in
+`artifact-status.json` without fabricating evidence. API, provenance, download
+and untrusted-artifact validation failures exit non-zero.
+
+### `ci-report dashboard`
+
+Projects the evidence directory into a `dashboard.json` conforming to the
+versioned dashboard contract. With no config, it reports run/attempt,
+provenance, jobs, durations, links and a gate from the workflow run conclusion;
+optional adapters add required gates, tests, coverage, SonarCloud and visual
+fields. Missing or invalid evidence is reported as unavailable rather than
+invented.
+
+| Flag | Default | Description |
+|---|---|---|
+| `--evidence` | `evidence` | Evidence directory containing `run.json` and optional evidence. |
+| `--manifest` | `<evidence>/manifest.json` | Screenshot manifest path used for visual summary counts. |
+| `--output` | `dashboard.json` | Output `dashboard.json` path. |
+| `--config` | `""` | Optional reporting config JSON file. |
+| `--extension` | `""` | Optional JSON object file merged as non-reserved extension fields. |
+| `--repository` | `GITHUB_REPOSITORY` | Repository `owner/repo` recorded in the report. |
+| `--lane` | `source` | Reporting lane label. |
+| `--release-tag` | `""` | Optional verified release tag. |
+| `--generated-at` | now | Optional RFC3339 generation timestamp. |
+
+### `ci-report visual`
+
+Derives truthful screenshot capture, baseline and comparison provenance from
+selection, coverage, job and command-result evidence, writing generic report
+metadata (`--metadata`) and dashboard visual evidence.
+
+| Flag | Default | Description |
+|---|---|---|
+| `--baseline-selection` | `""` | Baseline selection JSON from `ci-report baseline`. |
+| `--expected-coverage` | `""` | Expected screenshot coverage JSON file. |
+| `--screenshots` | `""` | Captured screenshot directory. |
+| `--context` | `""` | Workflow provenance `context.json`. |
+| `--jobs` | `""` | Jobs evidence JSON used to infer capture status when omitted. |
+| `--capture-job` | `e2e` | Job name used to infer capture status. |
+| `--capture-result` | `""` | Capture command result (for example success/failure/skipped/cancelled). |
+| `--compare-result` | `""` | Visual comparison command result (success/failure/skipped). |
+| `--metadata-output` | `""` | Report provenance metadata JSON output path. |
+| `--evidence-output` | `""` | Dashboard visual evidence JSON output path. |
+
 ## Exit codes
 
 | Code | Meaning |

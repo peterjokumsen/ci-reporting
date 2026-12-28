@@ -157,3 +157,117 @@ func TestRunCompareWritesResultsAndReport(t *testing.T) {
 		t.Fatalf("comparison report missing: %v", err)
 	}
 }
+
+func TestRunDashboardVisualAndCollectCLI(t *testing.T) {
+	root := t.TempDir()
+	evidence := filepath.Join(root, "evidence")
+	if err := os.MkdirAll(evidence, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(evidence, "run.json"), []byte(`{
+		"id": 77, "run_attempt": 1, "html_url": "https://github.com/acme/widgets/actions/runs/77",
+		"event": "push", "name": "build", "status": "completed", "conclusion": "success",
+		"head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "head_branch": "main",
+		"run_started_at": "2026-12-28T10:00:00Z", "updated_at": "2026-12-28T10:01:00Z"
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(evidence, "jobs.json"), []byte(`{"jobs":[{"id":1,"name":"build","status":"completed","conclusion":"success","started_at":"2026-12-28T10:00:00Z","completed_at":"2026-12-28T10:00:30Z"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(root, "config.json")
+	if err := os.WriteFile(configPath, []byte(`{
+		"gate":{"requiredJobs":["build"],"producer":"ci"},
+		"producer":{"id":"reporting","label":"Report"},
+		"extension":{"configured":true}
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	extensionPath := filepath.Join(root, "extension.json")
+	if err := os.WriteFile(extensionPath, []byte(`{"custom":{"value":1}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dashboard := filepath.Join(root, "dashboard.json")
+	runDashboard([]string{
+		"--evidence", evidence,
+		"--output", dashboard,
+		"--repository", "acme/widgets",
+		"--config", configPath,
+		"--extension", extensionPath,
+		"--generated-at", "2026-12-28T10:02:00Z",
+	})
+	raw, err := os.ReadFile(dashboard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"configured": true`, `"custom"`, `"reporting"`, `"status": "success"`} {
+		if !contains(string(raw), want) {
+			t.Errorf("dashboard missing %s: %s", want, raw)
+		}
+	}
+
+	visualDir := filepath.Join(root, "visual")
+	if err := os.MkdirAll(filepath.Join(visualDir, "screenshots", "app", "desktop"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestScreenshot(t, filepath.Join(visualDir, "screenshots", "app", "desktop", "ready.png"))
+	if err := os.WriteFile(filepath.Join(visualDir, "baseline.json"), []byte(`{"status":"awaiting-baseline","label":"none (first run)","reason":"no-prior-baseline"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(visualDir, "expected.json"), []byte(`{"expected":[{"platform":"web","app":"app","device":"desktop","state":"ready","theme":"light"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	metadata := filepath.Join(visualDir, "metadata.json")
+	visualEvidence := filepath.Join(visualDir, "visual-evidence.json")
+	runVisual([]string{
+		"--baseline-selection", filepath.Join(visualDir, "baseline.json"),
+		"--expected-coverage", filepath.Join(visualDir, "expected.json"),
+		"--screenshots", filepath.Join(visualDir, "screenshots"),
+		"--capture-result", "success",
+		"--compare-result", "skipped",
+		"--metadata-output", metadata,
+		"--evidence-output", visualEvidence,
+	})
+	for _, path := range []string{metadata, visualEvidence} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("missing visual output %s: %v", path, err)
+		}
+	}
+
+	ghBin := filepath.Join(root, "bin")
+	if err := os.MkdirAll(ghBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ghScript := `#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$1" == "api" ]]; then
+  url="$2"
+  case "$url" in
+    *"/actions/runs/77/attempts/1/jobs"*) echo '{"total_count":1,"jobs":[{"id":1,"name":"build","status":"completed","conclusion":"success"}]}' ;;
+    *"/actions/runs/77/attempts/1") echo '{"id":77,"run_attempt":1,"html_url":"https://github.com/acme/widgets/actions/runs/77","event":"push","name":"build","status":"completed","conclusion":"success","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head_branch":"main","run_started_at":"2026-12-28T10:00:00Z","repository":{"full_name":"acme/widgets"},"head_repository":{"full_name":"acme/widgets"}}' ;;
+    *"/actions/runs/77/artifacts"*) echo '{"total_count":0,"artifacts":[]}' ;;
+    *"/actions/runs/77") echo '{"id":77,"run_attempt":1}' ;;
+    *"/check-runs"*) echo '{"total_count":0,"check_runs":[]}' ;;
+    *) echo "unexpected $url" >&2; exit 1 ;;
+  esac
+  exit 0
+fi
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(ghBin, "gh"), []byte(ghScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", ghBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	collected := filepath.Join(root, "collected")
+	runCollect([]string{
+		"--repository", "acme/widgets",
+		"--run-id", "77",
+		"--run-attempt", "1",
+		"--output-dir", collected,
+	})
+	for _, name := range []string{"run.json", "jobs.json", "artifacts.json", "checks.json", "context.json"} {
+		if _, err := os.Stat(filepath.Join(collected, name)); err != nil {
+			t.Fatalf("missing collected file %s: %v", name, err)
+		}
+	}
+}
