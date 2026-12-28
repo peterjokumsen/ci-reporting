@@ -436,6 +436,7 @@ func safeRelativePath(value string) bool {
 type ReportMeta struct {
 	Kind           string  `json:"kind"`
 	PRNumber       int     `json:"prNumber,omitempty"`
+	Repository     string  `json:"repository,omitempty"`
 	UpdatedAt      string  `json:"updatedAt"`
 	GeneratedAt    string  `json:"generatedAt,omitempty"`
 	Title          string  `json:"title,omitempty"`
@@ -495,6 +496,13 @@ func loadReportMeta(reportDir string) ReportMeta {
 	if err == nil {
 		var meta ReportMeta
 		if json.Unmarshal(data, &meta) == nil {
+			// Older snapshots predate repository metadata in meta.json; keep
+			// reading authoritative dashboard.json so identity stays available.
+			if meta.Repository == "" {
+				if dashboard, _, dashboardErr := loadDashboardMeta(reportDir); dashboardErr == nil && dashboard != nil {
+					meta.Repository = dashboard.Repository
+				}
+			}
 			return meta
 		}
 	}

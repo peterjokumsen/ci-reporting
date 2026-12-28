@@ -115,6 +115,9 @@ afterEach(() => {
     window.history.replaceState(null, '', '/');
   }
   if (typeof document !== 'undefined') {
+    document.title = 'CI Report Dashboard';
+  }
+  if (typeof document !== 'undefined') {
     document.documentElement.removeAttribute(REPORT_THEME_ATTRIBUTE);
     document.documentElement.style.colorScheme = '';
   }
@@ -140,7 +143,8 @@ describe('AppComponent viewer', () => {
     const fixture = await render();
     const element = fixture.nativeElement as HTMLElement;
 
-    expect(element.querySelector('h1')?.textContent).toContain('Screenshot report');
+    expect(element.querySelector('h1')?.textContent).toContain('CI Report Dashboard');
+    expect(element.querySelector('#screenshots-section-title')?.textContent).toContain('Screenshots');
     expect(element.textContent).toContain('nightly baseline');
     expect(element.querySelectorAll('.entry-card')).toHaveLength(4);
     const changedCard = element.querySelector('[data-status="changed"]');

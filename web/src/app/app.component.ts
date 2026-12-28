@@ -4,6 +4,7 @@ import {
   OnDestroy,
   OnInit,
   computed,
+  effect,
   inject,
   signal,
 } from '@angular/core';
@@ -26,6 +27,14 @@ import { ReportStateService } from './report-state.service';
 import type { ReportThemePreference } from './report-theme';
 import { ReportThemeService } from './report-theme.service';
 import type { ViewerMode } from './report-url';
+
+const SECTION_TITLES: Record<DashboardSection, string> = {
+  overview: 'Overview',
+  affected: 'Affected projects',
+  nx: 'Nx execution',
+  quality: 'Tests & quality',
+  screenshots: 'Screenshots',
+};
 
 @Component({
   selector: 'ci-ci-dashboard-root',
@@ -66,6 +75,14 @@ export class AppComponent implements OnInit, OnDestroy {
     if (this.manifest() || this.state.error() || this.loading()) return 'screenshots';
     return 'overview';
   });
+  readonly repository = computed(() => this.dashboardReport()?.repository?.trim() || null);
+  readonly documentTitle = computed(() => {
+    const section = SECTION_TITLES[this.activeSection()];
+    const repository = this.repository();
+    return repository
+      ? `${section} · ${repository} — CI Report`
+      : `${section} — CI Report Dashboard`;
+  });
   readonly manifest = this.state.manifest;
   readonly summary = this.state.summary;
   readonly overview = this.state.overview;
@@ -82,7 +99,6 @@ export class AppComponent implements OnInit, OnDestroy {
   readonly themePreference = this.theme.preference;
   readonly resolvedReportTheme = this.theme.resolvedTheme;
   readonly matrixAvailable = computed(() => isMatrixSuitable(this.manifest()));
-  readonly showShellThemeControl = computed(() => this.activeSection() !== 'screenshots');
   readonly coverage = computed(() => {
     const current = this.manifest();
     return current ? resolveExpectedCoverage(current) : [];
@@ -97,7 +113,21 @@ export class AppComponent implements OnInit, OnDestroy {
       ).length,
   );
 
+  constructor() {
+    effect(() => {
+      if (typeof document !== 'undefined') {
+        document.title = this.documentTitle();
+      }
+    });
+  }
+
   ngOnInit(): void {
+    if (
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).has('shot')
+    ) {
+      this.selectedSection.set('screenshots');
+    }
     void Promise.all([this.state.loadOptional(), this.loadDashboard()]);
   }
 

@@ -203,6 +203,7 @@ func reportMetaFor(opts AssembleOptions, manifest Manifest, hasManifest bool, da
 		meta.PRNumber = opts.PRNumber
 	}
 	if dashboard != nil {
+		meta.Repository = dashboard.Repository
 		meta.Title = dashboard.Title
 		meta.CandidateSha = dashboard.CandidateSha
 		meta.Conclusion = dashboard.Conclusion
@@ -282,6 +283,25 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
 	if len(prs) > maxPRs {
 		prs = prs[:maxPRs]
 	}
+	repository := strings.TrimSpace(nightlyMeta.Repository)
+	if repository == "" {
+		for _, report := range prs {
+			if candidate := strings.TrimSpace(report.meta.Repository); candidate != "" {
+				repository = candidate
+				break
+			}
+		}
+	}
+	pageTitle := "CI Report Dashboard"
+	heading := "CI Report Dashboard"
+	identityNote := "Repository identity unavailable in report metadata"
+	if repository != "" {
+		pageTitle = repository + " · CI Report"
+		heading = repository
+		identityNote = "CI reports for this repository"
+	}
+	escapedTitle := html.EscapeString(pageTitle)
+	escapedHeading := html.EscapeString(heading)
 
 	var builder strings.Builder
 	builder.WriteString(`<!doctype html>
@@ -290,7 +310,7 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>CI Report Dashboard</title>
+    <title>` + escapedTitle + `</title>
     <link rel="stylesheet" href="./` + reportThemeCSSFileName + `" />
     <script src="./` + reportThemeJSFileName + `"></script>
     <script>
@@ -317,11 +337,27 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
         gap: var(--report-space-4);
         margin-bottom: var(--report-space-4);
       }
+      .identity { min-width: 0; flex: 1 1 18rem; }
+      .identity .eyebrow {
+        margin: 0 0 var(--report-space-1);
+        color: var(--report-primary);
+        font-size: var(--report-font-size-xs);
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+      .identity-note {
+        margin: var(--report-space-1) 0 0;
+        color: var(--report-text-muted);
+        font-size: var(--report-font-size-sm);
+      }
       h1 {
         margin: 0;
+        max-width: 100%;
         font-size: var(--report-font-size-xl);
         line-height: 1.15;
         letter-spacing: -0.02em;
+        overflow-wrap: anywhere;
       }
       h2 { margin-top: 0; font-size: var(--report-font-size-lg); }
       section {
@@ -387,7 +423,11 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
   </head>
   <body>
     <header>
-      <h1>CI Report Dashboard</h1>
+      <div class="identity">
+        <p class="eyebrow">CI Report</p>
+        <h1>` + escapedHeading + `</h1>
+        <p class="identity-note">` + html.EscapeString(identityNote) + `</p>
+      </div>
       <fieldset class="theme-picker" aria-labelledby="report-theme-label">
         <legend id="report-theme-label">Report theme</legend>
         <div class="theme-options">

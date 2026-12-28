@@ -14,6 +14,7 @@
 }
 
 .app-shell__intro {
+  flex: 1 1 22rem;
   min-width: 0;
 }
 
@@ -28,10 +29,13 @@
 
 .shell-title {
   margin: var(--report-space-1) 0;
+  max-width: 100%;
   font-size: var(--report-font-size-xl);
   font-weight: 800;
   line-height: 1.15;
   letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .shell-subtitle {

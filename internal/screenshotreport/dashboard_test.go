@@ -2,6 +2,7 @@ package screenshotreport
 
 import (
 	"encoding/json"
+	"html"
 	"os"
 	"path/filepath"
 	"strings"
@@ -134,7 +135,8 @@ func TestAssembleSitePublishesDashboardOnlyReportAndLandingMetadata(t *testing.T
 		t.Fatal(err)
 	}
 	if meta.HasScreenshots || meta.CandidateSha != sha || meta.Conclusion != "failure" ||
-		meta.Status != "failure" || meta.RunAttempt != 2 || meta.Title == "" {
+		meta.Status != "failure" || meta.RunAttempt != 2 || meta.Title == "" ||
+		meta.Repository != "example-org/example-app" {
 		t.Fatalf("unexpected dashboard meta: %+v", meta)
 	}
 	indexRaw, err := os.ReadFile(filepath.Join(output, indexFileName))
@@ -143,7 +145,8 @@ func TestAssembleSitePublishesDashboardOnlyReportAndLandingMetadata(t *testing.T
 	}
 	text := string(indexRaw)
 	for _, want := range []string{
-		"CI Report Dashboard",
+		"<title>example-org/example-app · CI Report</title>",
+		"<h1>example-org/example-app</h1>",
 		"PR #9 — &lt;script&gt;alert(1)&lt;/script&gt;",
 		"candidate <code>f9e8d7c6b5a4</code>",
 		"result failure",
@@ -157,6 +160,65 @@ func TestAssembleSitePublishesDashboardOnlyReportAndLandingMetadata(t *testing.T
 	}
 	if strings.Contains(text, "<script>alert(1)</script>") {
 		t.Fatalf("root index did not escape dashboard metadata: %s", text)
+	}
+}
+
+func TestRootIndexRepositoryIdentityLongNamesAndLegacyFallback(t *testing.T) {
+	root := t.TempDir()
+	longRepository := "owner/" + strings.Repeat("very-long-repository-name-", 8) + "<script>"
+	doc := dashboardDocument("Long repository report", strings.Repeat("c", 40), "success", "success")
+	doc["repository"] = longRepository
+	longReport := filepath.Join(root, "long-report")
+	writeDashboardReport(t, longReport, doc)
+	longOutput := filepath.Join(root, "long-site")
+	if err := AssembleSite(AssembleOptions{Report: longReport, Output: longOutput, Kind: "pr", PRNumber: 4}); err != nil {
+		t.Fatal(err)
+	}
+	indexRaw, err := os.ReadFile(filepath.Join(longOutput, indexFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexText := string(indexRaw)
+	escapedRepository := html.EscapeString(longRepository)
+	for _, want := range []string{
+		"<title>" + escapedRepository + " · CI Report</title>",
+		"<h1>" + escapedRepository + "</h1>",
+		"overflow-wrap: anywhere",
+	} {
+		if !strings.Contains(indexText, want) {
+			t.Errorf("long repository index missing %q: %s", want, indexText)
+		}
+	}
+	if strings.Contains(indexText, longRepository) {
+		t.Fatalf("long repository index did not escape identity: %s", indexText)
+	}
+	meta := loadReportMeta(filepath.Join(longOutput, "pr", "4"))
+	if meta.Repository != longRepository {
+		t.Fatalf("meta repository = %q", meta.Repository)
+	}
+
+	legacyReport := filepath.Join(root, "legacy-report")
+	writeTestReport(t, legacyReport, "2026-12-25T10:00:00Z", 1)
+	legacyOutput := filepath.Join(root, "legacy-site")
+	if err := AssembleSite(AssembleOptions{Report: legacyReport, Output: legacyOutput, Kind: "nightly"}); err != nil {
+		t.Fatal(err)
+	}
+	legacyRaw, err := os.ReadFile(filepath.Join(legacyOutput, indexFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyText := string(legacyRaw)
+	for _, want := range []string{
+		"<title>CI Report Dashboard</title>",
+		"<h1>CI Report Dashboard</h1>",
+		"Repository identity unavailable in report metadata",
+	} {
+		if !strings.Contains(legacyText, want) {
+			t.Errorf("legacy index missing %q: %s", want, legacyText)
+		}
+	}
+	if strings.Contains(legacyText, "ci-reporting") {
+		t.Fatalf("legacy index fabricated repository identity: %s", legacyText)
 	}
 }
 

@@ -154,6 +154,16 @@ Supported viewer metrics:
 URLs are validated as HTTP(S), bounded strings are length-limited, control
 characters are rejected and unsafe links are not rendered as clickable actions.
 
+## Repository identity and headers
+
+The viewer displays the consuming repository from `dashboard.json`'s
+authoritative `repository` field in the shared application header and in
+document titles across dashboard and screenshot sections (including direct
+screenshot links). Reports without repository metadata show a truthful generic
+`CI Report Dashboard` fallback. The generated root index reads repository
+identity from assembly `meta.json` (populated from `dashboard.json` and
+preserved for older snapshots during root-index regeneration).
+
 ## Shared theme and compatibility
 
 - Theme preference is stored under
