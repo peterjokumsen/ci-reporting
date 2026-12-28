@@ -139,7 +139,7 @@ func Collect(ctx context.Context, opts CollectOptions) (result CollectResult, er
 	if err := writeJSON(filepath.Join(outputDir, "artifacts.json"), map[string]any{"artifacts": artifacts}); err != nil {
 		return CollectResult{}, err
 	}
-	runContext, err := buildRunContext(opts, run)
+	runContext, err := buildRunContext(ctx, opts, run)
 	if err != nil {
 		return CollectResult{}, err
 	}
@@ -422,7 +422,7 @@ func decodeChecksPage(raw []byte) ([]CheckRun, int, error) {
 	return pageDocument.CheckRuns, pageDocument.TotalCount, nil
 }
 
-func buildRunContext(opts CollectOptions, run Run) (Context, error) {
+func buildRunContext(ctx context.Context, opts CollectOptions, run Run) (Context, error) {
 	contextValue, err := baseRunContext(opts, run)
 	if err != nil {
 		return Context{}, err
@@ -431,6 +431,9 @@ func buildRunContext(opts CollectOptions, run Run) (Context, error) {
 		return Context{}, err
 	}
 	if err := applyPRContextOverrides(&contextValue, opts.Context); err != nil {
+		return Context{}, err
+	}
+	if err := discoverPullRequest(ctx, opts, &contextValue, run); err != nil {
 		return Context{}, err
 	}
 	applyMetadataOverrides(&contextValue, opts.Context)
@@ -471,6 +474,137 @@ func baseRunContext(opts CollectOptions, run Run) (Context, error) {
 	contextValue.BaseRef = pr.Base.Ref
 	contextValue.BaseSHA = pr.Base.SHA
 	return contextValue, nil
+}
+
+type githubPullRequest struct {
+	Number int `json:"number"`
+	Base   struct {
+		Ref  string        `json:"ref"`
+		SHA  string        `json:"sha"`
+		Repo RepositoryRef `json:"repo"`
+	} `json:"base"`
+	Head struct {
+		Ref  string        `json:"ref"`
+		SHA  string        `json:"sha"`
+		Repo RepositoryRef `json:"repo"`
+	} `json:"head"`
+}
+
+func discoverPullRequest(ctx context.Context, opts CollectOptions, contextValue *Context, run Run) error {
+	if !isPullRequestEvent(contextValue.Event) || pullRequestProvenanceComplete(*contextValue) {
+		return nil
+	}
+	candidates, commitErr := pullRequestsForCommit(ctx, opts, run.HeadSHA)
+	if len(candidates) == 0 {
+		headCandidates, headErr := pullRequestsForHead(ctx, opts, run)
+		if len(headCandidates) == 0 {
+			return pullRequestDiscoveryError(commitErr, headErr)
+		}
+		candidates = headCandidates
+	}
+	matches := make([]githubPullRequest, 0, 1)
+	for _, candidate := range candidates {
+		if pullRequestMatches(candidate, opts, run) {
+			matches = append(matches, candidate)
+		}
+	}
+	if len(matches) == 0 {
+		return errors.New("source run pull request association is missing; no matching pull request was found")
+	}
+	if len(matches) > 1 {
+		return errors.New("source run pull request association is ambiguous; multiple pull requests match")
+	}
+	return applyDiscoveredPullRequest(contextValue, matches[0])
+}
+
+func isPullRequestEvent(event string) bool {
+	return event == "pull_request" || event == "pull_request_target"
+}
+
+func pullRequestProvenanceComplete(contextValue Context) bool {
+	return contextValue.PullRequest != nil && contextValue.BaseRef != "" && headSHAPattern.MatchString(contextValue.BaseSHA)
+}
+
+func pullRequestsForCommit(ctx context.Context, opts CollectOptions, headSHA string) ([]githubPullRequest, error) {
+	raw, err := opts.Runner(ctx, "api", fmt.Sprintf("repos/%s/commits/%s/pulls?per_page=100", opts.Repository, headSHA))
+	if err != nil {
+		return nil, err
+	}
+	return decodePullRequests(raw)
+}
+
+func pullRequestsForHead(ctx context.Context, opts CollectOptions, run Run) ([]githubPullRequest, error) {
+	owner, _, found := strings.Cut(run.HeadRepository.FullName, "/")
+	if !found || owner == "" || strings.TrimSpace(run.HeadBranch) == "" {
+		return nil, errors.New("source run metadata is missing head repository owner or branch for pull request discovery")
+	}
+	query := url.Values{
+		"head":     {owner + ":" + run.HeadBranch},
+		"state":    {"all"},
+		"per_page": {"100"},
+	}.Encode()
+	raw, err := opts.Runner(ctx, "api", fmt.Sprintf("repos/%s/pulls?%s", opts.Repository, query))
+	if err != nil {
+		return nil, err
+	}
+	return decodePullRequests(raw)
+}
+
+func decodePullRequests(raw []byte) ([]githubPullRequest, error) {
+	var pullRequests []githubPullRequest
+	if err := json.Unmarshal(raw, &pullRequests); err != nil {
+		return nil, err
+	}
+	return pullRequests, nil
+}
+
+func pullRequestMatches(pr githubPullRequest, opts CollectOptions, run Run) bool {
+	if pr.Number <= 0 || pr.Base.Ref == "" || !headSHAPattern.MatchString(pr.Base.SHA) {
+		return false
+	}
+	if pr.Head.Ref != "" && pr.Head.Ref != run.HeadBranch {
+		return false
+	}
+	if pr.Head.SHA != "" && !strings.EqualFold(pr.Head.SHA, run.HeadSHA) {
+		return false
+	}
+	if pr.Head.Repo.FullName != "" && !strings.EqualFold(pr.Head.Repo.FullName, run.HeadRepository.FullName) {
+		return false
+	}
+	if pr.Base.Repo.FullName != "" && !strings.EqualFold(pr.Base.Repo.FullName, opts.Repository) {
+		return false
+	}
+	return true
+}
+
+func pullRequestDiscoveryError(commitErr, headErr error) error {
+	if commitErr != nil && headErr != nil {
+		return fmt.Errorf("discover pull request association: commits lookup failed: %v; head lookup failed: %w", commitErr, headErr)
+	}
+	if commitErr != nil {
+		return fmt.Errorf("discover pull request association: commits lookup failed: %w", commitErr)
+	}
+	if headErr != nil {
+		return fmt.Errorf("discover pull request association: head lookup failed: %w", headErr)
+	}
+	return errors.New("source run pull request association is missing; no associated pull request was found")
+}
+
+func applyDiscoveredPullRequest(contextValue *Context, pr githubPullRequest) error {
+	if contextValue.PullRequest != nil && *contextValue.PullRequest != pr.Number {
+		return fmt.Errorf("discovered pull request %d conflicts with existing pull request %d", pr.Number, *contextValue.PullRequest)
+	}
+	if contextValue.BaseRef != "" && contextValue.BaseRef != pr.Base.Ref {
+		return fmt.Errorf("discovered pull request base ref %q conflicts with %q", pr.Base.Ref, contextValue.BaseRef)
+	}
+	if contextValue.BaseSHA != "" && !strings.EqualFold(contextValue.BaseSHA, pr.Base.SHA) {
+		return fmt.Errorf("discovered pull request base SHA conflicts with existing base SHA")
+	}
+	number := pr.Number
+	contextValue.PullRequest = &number
+	contextValue.BaseRef = pr.Base.Ref
+	contextValue.BaseSHA = pr.Base.SHA
+	return nil
 }
 
 func applyRunIdentityOverrides(contextValue *Context, override Context, run Run) error {

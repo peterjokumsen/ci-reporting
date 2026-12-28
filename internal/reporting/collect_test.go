@@ -58,6 +58,8 @@ type fakeCollectGitHub struct {
 	checks           []map[string]any
 	artifactZip      map[int64][]byte
 	artifactZipError map[int64]error
+	commitPulls      []map[string]any
+	headPulls        []map[string]any
 	calls            []string
 	failURL          string
 }
@@ -169,6 +171,10 @@ func (fake *fakeCollectGitHub) handle(ctx context.Context, args ...string) ([]by
 		return fake.handleArtifactDownload(endpoint)
 	case strings.Contains(endpoint, "/check-runs?"):
 		return pageJSON(fake.t, fake.checks, "check_runs", "total_count", queryPage(endpoint)), nil
+	case strings.Contains(endpoint, "/pulls?") && strings.Contains(endpoint, "/commits/"):
+		return json.Marshal(fake.commitPulls)
+	case strings.Contains(endpoint, "/pulls?"):
+		return json.Marshal(fake.headPulls)
 	case strings.HasSuffix(endpoint, "/actions/runs/900"):
 		return json.Marshal(fake.latestRun)
 	case strings.Contains(endpoint, "/attempts/"):
@@ -539,6 +545,117 @@ func TestCollectForkPullRequestIdentification(t *testing.T) {
 	if !strings.Contains(string(raw), `"fork": true`) || !strings.Contains(string(raw), `"headRepository": "fork/widgets"`) {
 		t.Fatalf("fork provenance not persisted: %s", raw)
 	}
+}
+
+func forkPullRequestFixture(number int) map[string]any {
+	return map[string]any{
+		"number": number,
+		"base": map[string]any{
+			"ref":  "main",
+			"sha":  strings.Repeat("b", 40),
+			"repo": map[string]any{"full_name": "acme/widgets"},
+		},
+		"head": map[string]any{
+			"ref":  "feat/change",
+			"sha":  strings.Repeat("a", 40),
+			"repo": map[string]any{"full_name": "fork/widgets", "fork": true},
+		},
+	}
+}
+
+func TestCollectForkPullRequestFallbackDiscovery(t *testing.T) {
+	setupFork := func(t *testing.T) *fakeCollectGitHub {
+		t.Helper()
+		fake := newFakeCollectGitHub(t)
+		fake.run["pull_requests"] = []any{}
+		fake.run["head_repository"] = map[string]any{"full_name": "fork/widgets", "fork": true}
+		fake.run["repository"] = map[string]any{"full_name": "acme/widgets"}
+		return fake
+	}
+	collect := func(t *testing.T, fake *fakeCollectGitHub) (CollectResult, error) {
+		t.Helper()
+		return Collect(context.Background(), CollectOptions{
+			Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
+			OutputDir: filepath.Join(t.TempDir(), "evidence"), Runner: fake.handle,
+		})
+	}
+
+	t.Run("commit association lookup", func(t *testing.T) {
+		fake := setupFork(t)
+		fake.commitPulls = []map[string]any{forkPullRequestFixture(77)}
+		result, err := collect(t, fake)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Context.PullRequest == nil || *result.Context.PullRequest != 77 || !result.Context.Fork || result.Context.BaseSHA != strings.Repeat("b", 40) {
+			t.Fatalf("discovered context = %+v", result.Context)
+		}
+	})
+
+	t.Run("head branch fallback lookup", func(t *testing.T) {
+		fake := setupFork(t)
+		fake.headPulls = []map[string]any{forkPullRequestFixture(78)}
+		result, err := collect(t, fake)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Context.PullRequest == nil || *result.Context.PullRequest != 78 {
+			t.Fatalf("head-discovered context = %+v", result.Context)
+		}
+		foundHeadQuery := false
+		for _, call := range fake.calls {
+			if strings.Contains(call, "/pulls?") && strings.Contains(call, "head=fork%3Afeat%2Fchange") {
+				foundHeadQuery = true
+			}
+		}
+		if !foundHeadQuery {
+			t.Fatalf("head fallback query not used: %+v", fake.calls)
+		}
+	})
+
+	t.Run("ambiguous associations rejected", func(t *testing.T) {
+		fake := setupFork(t)
+		fake.commitPulls = []map[string]any{forkPullRequestFixture(77), forkPullRequestFixture(78)}
+		if _, err := collect(t, fake); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+			t.Fatalf("expected ambiguous pull request failure, got %v", err)
+		}
+	})
+
+	t.Run("no associations rejected", func(t *testing.T) {
+		fake := setupFork(t)
+		if _, err := collect(t, fake); err == nil || !strings.Contains(err.Error(), "missing") {
+			t.Fatalf("expected missing pull request provenance failure, got %v", err)
+		}
+	})
+
+	t.Run("discovery API failure fails closed", func(t *testing.T) {
+		fake := setupFork(t)
+		fake.failURL = "/pulls"
+		if _, err := collect(t, fake); err == nil || !strings.Contains(err.Error(), "pull request") {
+			t.Fatalf("expected discovery API failure, got %v", err)
+		}
+	})
+
+	t.Run("override supplies complete provenance without discovery", func(t *testing.T) {
+		fake := setupFork(t)
+		number := 79
+		result, err := Collect(context.Background(), CollectOptions{
+			Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
+			OutputDir: filepath.Join(t.TempDir(), "evidence"), Runner: fake.handle,
+			Context: Context{PullRequest: &number, BaseRef: "main", BaseSHA: strings.Repeat("b", 40)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Context.PullRequest == nil || *result.Context.PullRequest != 79 {
+			t.Fatalf("override context = %+v", result.Context)
+		}
+		for _, call := range fake.calls {
+			if strings.Contains(call, "/pulls?") {
+				t.Fatalf("complete override should not call discovery API: %s", call)
+			}
+		}
+	})
 }
 
 func TestCollectRejectsUntrustedArtifactShapesAndOversize(t *testing.T) {
