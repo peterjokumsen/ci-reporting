@@ -74,6 +74,9 @@ Retention and preservation rules:
 - Nightly reports are preserved when publishing PR reports, and PR reports are
   preserved when publishing nightly reports.
 - The root `index.html`, `report-theme.css` and `report-theme.js` are regenerated.
+  The root index and assembly `meta.json` record the consuming repository from
+  authoritative `dashboard.json` metadata when present; legacy/screenshot-only
+  reports use a truthful generic `CI Report Dashboard` fallback.
 - Report manifests/dashboard files must be regular non-symlink files; invalid
   or missing report inputs, invalid kind/PR number, invalid timestamps, or
   same source/output paths fail with exit `1`.

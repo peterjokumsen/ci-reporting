@@ -2,7 +2,7 @@ import { chromium, expect, test, type Browser, type Page } from '@playwright/tes
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
-import { copyFileSync, existsSync, readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,6 +32,7 @@ let server: Server;
 let browser: Browser;
 let page: Page;
 let baseUrl = '';
+let longRepository = '';
 
 function run(command: string, args: string[]): string {
   return execFileSync(command, args, {
@@ -308,6 +309,57 @@ test.beforeAll(async () => {
   ]);
   siteDir = minimalSiteDir;
 
+  longRepository = `organisation-with-long-name/${'repository-'.repeat(12)}application`;
+  const longReportDir = join(tempRoot, 'long-report');
+  cpSync(reportDir, longReportDir, { recursive: true });
+  const longDashboard = JSON.parse(readFileSync(join(longReportDir, 'dashboard.json'), 'utf8'));
+  longDashboard.repository = longRepository;
+  writeFileSync(join(longReportDir, 'dashboard.json'), JSON.stringify(longDashboard, null, 2));
+  const longSiteDir = join(tempRoot, 'long-site');
+  run('go', [
+    'run',
+    './cmd/ci-report',
+    'assemble',
+    '--site',
+    siteDir,
+    '--report',
+    longReportDir,
+    '--output',
+    longSiteDir,
+    '--kind',
+    'pr',
+    '--pr-number',
+    '43',
+    '--run-url',
+    'https://github.com/organisation-with-long-name/widgets/actions/runs/43',
+    '--updated-at',
+    '2026-12-28T00:01:00Z',
+  ]);
+
+  const legacyReportDir = join(tempRoot, 'legacy-report');
+  cpSync(reportDir, legacyReportDir, { recursive: true });
+  rmSync(join(legacyReportDir, 'dashboard.json'), { force: true });
+  rmSync(join(legacyReportDir, 'meta.json'), { force: true });
+  const legacySiteDir = join(tempRoot, 'legacy-site');
+  run('go', [
+    'run',
+    './cmd/ci-report',
+    'assemble',
+    '--site',
+    longSiteDir,
+    '--report',
+    legacyReportDir,
+    '--output',
+    legacySiteDir,
+    '--kind',
+    'pr',
+    '--pr-number',
+    '44',
+    '--updated-at',
+    '2026-12-28T00:02:00Z',
+  ]);
+  siteDir = legacySiteDir;
+
   baseUrl = await startStaticServer(siteDir);
   browser = await chromium.launch();
   page = await browser.newPage();
@@ -382,8 +434,6 @@ test('captures deterministic viewer states across viewports and themes', async (
           await capturePage.goto(
             `${baseUrl}/pr/42/?shot=web%2Fconsumer-app%2Fdesktop%2Fready&mode=side-by-side`,
           );
-          await capturePage.waitForSelector('#dashboard-overview-title');
-          await capturePage.locator('[data-testid="nav-screenshots"]').click();
           await capturePage.waitForSelector('[data-testid="lightbox"]');
           await expect
             .poll(() =>
@@ -447,9 +497,15 @@ test('renders the assembled production report and shares theme storage with the 
   await page.goto(`${baseUrl}/pr/42/`);
   await page.waitForSelector('#dashboard-overview-title');
   await expect(page.locator('#dashboard-overview-title')).toContainText('Overview');
+  await expect(page.locator('h1')).toContainText('example-org/example-app');
+  await expect(page).toHaveTitle(/Overview · example-org\/example-app/);
   await expect(page.locator('body')).toContainText('Consumer build and tests');
   await page.locator('[data-testid="nav-screenshots"]').click();
   await page.waitForSelector('.matrix-table');
+  await expect(page.locator('#screenshots-section-title')).toContainText('Screenshots');
+  await expect(page.locator('h1')).toHaveCount(1);
+  await expect(page.locator('ci-report-theme-selector')).toHaveCount(1);
+  await expect(page).toHaveTitle(/Screenshots · example-org\/example-app/);
   await expect(page.locator('.matrix-table')).toContainText('Missing');
   await expect(page.locator('[data-testid="expected-coverage-count"]')).toContainText(
     '3 scenarios',
@@ -471,6 +527,8 @@ test('renders the assembled production report and shares theme storage with the 
     .toBe('dark');
 
   await page.goto(`${baseUrl}/`);
+  await expect(page.locator('h1')).toContainText('acme/widgets');
+  await expect(page).toHaveTitle(/acme\/widgets/);
   await expect(page.locator('a[href="pr/42/"]')).toContainText('PR #42');
   await expect(page.locator('a[href="pr/42/"]')).toContainText('Example consumer CI report');
   await expect
@@ -479,7 +537,69 @@ test('renders the assembled production report and shares theme storage with the 
   await expect
     .poll(() => page.evaluate((key) => localStorage.getItem(key), themeStorageKey))
     .toBe('dark');
+
+  await page.goto(`${baseUrl}/pr/42/?shot=web%2Fconsumer-app%2Fdesktop%2Fready&mode=side-by-side`);
+  await page.waitForSelector('[data-testid="lightbox"]');
+  await expect(page).toHaveTitle(/Screenshots · example-org\/example-app/);
+  await expect(page.locator('[data-testid="lightbox"]')).toBeVisible();
+
+  await page.goto(`${baseUrl}/pr/43/`);
+  await page.waitForSelector('#dashboard-overview-title');
+  await expect(page.locator('h1')).toContainText(longRepository);
+  await expect(page).toHaveTitle(new RegExp(`Overview · ${longRepository.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+
+  await page.goto(`${baseUrl}/pr/44/`);
+  await page.waitForSelector('#screenshots-section-title');
+  await expect(page.locator('h1')).toContainText('CI Report Dashboard');
+  await expect(page.locator('.shell-subtitle')).toContainText('repository metadata unavailable');
+  await expect(page).toHaveTitle(/^Screenshots — CI Report Dashboard$/);
   expect(errors).toEqual([]);
+});
+
+test('keeps long consumer repository names within mobile viewport', async () => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const mobilePage = await context.newPage();
+  await mobilePage.goto(`${baseUrl}/pr/43/`);
+  await mobilePage.waitForSelector('#dashboard-overview-title');
+  await expect(mobilePage.locator('h1')).toContainText(longRepository);
+  const overflow = await mobilePage.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(1);
+  await context.close();
+});
+
+test('keeps mobile header spacing compact between title, theme, navigation and content', async () => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const mobilePage = await context.newPage();
+  for (const path of ['/pr/42/', '/pr/43/']) {
+    await mobilePage.goto(`${baseUrl}${path}`);
+    await mobilePage.waitForSelector('#dashboard-overview-title');
+    const spacing = await mobilePage.evaluate(() => {
+      const rect = (selector: string) => {
+        const element = document.querySelector(selector);
+        if (!element) throw new Error(`Missing ${selector}`);
+        const box = element.getBoundingClientRect();
+        return { top: box.top, bottom: box.bottom };
+      };
+      const subtitle = rect('.shell-subtitle');
+      const theme = rect('ci-report-theme-selector');
+      const nav = rect('.shell-nav');
+      const content = rect('ci-dashboard-overview');
+      return {
+        subtitleToTheme: theme.top - subtitle.bottom,
+        themeToNav: nav.top - theme.bottom,
+        navToContent: content.top - nav.bottom,
+      };
+    });
+    expect(spacing.subtitleToTheme).toBeGreaterThanOrEqual(8);
+    expect(spacing.subtitleToTheme).toBeLessThanOrEqual(16);
+    expect(spacing.themeToNav).toBeGreaterThanOrEqual(8);
+    expect(spacing.themeToNav).toBeLessThanOrEqual(16);
+    expect(spacing.navToContent).toBeGreaterThanOrEqual(16);
+    expect(spacing.navToContent).toBeLessThanOrEqual(32);
+  }
+  await context.close();
 });
 
 test('renders minimal generic dashboard from arbitrary evidence without optional integrations', async () => {

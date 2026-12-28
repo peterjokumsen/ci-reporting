@@ -203,6 +203,7 @@ func reportMetaFor(opts AssembleOptions, manifest Manifest, hasManifest bool, da
 		meta.PRNumber = opts.PRNumber
 	}
 	if dashboard != nil {
+		meta.Repository = dashboard.Repository
 		meta.Title = dashboard.Title
 		meta.CandidateSha = dashboard.CandidateSha
 		meta.Conclusion = dashboard.Conclusion
@@ -272,16 +273,14 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
 	if err := writeSiteThemeAssets(siteDir); err != nil {
 		return err
 	}
-	nightlyDir := filepath.Join(siteDir, "nightly")
-	hasNightly := false
-	var nightlyMeta ReportMeta
-	if info, err := os.Stat(nightlyDir); err == nil && info.IsDir() {
-		hasNightly = true
-		nightlyMeta = loadReportMeta(nightlyDir)
-	}
+	nightlyMeta, hasNightly := loadNightlyMeta(siteDir)
 	if len(prs) > maxPRs {
 		prs = prs[:maxPRs]
 	}
+	repository := resolveReportRepository(nightlyMeta, prs)
+	pageTitle, heading, identityNote := rootIndexIdentity(repository)
+	escapedTitle := html.EscapeString(pageTitle)
+	escapedHeading := html.EscapeString(heading)
 
 	var builder strings.Builder
 	builder.WriteString(`<!doctype html>
@@ -290,7 +289,7 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>CI Report Dashboard</title>
+    <title>` + escapedTitle + `</title>
     <link rel="stylesheet" href="./` + reportThemeCSSFileName + `" />
     <script src="./` + reportThemeJSFileName + `"></script>
     <script>
@@ -317,11 +316,27 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
         gap: var(--report-space-4);
         margin-bottom: var(--report-space-4);
       }
+      .identity { min-width: 0; flex: 1 1 18rem; }
+      .identity .eyebrow {
+        margin: 0 0 var(--report-space-1);
+        color: var(--report-primary);
+        font-size: var(--report-font-size-xs);
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+      .identity-note {
+        margin: var(--report-space-1) 0 0;
+        color: var(--report-text-muted);
+        font-size: var(--report-font-size-sm);
+      }
       h1 {
         margin: 0;
+        max-width: 100%;
         font-size: var(--report-font-size-xl);
         line-height: 1.15;
         letter-spacing: -0.02em;
+        overflow-wrap: anywhere;
       }
       h2 { margin-top: 0; font-size: var(--report-font-size-lg); }
       section {
@@ -387,7 +402,11 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
   </head>
   <body>
     <header>
-      <h1>CI Report Dashboard</h1>
+      <div class="identity">
+        <p class="eyebrow">CI Report</p>
+        <h1>` + escapedHeading + `</h1>
+        <p class="identity-note">` + html.EscapeString(identityNote) + `</p>
+      </div>
       <fieldset class="theme-picker" aria-labelledby="report-theme-label">
         <legend id="report-theme-label">Report theme</legend>
         <div class="theme-options">
@@ -398,34 +417,8 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
       </fieldset>
     </header>
 `)
-	builder.WriteString("    <section>\n      <h2>Latest nightly report</h2>\n")
-	if hasNightly {
-		label := "Nightly screenshot gallery"
-		if nightlyMeta.Title != "" {
-			label = "Nightly CI dashboard — " + nightlyMeta.Title
-		}
-		writeReportLink(&builder, "nightly/", label, nightlyMeta)
-	} else {
-		builder.WriteString("      <p class=\"empty\">No nightly report has been published yet.</p>\n")
-	}
-	builder.WriteString("    </section>\n    <section>\n      <h2>Recent pull request reports (last ")
-	builder.WriteString(strconv.Itoa(maxPRs))
-	builder.WriteString(")</h2>\n")
-	if len(prs) == 0 {
-		builder.WriteString("      <p class=\"empty\">No pull request reports have been published yet.</p>\n")
-	} else {
-		builder.WriteString("      <ul>\n")
-		for _, report := range prs {
-			label := fmt.Sprintf("PR #%d screenshot gallery", report.number)
-			if report.meta.Title != "" {
-				label = fmt.Sprintf("PR #%d — %s", report.number, report.meta.Title)
-			}
-			builder.WriteString("        <li>")
-			writeReportLink(&builder, fmt.Sprintf("pr/%d/", report.number), label, report.meta)
-			builder.WriteString("</li>\n")
-		}
-		builder.WriteString("      </ul>\n")
-	}
+	writeNightlyReportSection(&builder, nightlyMeta, hasNightly)
+	writePRReportSection(&builder, prs, maxPRs)
 	builder.WriteString(`    </section>
     <script>
       if (window.CiReportTheme) {
@@ -436,6 +429,80 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
 </html>
 `)
 	return os.WriteFile(filepath.Join(siteDir, indexFileName), []byte(builder.String()), 0o644)
+}
+
+func loadNightlyMeta(siteDir string) (ReportMeta, bool) {
+	nightlyDir := filepath.Join(siteDir, "nightly")
+	info, err := os.Stat(nightlyDir)
+	if err != nil || !info.IsDir() {
+		return ReportMeta{}, false
+	}
+	return loadReportMeta(nightlyDir), true
+}
+
+func resolveReportRepository(nightlyMeta ReportMeta, prs []prReport) string {
+	if repository := strings.TrimSpace(nightlyMeta.Repository); repository != "" {
+		return repository
+	}
+	for _, report := range prs {
+		if candidate := strings.TrimSpace(report.meta.Repository); candidate != "" {
+			return candidate
+		}
+	}
+	return ""
+}
+
+func rootIndexIdentity(repository string) (pageTitle, heading, identityNote string) {
+	if repository == "" {
+		return "CI Report Dashboard", "CI Report Dashboard", "Repository identity unavailable in report metadata"
+	}
+	return repository + " · CI Report", repository, "CI reports for this repository"
+}
+
+func reportLinkLabel(kind string, number int, meta ReportMeta) string {
+	if kind == "nightly" {
+		if meta.Title != "" {
+			return "Nightly CI dashboard — " + meta.Title
+		}
+		return "Nightly screenshot gallery"
+	}
+	if meta.Title != "" {
+		return fmt.Sprintf("PR #%d — %s", number, meta.Title)
+	}
+	return fmt.Sprintf("PR #%d screenshot gallery", number)
+}
+
+func writeNightlyReportSection(builder *strings.Builder, meta ReportMeta, hasNightly bool) {
+	builder.WriteString("    <section>\n      <h2>Latest nightly report</h2>\n")
+	if !hasNightly {
+		builder.WriteString("      <p class=\"empty\">No nightly report has been published yet.</p>\n")
+	} else {
+		writeReportLink(builder, "nightly/", reportLinkLabel("nightly", 0, meta), meta)
+	}
+	builder.WriteString("    </section>\n")
+}
+
+func writePRReportSection(builder *strings.Builder, prs []prReport, maxPRs int) {
+	builder.WriteString("    <section>\n      <h2>Recent pull request reports (last ")
+	builder.WriteString(strconv.Itoa(maxPRs))
+	builder.WriteString(")</h2>\n")
+	if len(prs) == 0 {
+		builder.WriteString("      <p class=\"empty\">No pull request reports have been published yet.</p>\n")
+	} else {
+		builder.WriteString("      <ul>\n")
+		for _, report := range prs {
+			builder.WriteString("        <li>")
+			writeReportLink(
+				builder,
+				fmt.Sprintf("pr/%d/", report.number),
+				reportLinkLabel("pr", report.number, report.meta),
+				report.meta,
+			)
+			builder.WriteString("</li>\n")
+		}
+		builder.WriteString("      </ul>\n")
+	}
+	builder.WriteString("    </section>\n")
 }
 
 func writeReportLink(builder *strings.Builder, href, label string, meta ReportMeta) {

@@ -20,6 +20,7 @@ const (
 
 type dashboardMeta struct {
 	GeneratedAt  string
+	Repository   string
 	Title        string
 	CandidateSha string
 	Conclusion   string
@@ -140,6 +141,7 @@ func dashboardMetaFromPayload(payload map[string]any) (dashboardMeta, error) {
 	}
 	return dashboardMeta{
 		GeneratedAt:  cleanExtract(stringValue(payload["generatedAt"])),
+		Repository:   cleanExtract(stringValue(payload["repository"])),
 		Title:        cleanExtract(stringValue(run["title"])),
 		CandidateSha: cleanExtract(stringValue(candidate["sha"])),
 		Conclusion:   cleanExtract(stringValue(run["conclusion"])),
