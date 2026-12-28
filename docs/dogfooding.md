@@ -45,8 +45,13 @@ unavailable. Retries use the source run attempt. Nx is explicitly
 The `e2e` job renders the production viewer with deterministic fixture data and
 captures desktop (`desktop-1280`) and mobile (`mobile-390`) viewports in light
 and dark themes for the dashboard overview, coverage matrix and comparison
-viewer. Captures use fixed locale/timezone, scale factor 1, reduced motion and
-disabled animations/transitions against `.github/ci-report/expected-coverage.json`.
+viewer. It also verifies responsive desktop/mobile gallery and Changes layouts,
+comparison viewer behaviours, loading/error states, section deep links/history,
+capability-aware sections, metadata readability and shared theme persistence.
+Captures use fixed locale/timezone, scale factor 1, reduced motion and disabled
+animations/transitions against `.github/ci-report/expected-coverage.json`. See
+[`e2e/README.md`](../e2e/README.md), [`web/README.md`](../web/README.md) and
+[UX/UI evidence](ux-evidence/README.md).
 
 Baseline screenshots are not committed. The consumer workflow selects a
 baseline from the latest successful trusted `main` `ci.yml` run with
@@ -186,9 +191,12 @@ allow/approve the environment). No extra services, paid infrastructure,
 deployment secrets or custom domains are required.
 
 Published locations: `https://peterjokumsen.github.io/ci-reporting/` (root
-snapshot index) and `https://peterjokumsen.github.io/ci-reporting/nightly/`
-(latest trusted report). The job appends actual URLs to the trusted Pages CI
-summary after successful deployment.
+snapshot index with repository identity and report cards) and
+`https://peterjokumsen.github.io/ci-reporting/nightly/` (latest trusted report).
+The job appends actual URLs to the trusted Pages CI summary after successful
+deployment. Viewer sections use URL-backed navigation, summary/coverage meters,
+capability-aware sections, readable metadata disclosures and responsive
+gallery/comparison layouts; see [web/README.md](../web/README.md).
 
 ### Publication rules and provenance
 
