@@ -221,6 +221,24 @@ func TestConsumerExampleContracts(t *testing.T) {
 	}
 }
 
+func TestNodeActionsTargetNode24(t *testing.T) {
+	root := repoRoot(t)
+	for _, relative := range []string{
+		".github/workflows/ci.yml",
+		".github/workflows/publish-release.yml",
+	} {
+		workflow := readContractFile(t, root, relative)
+		requireText(t, relative, workflow,
+			"actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0",
+			"pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1",
+		)
+		rejectText(t, relative, workflow,
+			"actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+			"pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1",
+		)
+	}
+}
+
 func TestWorkflowActionsArePinnedToCommitSHAs(t *testing.T) {
 	root := repoRoot(t)
 	paths := []string{
