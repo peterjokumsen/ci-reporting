@@ -50,6 +50,7 @@ describe('dashboard formatting helpers', () => {
     expect(statusLabel(null)).toBe('unknown');
     expect(statusLabel('  ')).toBe('unknown');
     expect(statusLabel(' success ')).toBe('success');
+    expect(statusLabel('not-applicable')).toBe('N/A');
   });
 
   it('classifies statuses consistently', () => {

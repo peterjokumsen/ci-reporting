@@ -155,6 +155,29 @@ describe('ReportFilterToolbarComponent', () => {
     ]);
   });
 
+  it('makes Changes view counts and hidden unchanged results unambiguous', async () => {
+    const fixture = await render();
+    fixture.componentRef.setInput('reportView', 'changes');
+    fixture.componentRef.setInput('visibleCount', 3);
+    fixture.componentRef.setInput('displayedCount', 4);
+    fixture.componentRef.setInput('entriesCount', 4);
+    fixture.componentRef.setInput('hiddenUnchangedCount', 1);
+    fixture.componentRef.setInput('changeCount', 3);
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('[data-testid="view-changes"]')?.textContent).toContain('3');
+    expect(element.querySelector('[data-testid="result-count"]')?.textContent).toContain(
+      'Showing 3 changed/new/removed of 4 matching screenshots',
+    );
+    expect(element.querySelector('[data-testid="result-count"]')?.textContent).toContain(
+      '1 unchanged hidden in Changes view',
+    );
+    const viewButtons = Array.from(
+      element.querySelectorAll<HTMLButtonElement>('.view-switcher button'),
+    ).map((button) => button.getAttribute('data-testid'));
+    expect(viewButtons[0]).toBe('view-changes');
+  });
+
   it('removes active chips, handles empty options and hides copy output while the viewer is open', async () => {
     const fixture = await render({
       options: { platforms: [], apps: [], devices: [], states: [], themes: [] },

@@ -3,19 +3,27 @@
     [activeSection]="activeSection()"
     [dashboardAvailable]="dashboardState() === 'loaded'"
     [screenshotsAvailable]="!!manifest()"
-    [showThemeControl]="showShellThemeControl()"
+    [repository]="repository()"
+    [indexHref]="indexHref()"
+    [visibleSections]="visibleSections()"
     [themePreference]="themePreference()"
     (sectionChange)="selectSection($event)"
     (themePreferenceChange)="setThemePreference($event)"
   />
 
+  @if (navigationNotices().length > 0) {
+    <output class="navigation-notices" data-testid="navigation-notices" aria-live="polite">
+      @for (notice of navigationNotices(); track notice) {
+        <span class="navigation-notice">{{ notice }}</span>
+      }
+    </output>
+  }
+
   @if (activeSection() === 'screenshots') {
     <ci-report-header
       [baselineLabel]="manifest()?.baseline?.label ?? null"
       [summary]="manifest() ? summary() : null"
-      [themePreference]="themePreference()"
       [selectedStatuses]="filters().statuses"
-      (themePreferenceChange)="setThemePreference($event)"
       (statusToggle)="state.toggleStatusFilter($event)"
       (totalSelect)="state.selectTotalFilter()"
     />
@@ -61,6 +69,13 @@
       <ci-report-filter-toolbar
         [entriesCount]="state.entries().length"
         [displayedCount]="state.displayedCount()"
+        [visibleCount]="state.viewEntries().length"
+        [hiddenUnchangedCount]="
+          reportView() === 'changes' && !state.showUnchangedInChanges()
+            ? state.unchangedEntries().length
+            : 0
+        "
+        [changeCount]="state.changeEntries().length"
         [options]="state.options()"
         [filters]="filters()"
         [appCounts]="state.appCounts()"
@@ -157,13 +172,22 @@
     } @else if (dashboardReport(); as report) {
       @switch (activeSection()) {
         @case ('overview') {
-          <ci-dashboard-overview [report]="report" />
+          <ci-dashboard-overview
+            [report]="report"
+            [screenshotsAvailable]="!!manifest()"
+            (openQuality)="selectSection('quality')"
+            (openScreenshots)="openScreenshotChanges()"
+          />
         }
         @case ('affected') {
-          <ci-dashboard-affected [report]="report" />
+          @if (sectionApplicable('affected')) {
+            <ci-dashboard-affected [report]="report" />
+          }
         }
         @case ('nx') {
-          <ci-dashboard-nx [report]="report" />
+          @if (sectionApplicable('nx')) {
+            <ci-dashboard-nx [report]="report" />
+          }
         }
         @case ('quality') {
           <ci-dashboard-quality

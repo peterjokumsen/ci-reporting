@@ -2,6 +2,9 @@
   <ci-report-changes-summary
     [changeCount]="changeCount()"
     [unchangedCount]="unchangedCount()"
+    [changedCount]="changeBreakdown().changed"
+    [newCount]="changeBreakdown().new"
+    [removedCount]="changeBreakdown().removed"
     [showUnchanged]="showUnchangedInChanges()"
     (toggleUnchanged)="toggleUnchanged.emit()"
   />

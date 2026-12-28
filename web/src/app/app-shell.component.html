@@ -1,34 +1,40 @@
 <header class="app-shell">
   <div class="app-shell__intro">
+    @if (indexHref(); as href) {
+      <a class="shell-index-link" data-testid="report-index-link" [href]="href">
+        <span aria-hidden="true">←</span> Report index
+      </a>
+    }
     <p class="eyebrow">CI Report</p>
-    <div class="shell-title">CI Dashboard</div>
+    <h1 class="shell-title">{{ repositoryName() }}</h1>
     <p class="shell-subtitle">
-      @if (dashboardAvailable()) {
-        Structured candidate report, execution metrics and PR insights
+      @if (hasRepository()) {
+        CI dashboard and screenshot report
+      } @else if (dashboardAvailable()) {
+        Repository identity unavailable in report metadata
       } @else if (screenshotsAvailable()) {
-        Legacy screenshot report (structured CI report not published)
+        Screenshot report — repository metadata unavailable
       } @else {
         Waiting for report data
       }
     </p>
   </div>
-  @if (showThemeControl()) {
-    <ci-report-theme-selector
-      [preference]="themePreference()"
-      (preferenceChange)="themePreferenceChange.emit($event)"
-    />
-  }
+  <ci-report-theme-selector
+    [preference]="themePreference()"
+    (preferenceChange)="themePreferenceChange.emit($event)"
+  />
   <nav class="shell-nav" aria-label="CI dashboard sections">
-    @for (section of sections; track section.id) {
+    @for (section of displayedSections(); track section.id) {
       <button
         type="button"
         class="shell-nav__item"
         [class.is-active]="activeSection() === section.id"
         [attr.aria-current]="activeSection() === section.id ? 'page' : null"
         [attr.data-testid]="'nav-' + section.id"
+        [attr.aria-label]="label(section.id)"
         (click)="selectSection(section.id)"
       >
-        {{ section.label }}
+        {{ label(section.id) }}
         @if (!sectionAvailable(section.id)) {
           <span class="shell-nav__state">unavailable</span>
         }

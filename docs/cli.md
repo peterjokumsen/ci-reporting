@@ -11,7 +11,8 @@ ci-report version
 Use an explicit published release tag and keep CLI and viewer on the same tag;
 see [release.md](release.md). The generic `reusable-report.yml` workflow
 installs and verifies the CLI automatically, so consumers using it need not run
-these commands.
+these commands. Viewer UX behavior and report schemas are documented in
+[web/README.md](../web/README.md).
 
 ## Commands
 
@@ -78,6 +79,13 @@ Retention and preservation rules:
 - Nightly reports are preserved when publishing PR reports, and PR reports are
   preserved when publishing nightly reports.
 - The root `index.html`, `report-theme.css` and `report-theme.js` are regenerated.
+  The root index and assembly `meta.json` record the consuming repository and
+  run/candidate metadata (`candidateRef`, `runId`, `runUrl`) from authoritative
+  `dashboard.json` when present; legacy/screenshot-only reports use truthful
+  generic/unavailable fallbacks. Report index cards show status, short commit
+  with full-SHA disclosure, ref/attempt, readable UTC dates with exact original
+  timestamps, screenshot summaries and clear report/run links. An empty recent-PR
+  state links to the latest nightly report when one exists.
 - Report manifests/dashboard files must be regular non-symlink files; invalid
   or missing report inputs, invalid kind/PR number, invalid timestamps, or
   same source/output paths fail with exit `1`.

@@ -4,17 +4,12 @@
   aria-labelledby="dashboard-overview-title"
 >
   <h2 id="dashboard-overview-title">Overview — {{ statusLabel(report().gate.status) }}</h2>
-  <output class="overview-status">
-    <span [class]="'dashboard-pill ' + statusClass(report().status)">
-      {{ statusLabel(report().status) }}
-    </span>
-    <span [class]="'dashboard-pill ' + statusClass(report().gate.status)">
-      Required gate: {{ statusLabel(report().gate.status) }}
-    </span>
-    <span class="dashboard-muted">
-      Reporting {{ report().reportingStatus }} · generated {{ report().generatedAt }}
-    </span>
-  </output>
+  <ci-dashboard-summary
+    [report]="report()"
+    [screenshotsAvailable]="screenshotsAvailable()"
+    (openQuality)="openQuality.emit()"
+    (openScreenshots)="openScreenshots.emit()"
+  />
 
   @if (report().gate.status === 'cancelled' || report().status === 'cancelled') {
     <div class="dashboard-notice is-failure" role="alert">
@@ -75,74 +70,92 @@
   }
 
   <h3>Run and candidate context</h3>
-  <dl class="dashboard-grid">
-    <div class="dashboard-fact">
-      <dt>Workflow run</dt>
-      <dd>
-        @if (safeUrl(report().run.url); as url) {
-          <a [href]="url" target="_blank" rel="noopener noreferrer">
+  <section class="dashboard-provenance" aria-label="Run and candidate provenance">
+    <dl class="dashboard-provenance__grid">
+      <div class="dashboard-fact">
+        <dt>Workflow run</dt>
+        <dd>
+          @if (safeUrl(report().run.url); as url) {
+            <a [href]="url" target="_blank" rel="noopener noreferrer">
+              {{ report().run.workflow }} #{{ report().run.id ?? 'unknown' }} · attempt
+              {{ report().run.attempt }}
+            </a>
+          } @else {
             {{ report().run.workflow }} #{{ report().run.id ?? 'unknown' }} · attempt
             {{ report().run.attempt }}
-          </a>
-        } @else {
-          {{ report().run.workflow }} #{{ report().run.id ?? 'unknown' }} · attempt
-          {{ report().run.attempt }}
-        }
-        <br />
-        event <code>{{ report().run.event || 'unknown' }}</code>
-      </dd>
-    </div>
-    <div class="dashboard-fact">
-      <dt>Candidate</dt>
-      <dd>
-        <code>{{ report().candidate.sha || 'unavailable' }}</code>
-        <br />
-        ref <code>{{ report().candidate.ref || 'unavailable' }}</code>
-        @if (prUrl(); as url) {
-          <br />
-          <a [href]="url" target="_blank" rel="noopener noreferrer">
-            PR #{{ report().candidate.pullRequest }}
-          </a>
-        }
-      </dd>
-    </div>
-    <div class="dashboard-fact">
-      <dt>Base / stack context</dt>
-      <dd>
-        <code>{{ report().candidate.baseSha || 'unavailable' }}</code>
-        <br />
-        ref <code>{{ report().candidate.baseRef || 'unavailable' }}</code>
-        <br />
-        {{ stackContext() }}
-      </dd>
-    </div>
-    <div class="dashboard-fact">
-      <dt>Scope</dt>
-      <dd>
-        {{ scopeSummary() }}
-        <br />
-        incremental base <code>{{ report().scope.incrementalBase || 'unavailable' }}</code>
-        <br />
-        cumulative base <code>{{ report().scope.cumulativeBase || 'unavailable' }}</code>
-      </dd>
-    </div>
-    <div class="dashboard-fact">
-      <dt>No affected tasks</dt>
-      <dd>{{ noAffectedLabel() }}</dd>
-    </div>
-    <div class="dashboard-fact">
-      <dt>Elapsed time</dt>
-      <dd>{{ elapsedLabel() }}</dd>
-    </div>
-  </dl>
+          }
+          · event <code>{{ report().run.event || 'unknown' }}</code>
+        </dd>
+      </div>
+      <div class="dashboard-fact">
+        <dt>Candidate</dt>
+        <dd>
+          <ci-report-commit [sha]="report().candidate.sha" /> ·
+          ref <code>{{ report().candidate.ref || 'unavailable' }}</code>
+          @if (prUrl(); as url) {
+            · <a [href]="url" target="_blank" rel="noopener noreferrer">
+              PR #{{ report().candidate.pullRequest }}
+            </a>
+          }
+        </dd>
+      </div>
+      <div class="dashboard-fact">
+        <dt>Base</dt>
+        <dd>
+          <ci-report-commit [sha]="report().candidate.baseSha" /> ·
+          ref <code>{{ report().candidate.baseRef || 'unavailable' }}</code>
+          · {{ stackContext() }}
+        </dd>
+      </div>
+      <div class="dashboard-fact">
+        <dt>Scope</dt>
+        <dd>{{ scopeSummary() }}</dd>
+      </div>
+      <div class="dashboard-fact">
+        <dt>{{ affectedStatusLabel() }}</dt>
+        <dd>{{ noAffectedLabel() }}</dd>
+      </div>
+      <div class="dashboard-fact">
+        <dt>Elapsed time</dt>
+        <dd>{{ elapsedLabel() }}</dd>
+      </div>
+    </dl>
+    <details class="dashboard-provenance__details">
+      <summary>Technical provenance</summary>
+      <dl class="dashboard-grid">
+        <div class="dashboard-fact">
+          <dt>Generated</dt>
+          <dd><ci-report-timestamp [value]="report().generatedAt" /></dd>
+        </div>
+        <div class="dashboard-fact">
+          <dt>Workflow state</dt>
+          <dd>
+            status {{ statusLabel(report().run.status) }} · conclusion
+            {{ statusLabel(report().run.conclusion) }}
+          </dd>
+        </div>
+        <div class="dashboard-fact">
+          <dt>Incremental base</dt>
+          <dd><ci-report-commit [sha]="report().scope.incrementalBase" /></dd>
+        </div>
+        <div class="dashboard-fact">
+          <dt>Cumulative base</dt>
+          <dd><ci-report-commit [sha]="report().scope.cumulativeBase" /></dd>
+        </div>
+        <div class="dashboard-fact">
+          <dt>Scope mode</dt>
+          <dd>
+            <code>{{ report().scope.mode || 'unknown' }}</code>
+            ({{ report().scope.reason || 'no reason recorded' }}) · validation
+            <code>{{ report().scope.validationMode || 'unknown' }}</code>
+            ({{ report().scope.validationReason || 'no reason recorded' }})
+          </dd>
+        </div>
+      </dl>
+    </details>
+  </section>
 
-  @if (runLinks().length > 0) {
-    <nav class="dashboard-links" aria-label="Run links and artifacts">
-      @for (link of runLinks(); track link.kind + link.url) {
-        <a [href]="link.safeUrl" target="_blank" rel="noopener noreferrer">{{ link.label }}</a>
-      }
-    </nav>
-  }
+  <ci-dashboard-links [links]="report().links" heading="Links" />
 </section>
 
 <ci-dashboard-check-matrix [report]="report()" />
