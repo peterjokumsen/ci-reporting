@@ -26,8 +26,11 @@ import {
   type ReportFilters,
 } from './report-filters';
 import { ReportHeaderComponent } from './report-header.component';
+import { buildMatrixGroups, isMatrixSuitable } from './report-matrix';
+import { ReportMatrixComponent } from './report-matrix.component';
 import { sortEntries, type ReportSortKey } from './report-metrics';
 import { ReportOverviewComponent } from './report-overview.component';
+import { resolveReportOverview } from './report-provenance';
 import type { ReportThemePreference } from './report-theme';
 import { ReportThemeService } from './report-theme.service';
 import {
@@ -45,6 +48,7 @@ import {
     ReportFilterToolbarComponent,
     ReportGalleryComponent,
     ReportHeaderComponent,
+    ReportMatrixComponent,
     ReportOverviewComponent,
   ],
   providers: [ReportThemeService],
@@ -72,6 +76,10 @@ export class AppComponent implements OnInit {
 
   readonly entries = computed(() => this.manifest()?.entries ?? []);
   readonly summary = computed(() => this.manifest()?.summary ?? null);
+  readonly overview = computed(() => {
+    const current = this.manifest();
+    return current ? resolveReportOverview(current) : null;
+  });
   readonly coverage = computed(() => {
     const current = this.manifest();
     return current ? resolveExpectedCoverage(current) : [];
@@ -106,6 +114,11 @@ export class AppComponent implements OnInit {
     return groupEntries(this.viewEntries()).flatMap((group) => group.entries);
   });
   readonly galleryGroups = computed(() => groupEntriesByApp(this.orderedGalleryEntries()));
+  readonly matrixAvailable = computed(() => isMatrixSuitable(this.manifest()));
+  readonly matrixGroups = computed(() => {
+    const manifest = this.manifest();
+    return manifest ? buildMatrixGroups(manifest, this.filters()) : [];
+  });
   readonly appCounts = computed(() =>
     filteredAppCounts(this.entries(), this.filters(), this.manifest()?.expected),
   );
@@ -259,7 +272,7 @@ export class AppComponent implements OnInit {
     this.showUnchangedInChanges.update((value) => !value);
   }
 
-  openEntry(): void {
+  openEntry(_entry?: unknown): void {
     // The comparison viewer integration is added in a later stack layer.
   }
 
@@ -302,14 +315,19 @@ export class AppComponent implements OnInit {
     if (typeof window === 'undefined') return;
     const manifest = this.manifest();
     if (!manifest) return;
+    const hasViewParam = new URLSearchParams(window.location.search).has('view');
     const parsed = parseReportUrlState(window.location.search, {
       entries: manifest.entries,
       options: filterOptions(manifest.entries, manifest.expected),
     });
     this.filters.set(parsed.filters);
     this.sortKey.set(parsed.sortKey);
-    this.reportView.set(parsed.view);
+    this.reportView.set(hasViewParam ? parsed.view : this.defaultView());
     this.urlNotices.set(parsed.notices);
+  }
+
+  private defaultView(): ReportView {
+    return this.matrixAvailable() ? 'matrix' : 'gallery';
   }
 
   private buildShareableUrl(): string {
@@ -323,7 +341,7 @@ export class AppComponent implements OnInit {
         screenshot: null,
         viewerMode: null,
       },
-      'gallery',
+      this.defaultView(),
     );
     current.hash = '';
     return current.toString();
@@ -339,7 +357,7 @@ export class AppComponent implements OnInit {
         screenshot: null,
         viewerMode: null,
       },
-      'gallery',
+      this.defaultView(),
     );
     if (window.location.search === search) return;
     const url = new URL(window.location.href);

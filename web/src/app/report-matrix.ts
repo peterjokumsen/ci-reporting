@@ -119,9 +119,8 @@ export function buildMatrixGroups(
     (left, right) =>
       left.platform.localeCompare(right.platform) || left.app.localeCompare(right.app),
   );
-  const statusFiltered = filters.statuses.length > 0;
   return groups
-    .map((group) => buildMatrixGroup(group, filters, coverage, actualByKey, statusFiltered))
+    .map((group) => buildMatrixGroup(group, filters, coverage, actualByKey))
     .filter((group): group is MatrixGroup => group !== null);
 }
 
@@ -141,147 +140,99 @@ function buildMatrixGroup(
   filters: ReportFilters,
   coverage: Map<string, ExpectedCoverageResult>,
   actualByKey: Map<string, ScreenshotManifestEntry>,
-  statusFiltered: boolean,
 ): MatrixGroup | null {
-  if (statusFiltered) {
-    return buildFilteredMatrixGroup(group, filters, coverage, actualByKey);
-  }
-  const devices = orderedDevices(group.expected, group.entries, filters);
-  if (devices.length === 0) return null;
-  const states = orderedStates(group.expected, group.entries, filters);
-  if (states.length === 0) return null;
-  const rows = states.map((state) => {
-    const theme = resolveRowTheme(group.expected, group.entries, state);
-    return {
-      state,
-      theme,
-      cells: devices.map((device) => buildMatrixCell(group, device, state, coverage, actualByKey)),
-    };
+  const filteredEntries = filterEntries(group.entries, filters, group.expected);
+  const filteredByKey = new Map(filteredEntries.map((entry) => [scenarioKey(entry), entry]));
+  const withoutStatus: ReportFilters = { ...filters, statuses: [] };
+  const missingExpected = (group.expected ?? []).filter((scenario) => {
+    const key = scenarioKey(scenario);
+    return !actualByKey.has(key) && scenarioMatchesFilters(scenario, withoutStatus);
   });
-  return { platform: group.platform, app: group.app, devices, rows };
-}
+  if (filteredEntries.length === 0 && missingExpected.length === 0) return null;
 
-function buildFilteredMatrixGroup(
-  group: GroupSource,
-  filters: ReportFilters,
-  coverage: Map<string, ExpectedCoverageResult>,
-  actualByKey: Map<string, ScreenshotManifestEntry>,
-): MatrixGroup | null {
-  const entries = filterEntries(group.entries, filters, group.expected);
-  // Keep missing expected scenarios visible even when no captured entries match.
-  if (entries.length === 0 && (group.expected ?? []).length === 0) return null;
-  const sourceEntries =
-    entries.length > 0
-      ? entries
-      : (group.expected ?? []).map((scenario) => {
-          const key = `${scenario.platform}/${scenario.app}/${scenario.device}/${scenario.state}`;
-          const actual = actualByKey.get(key) ?? null;
-          return actual ?? ({
-            platform: scenario.platform,
-            app: scenario.app,
-            device: scenario.device,
-            state: scenario.state,
-            status: 'unchanged' as const,
-            images: { current: '' },
-          } as ScreenshotManifestEntry);
-        });
-  const devices =
-    entries.length > 0
-      ? uniqueSorted(entries.map((entry) => entry.device))
-      : orderedDevices(group.expected, [], filters);
-  const states =
-    entries.length > 0
-      ? uniqueSorted(entries.map((entry) => entry.state))
-      : orderedStates(group.expected, [], filters);
+  const devices = orderedValues(
+    (group.expected ?? []).map((scenario) => scenario.device),
+    [
+      ...filteredEntries.map((entry) => entry.device),
+      ...missingExpected.map((scenario) => scenario.device),
+    ],
+  );
+  const states = orderedValues(
+    (group.expected ?? []).map((scenario) => scenario.state),
+    [
+      ...filteredEntries.map((entry) => entry.state),
+      ...missingExpected.map((scenario) => scenario.state),
+    ],
+  );
   if (devices.length === 0 || states.length === 0) return null;
   const rows = states.map((state) => ({
     state,
-    theme: resolveRowTheme(group.expected ?? [], sourceEntries, state),
+    theme: resolveRowTheme(group.expected ?? [], filteredEntries, state),
     cells: devices.map((device) => {
       const key = `${group.platform}/${group.app}/${device}/${state}`;
-      const entry = actualByKey.get(key) ?? null;
-      const expectedOutcome = coverage.get(key);
-      const status =
-        entry && entries.includes(entry)
-          ? entry.status
-          : expectedOutcome && expectedOutcome.outcome !== 'captured'
-            ? expectedOutcome.outcome
-            : entry?.status ?? 'not-present';
-      return matrixCell(group.platform, group.app, device, state, status as MatrixOutcome, entry);
+      const entry = filteredByKey.get(key) ?? null;
+      if (entry) {
+        return matrixCell(group.platform, group.app, device, state, entry.status, entry);
+      }
+      const expectedResult = coverage.get(key);
+      if (
+        !actualByKey.has(key) &&
+        expectedResult &&
+        expectedResult.outcome !== 'captured'
+      ) {
+        return matrixCell(
+          group.platform,
+          group.app,
+          device,
+          state,
+          expectedResult.outcome as MatrixOutcome,
+          null,
+        );
+      }
+      return matrixCell(group.platform, group.app, device, state, 'not-present', null);
     }),
   }));
   return { platform: group.platform, app: group.app, devices, rows };
 }
 
-function orderedDevices(
-  expected: ScreenshotManifest['expected'],
-  entries: ScreenshotManifestEntry[],
+function scenarioMatchesFilters(
+  scenario: {
+    platform: ScreenshotPlatform;
+    app: string;
+    device: string;
+    state: string;
+    theme?: ExpectedScenarioTheme;
+  },
   filters: ReportFilters,
-): string[] {
-  const devices: string[] = [];
-  const add = (device: string): void => {
-    if (!devices.includes(device)) devices.push(device);
-  };
-  for (const scenario of expected ?? []) add(scenario.device);
-  for (const device of uniqueSorted(entries.map((entry) => entry.device))) add(device);
-  const selected = devices.filter((device) => {
-    if (filters.devices.length > 0 && !filters.devices.includes(device)) return false;
-    return deviceMatchesSearch(device, expected, entries, filters.search);
-  });
-  return selected;
-}
-
-function deviceMatchesSearch(
-  device: string,
-  expected: ScreenshotManifest['expected'],
-  entries: ScreenshotManifestEntry[],
-  search: string,
 ): boolean {
-  if (!search.trim()) return true;
-  return (
-    (expected ?? []).some(
-      (scenario) => scenario.device === device && matchesSearch(scenario, search),
-    ) || entries.some((entry) => entry.device === device && matchesSearch(entry, search))
-  );
+  if (!matchesSearch(scenario, filters.search)) return false;
+  if (filters.platforms.length > 0 && !filters.platforms.includes(scenario.platform)) {
+    return false;
+  }
+  if (filters.apps.length > 0 && !filters.apps.includes(scenario.app)) return false;
+  if (filters.devices.length > 0 && !filters.devices.includes(scenario.device)) return false;
+  if (filters.states.length > 0 && !filters.states.includes(scenario.state)) return false;
+  if (filters.themes.length > 0) {
+    const theme = themeForScenario(scenario.theme, scenario.state);
+    const matchesTheme =
+      theme === 'both' ||
+      theme === 'any' ||
+      (filters.themes as readonly string[]).includes(theme);
+    if (!matchesTheme) return false;
+  }
+  return true;
 }
 
-function orderedStates(
-  expected: ScreenshotManifest['expected'],
-  entries: ScreenshotManifestEntry[],
-  filters: ReportFilters,
-): string[] {
-  const states: string[] = [];
-  const add = (state: string): void => {
-    if (!states.includes(state)) states.push(state);
-  };
-  for (const scenario of expected ?? []) add(scenario.state);
-  for (const state of uniqueSorted(entries.map((entry) => entry.state))) add(state);
-  return states.filter((state) => {
-    if (filters.states.length > 0 && !filters.states.includes(state)) return false;
-    if (filters.themes.length > 0) {
-      const theme = resolveRowTheme(expected ?? [], entries, state);
-      const matchesTheme =
-        theme === 'both' ||
-        theme === 'any' ||
-        (filters.themes as readonly string[]).includes(theme);
-      if (!matchesTheme) return false;
-    }
-    return stateMatchesSearch(state, expected, entries, filters.search);
-  });
-}
-
-function stateMatchesSearch(
-  state: string,
-  expected: ScreenshotManifest['expected'],
-  entries: ScreenshotManifestEntry[],
-  search: string,
-): boolean {
-  if (!search.trim()) return true;
-  return (
-    (expected ?? []).some(
-      (scenario) => scenario.state === state && matchesSearch(scenario, search),
-    ) || entries.some((entry) => entry.state === state && matchesSearch(entry, search))
-  );
+function orderedValues(preferred: string[], available: string[]): string[] {
+  const allowed = new Set(available);
+  const result: string[] = [];
+  for (const value of preferred) {
+    if (allowed.has(value) && !result.includes(value)) result.push(value);
+  }
+  for (const value of uniqueSorted(available)) {
+    if (!result.includes(value)) result.push(value);
+  }
+  return result;
 }
 
 function resolveRowTheme(
@@ -301,26 +252,6 @@ function themeForScenario(theme: ExpectedScenarioTheme | undefined, state: strin
     return theme;
   }
   return state.toLowerCase().endsWith('-dark') ? 'dark' : 'light';
-}
-
-function buildMatrixCell(
-  group: GroupSource,
-  device: string,
-  state: string,
-  coverage: Map<string, ExpectedCoverageResult>,
-  actualByKey: Map<string, ScreenshotManifestEntry>,
-): MatrixCell {
-  const key = `${group.platform}/${group.app}/${device}/${state}`;
-  const actual = actualByKey.get(key) ?? null;
-  if (actual) {
-    return matrixCell(group.platform, group.app, device, state, actual.status, actual);
-  }
-  const expectedResult = coverage.get(key);
-  if (expectedResult) {
-    const outcome = expectedResult.outcome === 'captured' ? 'unknown' : expectedResult.outcome;
-    return matrixCell(group.platform, group.app, device, state, outcome, null);
-  }
-  return matrixCell(group.platform, group.app, device, state, 'not-present', null);
 }
 
 function matrixCell(

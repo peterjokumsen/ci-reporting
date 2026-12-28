@@ -70,6 +70,10 @@ describe('AppComponent filtering and coverage integration', () => {
     expect(element.querySelector('[data-testid="expected-coverage-count"]')?.textContent).toContain(
       '2 scenarios',
     );
+    expect(element.querySelector('.matrix-table')).not.toBeNull();
+
+    fixture.componentInstance.updateView('gallery');
+    fixture.detectChanges();
     expect(element.textContent).toContain('25 of 100 pixels changed (25.00%)');
     expect(element.querySelectorAll('.entry-card')).toHaveLength(1);
 

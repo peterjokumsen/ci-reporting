@@ -132,6 +132,7 @@ describe('matrix view builder', () => {
     const input = manifest(
       [entry('populated', 'changed'), entry('populated-dark', 'unchanged')],
       expected,
+      { capture: { status: 'succeeded', scope: 'full', complete: true } },
     );
 
     const dark = buildMatrixGroups(input, filters({ themes: ['dark'] }));
@@ -147,17 +148,74 @@ describe('matrix view builder', () => {
     expect(stateFiltered[0].rows.map((row) => row.state)).toEqual(['populated']);
 
     const changedOnly = buildMatrixGroups(input, filters({ statuses: ['changed'] }));
-    expect(changedOnly[0].devices).toEqual(['desk']);
-    expect(changedOnly[0].rows).toHaveLength(1);
-    expect(changedOnly[0].rows[0].cells[0].label).toBe('Changed');
+    expect(changedOnly[0].devices).toEqual(['desk', 'tablet']);
+    expect(changedOnly[0].rows.map((row) => row.state)).toEqual([
+      'populated',
+      'populated-dark',
+    ]);
+    expect(
+      changedOnly[0].rows[0].cells.map((cell) => [cell.device, cell.label, cell.entry]),
+    ).toEqual([
+      ['desk', 'Changed', entry('populated', 'changed')],
+      ['tablet', 'Missing', null],
+    ]);
+    expect(
+      changedOnly[0].rows[1].cells.map((cell) => [cell.device, cell.label, cell.entry]),
+    ).toEqual([
+      ['desk', 'Not present', null],
+      ['tablet', 'Missing', null],
+    ]);
     expect(
       changedOnly[0].rows.every((row) =>
-        row.cells.every((cell) => cell.entry?.status === 'changed'),
+        row.cells.every((cell) => cell.entry === null || cell.entry.status === 'changed'),
       ),
     ).toBe(true);
 
     expect(buildMatrixGroups(input, filters({ apps: ['missing-app'] }))).toEqual([]);
     expect(buildMatrixGroups(input, filters({ platforms: ['web'] }))).toEqual([]);
+  });
+
+  it('keeps expected-but-missing cells visible with zero captures or unmatched filters', () => {
+    const expected = [
+      scenario('desk', 'populated'),
+      scenario('tablet', 'populated'),
+      scenario('desk', 'populated-dark', { theme: 'dark' }),
+    ];
+    const zeroCaptures = manifest([], expected, {
+      capture: { status: 'succeeded', scope: 'full', complete: true },
+    });
+
+    for (const activeFilters of [
+      filters(),
+      filters({ statuses: ['changed'] }),
+      filters({ search: 'populated' }),
+    ]) {
+      const groups = buildMatrixGroups(zeroCaptures, activeFilters);
+      expect(groups).toHaveLength(1);
+      expect(groups[0].devices).toEqual(['desk', 'tablet']);
+      expect(groups[0].rows.map((row) => row.state)).toEqual(['populated', 'populated-dark']);
+      const cells = groups[0].rows.flatMap((row) => row.cells);
+      expect(cells.every((cell) => cell.entry === null)).toBe(true);
+      expect(cells.some((cell) => cell.label === 'Missing')).toBe(true);
+      expect(zeroCaptures.entries).toHaveLength(0);
+    }
+
+    const mismatchedCapture = manifest(
+      [entry('populated', 'unchanged')],
+      expected,
+      { capture: { status: 'succeeded', scope: 'full', complete: true } },
+    );
+    const filtered = buildMatrixGroups(
+      mismatchedCapture,
+      filters({ statuses: ['changed'] }),
+    );
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0].devices).toEqual(['desk', 'tablet']);
+    expect(filtered[0].rows.map((row) => row.state)).toEqual(['populated', 'populated-dark']);
+    const filteredCells = filtered[0].rows.flatMap((row) => row.cells);
+    expect(filteredCells.some((cell) => cell.label === 'Missing')).toBe(true);
+    expect(filteredCells.every((cell) => cell.entry === null)).toBe(true);
+    expect(mismatchedCapture.entries).toHaveLength(1);
   });
 
   it('handles affected-only PR coverage and keeps not-run distinct from missing', () => {
