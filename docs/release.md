@@ -327,7 +327,10 @@ writes to GitHub Releases.
 
 When upgrading the released consumer pin, update the `CI_REPORT_VERSION` value,
 the workflow reference and the `ci_report_version` input together and run the
-workflow contract tests. See [`docs/dogfooding.md`](dogfooding.md) for details.
+workflow contract tests. Baseline-selection steps invoke the GitHub CLI and
+must export `GH_TOKEN` (with `actions: read`); missing auth surfaces as
+`baseline-query-failed`, not as a first-run `awaiting-baseline`. See
+[`docs/dogfooding.md`](dogfooding.md) for details.
 
 ## Compatibility and upgrade rules
 

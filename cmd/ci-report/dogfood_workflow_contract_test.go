@@ -82,6 +82,7 @@ func TestDogfoodReportWorkflowContracts(t *testing.T) {
 		"retention-days: 7",
 		"retention-days: 14",
 		"if-no-files-found: error",
+		"GH_TOKEN: ${{ github.token }}",
 		"GITHUB_STEP_SUMMARY",
 		"artifact-only",
 		"run artifacts",
@@ -145,6 +146,8 @@ func TestDogfoodReportWorkflowContracts(t *testing.T) {
 	if topLevelPermissions.MatchString(workflow) {
 		t.Fatal("workflow-level permissions must be moved to individual jobs")
 	}
+	baselineStep := workflowStepBlock(t, workflow, "Select baseline, compare and build source report")
+	requireText(t, "dogfood-report baseline step", baselineStep, "GH_TOKEN: ${{ github.token }}", "\"$candidate_cli\" baseline \\")
 }
 
 func TestDogfoodReleasedWorkflowContracts(t *testing.T) {
@@ -214,6 +217,42 @@ func TestDogfoodReleasedWorkflowContracts(t *testing.T) {
 	if topLevelPermissions.MatchString(workflow) {
 		t.Fatal("workflow-level permissions must be moved to individual jobs")
 	}
+	releasedBaselineStep := workflowStepBlock(t, workflow, "Build released-version report")
+	requireText(t, "dogfood-released baseline step", releasedBaselineStep, "GH_TOKEN: ${{ github.token }}", "baseline \\")
+}
+
+// workflowStepBlock returns the YAML block for one named step so environment
+// contracts can be asserted without matching unrelated steps.
+func workflowStepBlock(t *testing.T, workflow, stepName string) string {
+	t.Helper()
+	lines := strings.Split(workflow, "\n")
+	marker := "- name: " + stepName
+	start := -1
+	indent := 0
+	for index, line := range lines {
+		if strings.TrimSpace(line) == marker {
+			start = index
+			indent = len(line) - len(strings.TrimLeft(line, " "))
+			break
+		}
+	}
+	if start < 0 {
+		t.Fatalf("workflow step %q not found", stepName)
+	}
+	var block []string
+	for index := start; index < len(lines); index++ {
+		if index > start {
+			trimmed := strings.TrimSpace(lines[index])
+			if strings.HasPrefix(trimmed, "- name:") || strings.HasPrefix(trimmed, "- uses:") {
+				stepIndent := len(lines[index]) - len(strings.TrimLeft(lines[index], " "))
+				if stepIndent <= indent {
+					break
+				}
+			}
+		}
+		block = append(block, lines[index])
+	}
+	return strings.Join(block, "\n")
 }
 
 func TestDogfoodDocumentationContracts(t *testing.T) {
@@ -243,6 +282,8 @@ func TestDogfoodDocumentationContracts(t *testing.T) {
 		"GitHub Actions",
 		"public visibility",
 		"pull_request_target",
+		"GH_TOKEN",
+		"baseline-query-failed",
 	)
 	releaseDoc := readContractFile(t, root, "docs/release.md")
 	requireText(t, "docs/release.md", releaseDoc,
