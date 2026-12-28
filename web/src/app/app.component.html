@@ -77,19 +77,17 @@
           </button>
         </section>
       } @else {
-        <section class="state-message" aria-label="Screenshot report entries">
-          <ul class="entry-list">
-            @for (
-              entry of sortedEntries();
-              track entry.platform + '/' + entry.app + '/' + entry.device + '/' + entry.state
-            ) {
-              <li [attr.data-status]="entry.status">
-                <strong>{{ entry.app }}</strong> · {{ entry.device }} · {{ entry.state }} —
-                {{ metricLabel(entry) }}
-              </li>
-            }
-          </ul>
-        </section>
+        <ci-report-gallery
+          [groups]="galleryGroups()"
+          [collapsedGroups]="collapsedGroups()"
+          [reportView]="reportView()"
+          [changeCount]="changeEntries().length"
+          [unchangedCount]="unchangedEntries().length"
+          [showUnchangedInChanges]="showUnchangedInChanges()"
+          (toggleUnchanged)="toggleUnchangedInChanges()"
+          (groupToggle)="toggleGroup($event.platform, $event.app)"
+          (openEntry)="openEntry()"
+        />
       }
     }
   } @else {

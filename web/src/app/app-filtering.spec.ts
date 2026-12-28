@@ -71,7 +71,7 @@ describe('AppComponent filtering and coverage integration', () => {
       '2 scenarios',
     );
     expect(element.textContent).toContain('25 of 100 pixels changed (25.00%)');
-    expect(element.querySelectorAll('.entry-list li')).toHaveLength(1);
+    expect(element.querySelectorAll('.entry-card')).toHaveLength(1);
 
     fixture.componentInstance.updateFilter('status', 'new');
     fixture.detectChanges();
