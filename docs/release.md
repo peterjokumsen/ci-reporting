@@ -18,7 +18,9 @@
 - The packaged viewer delivers the current report UI (repository identity,
   URL-backed section navigation, summary/coverage meters, capability-aware
   sections, readable metadata disclosures, responsive gallery/comparison layouts
-  and shared themes); upgrade viewer and CLI together on matching tags.
+  and shared themes). Those UX changes are merged on `main` for the upcoming
+  `v0.4.0` release; the published `v0.3.0` viewer predates them. When `v0.4.0`
+  is published, upgrade viewer and CLI together on matching tags.
 
 - CLI/viewer compatibility requires the same manifest schema (`1`) and the same
   major version. Breaking changes bump major and schema together. Local source
@@ -239,10 +241,13 @@ and the tag containing `reusable-report.yml`. A pinned-release consumer run
 using `reusable-report.yml@v0.3.0` verified the released CLI/viewer assets and
 generated a report. `v0.1.0` and `v0.2.0` were published before
 `reusable-report.yml` existed; `dogfood-released.yml` remains pinned to
-`v0.1.0` to exercise the reusable-publish path. When upgrading any pinned
-consumer, update the workflow reference and matching `ci_report_version` (where
-applicable) together. Never claim a release-based path is validated before its
-tag and assets exist and are consumable.
+`v0.1.0` to exercise the reusable-publish path. The `v0.4.0` release PR (which
+contains the merged UX/UI changes) has not merged yet; do not describe `v0.4.0`
+assets or viewer UX as published until that release merges and remote assets are
+verified. When upgrading any pinned consumer, update the workflow reference and
+matching `ci_report_version` (where applicable) together. Never claim a
+release-based path is validated before its tag and assets exist and are
+consumable.
 
 ## Dogfooding the released consumer contract
 
