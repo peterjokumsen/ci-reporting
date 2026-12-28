@@ -142,6 +142,124 @@ For other hosting providers, download `site_artifact_name` and upload/extract it
 with that provider's credentials. No deployment credentials are needed by
 `ci-reporting`.
 
+## Reusable report workflow
+
+File: `.github/workflows/reusable-report.yml`
+
+This end-to-end workflow generates a CI dashboard and report site directly
+from a source workflow run without a consumer checkout, consumer scripts,
+manual run IDs or custom evidence artifacts. The minimal caller is:
+
+```yaml
+jobs:
+  report:
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.3.0
+```
+
+Use an exact release tag in live workflows. `v0.2.0` was published before
+`reusable-report.yml` existed; `v0.3.0` is the next exact target tag and live
+pinned-release validation is required once that release is published. The
+workflow derives the release tag from GitHub's actual `job.workflow_ref`
+format (`...reusable-report.yml@refs/tags/vX.Y.Z`); floating branch refs are
+rejected. `ci_report_version` is optional and must match the derived tag when
+provided — minimal callers need no redundant version input. Draft/missing
+releases, checksum or version mismatches fail closed — there is no floating
+latest or silent source fallback.
+
+### Inputs
+
+| Input | Required | Default | Description |
+|---|---|---|---|
+| `run_id` | no | workflow_run run | Explicit validated source run ID for manual replay; defaults to the triggering `workflow_run` run. |
+| `run_attempt` | no | workflow_run attempt / latest | Exact source attempt; defaults to the triggering attempt, or the latest attempt resolved once and pinned for both config-artifact resolution and evidence collection during explicit `run_id` replay. |
+| `ci_report_version` | no | workflow reference tag | Optional redundant exact ci-reporting release tag; must match the exact tag derived from `job.workflow_ref`. |
+| `report_config` | no | `{}` | Optional JSON config enabling artifact mappings, adapters, visual comparison, links and extension fields. |
+| `report_config_artifact_name` | no | `''` | Optional source-run artifact containing exactly one JSON config object file (validated as untrusted data). Cannot be combined with `report_config`. |
+| `pre_release_tooling_run_id` | no | `''` | Pre-release validation only: exact trusted same-repository CI run providing `candidate-tools` and `candidate-viewer` artifacts, or `auto` for the latest successful trusted-branch CI run. Restricted to the ci-reporting repository; provenance must be successful `push` CI on `trusted_branch`, same repository, non-fork, non-PR. |
+| `pre_release_tooling_run_attempt` | no | latest | Optional exact attempt of the trusted pre-release tooling run. |
+| `trusted_branch` | no | `main` | Trusted branch for candidate tooling provenance, visual baseline selection, and trusted snapshot restoration. |
+| `max_prs` | no | `5` | PR reports retained in the assembled site snapshot (1-100). |
+| `artifact_retention_days` | no | `14` | Bounded retention for uploaded artifacts (1-90). |
+| `report_artifact_name` | no | `ci-report-report` | Uploaded report directory artifact name. |
+| `site_artifact_name` | no | `ci-report-site` | Uploaded assembled site artifact name. |
+| `existing_site_artifact_name` | no | `''` | Optional trusted nightly site snapshot restored before nightly assembly. |
+| `existing_site_run_id` | no | `''` | Explicit run ID for the restored site artifact; required with `existing_site_artifact_name`. |
+
+### Outputs
+
+| Output | Description |
+|---|---|
+| `run_id`, `run_attempt` | Exact source run and attempt. |
+| `head_sha`, `head_ref`, `event`, `conclusion`, `pr_number`, `kind` | Source provenance and derived `pr`/`nightly` kind. |
+| `tooling_source` | `release` for checksum-verified release assets, or `pre-release-candidate` for pre-release validation. |
+| `ci_report_version` | Verified exact release tag in release mode; empty in pre-release candidate mode. |
+| `report_state` | Report generation state (`built` when complete). |
+| `dashboard_status`, `gate_status`, `visual_status`, `baseline_status` | Dashboard/gate/visual/baseline reporting states. |
+| `report_artifact_name`, `report_artifact_id`, `report_artifact_url` | Uploaded report directory artifact details. |
+| `site_artifact_name`, `site_artifact_id`, `site_artifact_url` | Uploaded assembled site artifact details. |
+
+### Report configuration (`report_config` / config artifact)
+
+All sections are optional and strictly validated. Unknown fields, unsafe
+paths, duplicate identifiers, unsupported adapters and malformed JSON fail
+closed. A source-run config artifact may be used through
+`report_config_artifact_name`; it must contain exactly one regular non-symlink
+JSON config object file, bounded in size. See
+[`examples/consumer-repo/.github/ci-report/report-config.json`](../examples/consumer-repo/.github/ci-report/report-config.json)
+for a complete progressive example.
+
+| Field | Description |
+|---|---|
+| `schemaVersion` | Must be `1` when provided. |
+| `gate` | Explicit `job` (aggregate gate job), `producer`, and `requiredJobs` (objects or job name strings); when omitted the source run conclusion is the gate. |
+| `artifacts` | Source artifact mappings: `{name, path}` for directory artifacts or `{name, file, target?}` for one file. Missing/expired artifacts are recorded; download/API errors fail closed. |
+| `tests` | Test adapters `go-test-json`, `vitest-json`, `playwright-json` with arbitrary `id`, `label`, `platform`, `producer`, `job`, `path` and optional diagnostic key. |
+| `coverage` | Coverage adapters `go-coverprofile`, `lcov` with job/path/source/report name. |
+| `sonar` | `{provider: "sonarcloud", job, projectKey}` quality evidence configuration. |
+| `visual` | Optional visual settings `{job, artifactName, workflows, branch?, screenshotsPath?, expectedCoveragePath?, maxRuns?}`. Baseline selection only uses trusted successful runs on `trusted_branch`; `visual.branch` must be omitted or match it. Missing/expired/failed states are recorded honestly. |
+| `links` | Additional `{label, url, kind}` dashboard links (http/https URL validation). |
+| `producer` | Producer `id`/`label` override. |
+| `extension` | Non-reserved top-level custom dashboard fields merged after generation; replacing required contract fields fails. |
+| `nx` | Optional explanation strings for the explicit Nx not-applicable section. |
+| `maxArtifactBytes` | Per-artifact extraction bound (default 256 MiB). |
+
+Consumers do not need to produce any evidence artifacts for basic mode; they
+only need their normal CI workflow. Progressive modes use artifacts their CI
+already produces.
+
+### Permissions, retention and security boundary
+
+- The job requests only `contents: read`, `actions: read` and `checks: read`.
+- It does not check out consumer or PR code, does not use `secrets`, and has no
+  Pages/OIDC/write permission or deployment step. Consumers own deployment.
+- Source artifacts are untrusted data: configured mappings are validated, exact
+  attempt windows and artifact IDs are used (historical replays cannot consume
+  later-attempt artifacts), ambiguous duplicates fail closed, and extracted
+  symlinks/non-regular files/unsafe paths/size limits are rejected. API,
+  provenance and check-commit attribution failures fail closed;
+  missing/expired optional artifacts are recorded as unavailable. Config
+  artifacts are untrusted data; security boundaries come from workflow inputs,
+  never config artifact fields.
+- Candidate tooling is validated before download/execution: only trusted
+  successful `push` CI provenance on `trusted_branch` in the same non-fork
+  repository is accepted, and PR/fork source runs never execute candidate
+  binaries. Release mode always uses checksum/version-verified release assets.
+- Uploaded report/site artifacts use the bounded `artifact_retention_days` and
+  return the native upload-artifact ID/URL outputs directly.
+- Snapshot restore is opt-in and validates repository, originating caller
+  workflow path, trusted branch, successful completed run status, source report
+  run provenance (`nightly/meta.json` run URL resolved to a successful trusted
+  branch run), absence of `pr/` content, symlinks and non-regular files.
+  Callers enabling persistence must serialize deployments/runs with a workflow
+  concurrency group.
+- Report and site artifacts are artifact-only; deployment to Pages or another
+  host uses a separate consumer-owned job with its own credentials and
+  permissions.
+
 ## Composite action
 
 File: `.github/actions/publish-report/action.yml`
@@ -172,8 +290,8 @@ CLI or invalid inputs fail the step.
 - Publish nightly reports with `kind: nightly`; existing PR reports are
   preserved.
 - Restore an existing site artifact with `existing_site_artifact_name` +
-  `existing_site_run_id` (or the current run when omitted) to preserve reports
-  across workflow runs.
+  `existing_site_run_id` (explicit required trusted run provenance) to preserve
+  reports across workflow runs.
 - PR numbers are validated as positive integers; PR reports require them.
 
 See the complete working example at

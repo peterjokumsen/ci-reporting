@@ -332,6 +332,17 @@ must export `GH_TOKEN` (with `actions: read`); missing auth surfaces as
 `baseline-query-failed`, not as a first-run `awaiting-baseline`. See
 [`docs/dogfooding.md`](dogfooding.md) for details.
 
+The end-to-end `reusable-report.yml` workflow is not part of the published
+`v0.1.0` or `v0.2.0` releases. Its minimal dogfooding lane uses same-revision
+local workflow orchestration and explicitly trusted pre-release candidate
+tooling (validated trusted-branch non-fork successful CI provenance), which is
+pre-release validation only and is not a released consumer smoke test. The next
+exact target release tag containing `reusable-report.yml` is `v0.3.0`; live
+pinned-release validation must be performed after that release is published,
+using the exact `@v0.3.0` workflow reference and no candidate tooling override.
+Never claim a release-based workflow is validated before its tag and assets
+actually exist and are consumable.
+
 ## Compatibility and upgrade rules
 
 - Pin `ci_report_version` and any viewer download to an exact release tag; do
@@ -342,5 +353,12 @@ must export `GH_TOKEN` (with `actions: read`); missing auth surfaces as
   local source builds.
 - The reusable workflow verifies the installed CLI version matches
   `ci_report_version` before assembling a site.
+- `reusable-report.yml` derives the exact release tag from GitHub's actual
+  `job.workflow_ref` (`@refs/tags/vX.Y.Z`) for both CLI and viewer assets,
+  rejects floating branch refs, verifies release/draft status, SHA-256
+  checksums, CLI version and viewer `version.json` compatibility, and rejects a
+  mismatched explicit `ci_report_version`; minimal callers need no redundant
+  version input, and release mode never falls back to floating latest or source
+  builds.
 - Artifact names and report directories are not versioned; only release assets
   and compatibility metadata carry the version tag.

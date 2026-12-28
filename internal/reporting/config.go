@@ -468,11 +468,14 @@ func validateVisual(visual *VisualConfig) error {
 		visual.Job = "e2e"
 	}
 	visual.ArtifactName = strings.TrimSpace(visual.ArtifactName)
-	if visual.ArtifactName != "" && !artifactNamePattern.MatchString(visual.ArtifactName) {
-		return fmt.Errorf("report config visual.artifactName is invalid: %q", visual.ArtifactName)
+	if !artifactNamePattern.MatchString(visual.ArtifactName) {
+		return fmt.Errorf("report config visual.artifactName is required and must be valid: %q", visual.ArtifactName)
 	}
 	visual.ScreenshotsPath = strings.TrimSpace(visual.ScreenshotsPath)
-	if visual.ScreenshotsPath != "" && !safeConfigPath(visual.ScreenshotsPath) {
+	if visual.ScreenshotsPath == "" {
+		visual.ScreenshotsPath = visual.ArtifactName
+	}
+	if !safeConfigPath(visual.ScreenshotsPath) {
 		return errors.New("report config visual.screenshotsPath must be a safe relative path")
 	}
 	visual.ExpectedCoveragePath = strings.TrimSpace(visual.ExpectedCoveragePath)
@@ -487,6 +490,9 @@ func validateVisual(visual *VisualConfig) error {
 	}
 	if visual.MaxRuns < 1 || visual.MaxRuns > 100 {
 		return errors.New("report config visual.maxRuns must be between 1 and 100")
+	}
+	if len(visual.Workflows) == 0 {
+		return errors.New("report config visual.workflows must contain at least one workflow file name")
 	}
 	for index := range visual.Workflows {
 		visual.Workflows[index] = strings.TrimSpace(visual.Workflows[index])

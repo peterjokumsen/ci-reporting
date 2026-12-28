@@ -49,7 +49,7 @@ func TestGenericDashboardBasicModeUsesArbitraryJobs(t *testing.T) {
 	if report.Repository != "acme/widgets" || report.Run.ID != 42 || report.Run.Attempt != 2 || report.Run.Event != "schedule" || report.Run.Conclusion != "failure" {
 		t.Fatalf("run provenance = %+v", report.Run)
 	}
-	if report.Status != "failure" || report.Gate.Status != "failure" || !report.Gate.Authoritative || !report.Gate.Required || len(report.Gate.Results) != 0 {
+	if report.Status != "failure" || report.Gate.Status != "failure" || !report.Gate.Authoritative || !report.Gate.Required || len(report.Gate.Results) != 1 || report.Gate.Results[0].Job != "build" {
 		t.Fatalf("default gate = %+v status=%s", report.Gate, report.Status)
 	}
 	if len(report.Checks) != 2 || report.Checks[0].ID != "lint" || report.Checks[1].ID != "unit-tests" || report.Checks[1].Required {
