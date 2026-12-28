@@ -290,12 +290,12 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>MemoryWell CI Dashboard</title>
+    <title>CI Report Dashboard</title>
     <link rel="stylesheet" href="./` + reportThemeCSSFileName + `" />
     <script src="./` + reportThemeJSFileName + `"></script>
     <script>
-      if (window.MemoryWellReportTheme) {
-        window.MemoryWellReportTheme.applyStoredReportTheme();
+      if (window.CiReportTheme) {
+        window.CiReportTheme.applyStoredReportTheme();
       }
     </script>
     <style>
@@ -387,7 +387,7 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
   </head>
   <body>
     <header>
-      <h1>MemoryWell CI Dashboard</h1>
+      <h1>CI Report Dashboard</h1>
       <fieldset class="theme-picker" aria-labelledby="report-theme-label">
         <legend id="report-theme-label">Report theme</legend>
         <div class="theme-options">
@@ -428,8 +428,8 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
 	}
 	builder.WriteString(`    </section>
     <script>
-      if (window.MemoryWellReportTheme) {
-        window.MemoryWellReportTheme.initReportTheme();
+      if (window.CiReportTheme) {
+        window.CiReportTheme.initReportTheme();
       }
     </script>
   </body>

@@ -122,8 +122,11 @@ describe('dashboard report contract', () => {
   });
 
   it('does not require consumer-specific e2e fields in scope sides', () => {
-    expect('e2eWebStatus' in GREEN_DASHBOARD_FIXTURE.scope.incremental).toBe(false);
-    expect('e2eBffStatus' in GREEN_DASHBOARD_FIXTURE.scope.incremental).toBe(false);
+    expect(
+      Object.keys(GREEN_DASHBOARD_FIXTURE.scope.incremental).some((key) =>
+        key.toLowerCase().includes('e2e'),
+      ),
+    ).toBe(false);
 
     const withConsumerField = makeDashboardFixture({
       scope: {

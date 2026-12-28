@@ -1,3 +1,5 @@
 # web
 
-Angular report viewer (to be ported from memorywell apps/ci-dashboard).
+Angular report viewer for published CI report directories. Build it with
+`pnpm build` and serve the generated `dist/browser` files alongside a report
+manifest and optional dashboard report.
