@@ -13,20 +13,22 @@ type visualEvidence struct {
 	Comparison VisualComparison `json:"comparison"`
 }
 
+type manifestRun struct {
+	RunID       any    `json:"runId"`
+	RunURL      string `json:"runUrl"`
+	Commit      string `json:"commit"`
+	Branch      string `json:"branch"`
+	PullRequest int    `json:"pullRequest"`
+	CapturedAt  string `json:"capturedAt"`
+	Status      string `json:"status"`
+	Scope       string `json:"scope"`
+}
+
 type manifestDocument struct {
 	GeneratedAt string `json:"generatedAt"`
 	Baseline    struct {
-		Label string `json:"label"`
-		Run   *struct {
-			RunID       any    `json:"runId"`
-			RunURL      string `json:"runUrl"`
-			Commit      string `json:"commit"`
-			Branch      string `json:"branch"`
-			PullRequest int    `json:"pullRequest"`
-			CapturedAt  string `json:"capturedAt"`
-			Status      string `json:"status"`
-			Scope       string `json:"scope"`
-		} `json:"run"`
+		Label string       `json:"label"`
+		Run   *manifestRun `json:"run"`
 	} `json:"baseline"`
 	Capture struct {
 		Status   string `json:"status"`
@@ -45,8 +47,8 @@ type manifestDocument struct {
 	} `json:"summary"`
 }
 
-func (builder *dashboardBuilder) buildVisual() Visual {
-	visual := Visual{
+func defaultVisual() Visual {
+	return Visual{
 		Status: "unavailable",
 		Scope:  "unknown",
 		Reason: stringPtr("visual report evidence is unavailable for this run"),
@@ -61,153 +63,124 @@ func (builder *dashboardBuilder) buildVisual() Visual {
 			Reason: stringPtr("visual comparison evidence is unavailable"),
 		},
 	}
-	var evidence visualEvidence
-	evidenceFound, evidenceErr := readOptionalJSON(builder.evidence.file("visual-evidence.json"), &evidence)
-	if evidenceErr != nil {
-		builder.addDiagnostic("warning", "invalid-visual-evidence", "Visual evidence JSON could not be parsed: "+evidenceErr.Error(), stringPtr("e2e"), nil)
-	}
+}
+
+func (builder *dashboardBuilder) buildVisual() Visual {
+	visual := defaultVisual()
+	evidence, evidenceFound := builder.loadVisualEvidence()
+	manifest, manifestFound := builder.loadVisualManifest()
 	if evidenceFound {
-		visual = Visual{
-			Status:     evidence.Status,
-			Scope:      evidence.Scope,
-			Reason:     evidence.Reason,
-			Baseline:   evidence.Baseline,
-			Capture:    evidence.Capture,
-			Comparison: evidence.Comparison,
-		}
-	}
-	var manifest manifestDocument
-	manifestFound, manifestErr := readOptionalJSON(builder.manifest, &manifest)
-	if manifestErr != nil {
-		builder.addDiagnostic("warning", "invalid-visual-manifest", "Screenshot manifest could not be parsed: "+manifestErr.Error(), stringPtr("e2e"), nil)
+		visual = visualFromEvidence(evidence)
 	}
 	if manifestFound {
 		if !evidenceFound {
 			visual = visualFromManifest(manifest)
 		}
-		counts := &VisualCounts{
-			Changed:   manifest.Summary.Changed,
-			New:       manifest.Summary.New,
-			Removed:   manifest.Summary.Removed,
-			Unchanged: manifest.Summary.Unchanged,
-		}
-		visual.Counts = counts
-		visual.Comparison.Counts = counts
-		if visual.Scope == "" || visual.Scope == "unknown" {
-			if manifest.Capture.Scope != "" {
-				visual.Scope = manifest.Capture.Scope
-			}
-		}
+		applyVisualCounts(&visual, manifest)
 	}
 	if !manifestFound && !evidenceFound {
-		jobStatus, jobReason := builder.jobStatus("e2e")
-		switch jobStatus {
-		case "success":
-			visual.Capture = VisualCapture{Status: "unknown", Scope: "unknown"}
-			visual.Reason = stringPtr("screenshot capture job succeeded but no visual manifest or evidence was published")
-		case "failure":
-			visual.Capture = VisualCapture{Status: "failed", Scope: "full", Complete: boolPtr(false)}
-			visual.Reason = stringPtr("screenshot capture job failed and no visual evidence was published")
-			if jobReason != nil {
-				visual.Reason = jobReason
-			}
-		case "skipped":
-			visual.Capture = VisualCapture{Status: "not-run", Scope: "full", Complete: boolPtr(false)}
-			visual.Reason = stringPtr("screenshot capture job was skipped")
-		case "cancelled":
-			visual.Capture = VisualCapture{Status: "not-run", Scope: "full", Complete: boolPtr(false)}
-			visual.Reason = stringPtr("screenshot capture job was cancelled")
-		default:
-			if strings.EqualFold(builder.evidence.Run.Conclusion, "cancelled") {
-				visual.Capture = VisualCapture{Status: "not-run", Scope: "full", Complete: boolPtr(false)}
-				visual.Reason = stringPtr("workflow run was cancelled before visual evidence completed")
-				visual.Comparison.Status = "not-run"
-				visual.Comparison.Complete = boolPtr(false)
-				visual.Comparison.Comparable = boolPtr(false)
-				visual.Comparison.Reason = visual.Reason
-				builder.diagnoseVisual(visual)
-				return visual
-			}
-			visual.Capture = VisualCapture{Status: "unknown", Scope: "unknown"}
-		}
-		visual.Comparison.Status = "not-run"
-		visual.Comparison.Complete = boolPtr(false)
-		visual.Comparison.Comparable = boolPtr(false)
-		visual.Comparison.Reason = visual.Reason
-		visual.Baseline.Status = "unavailable"
-		visual.Baseline.Reason = stringPtr("visual baseline evidence is unavailable")
+		visual = builder.visualWithoutEvidence()
 	}
 	builder.diagnoseVisual(visual)
 	return visual
 }
 
+func (builder *dashboardBuilder) loadVisualEvidence() (visualEvidence, bool) {
+	var evidence visualEvidence
+	found, err := readOptionalJSON(builder.evidence.file("visual-evidence.json"), &evidence)
+	if err != nil {
+		builder.addDiagnostic("warning", "invalid-visual-evidence", "Visual evidence JSON could not be parsed: "+err.Error(), stringPtr("e2e"), nil)
+	}
+	return evidence, found
+}
+
+func (builder *dashboardBuilder) loadVisualManifest() (manifestDocument, bool) {
+	var manifest manifestDocument
+	found, err := readOptionalJSON(builder.manifest, &manifest)
+	if err != nil {
+		builder.addDiagnostic("warning", "invalid-visual-manifest", "Screenshot manifest could not be parsed: "+err.Error(), stringPtr("e2e"), nil)
+	}
+	return manifest, found
+}
+
+func visualFromEvidence(evidence visualEvidence) Visual {
+	return Visual{
+		Status:     evidence.Status,
+		Scope:      evidence.Scope,
+		Reason:     evidence.Reason,
+		Baseline:   evidence.Baseline,
+		Capture:    evidence.Capture,
+		Comparison: evidence.Comparison,
+	}
+}
+
+func applyVisualCounts(visual *Visual, manifest manifestDocument) {
+	counts := &VisualCounts{
+		Changed:   manifest.Summary.Changed,
+		New:       manifest.Summary.New,
+		Removed:   manifest.Summary.Removed,
+		Unchanged: manifest.Summary.Unchanged,
+	}
+	visual.Counts = counts
+	visual.Comparison.Counts = counts
+	if (visual.Scope == "" || visual.Scope == "unknown") && manifest.Capture.Scope != "" {
+		visual.Scope = manifest.Capture.Scope
+	}
+}
+
+func (builder *dashboardBuilder) visualWithoutEvidence() Visual {
+	visual := defaultVisual()
+	jobStatus, jobReason := builder.jobStatus("e2e")
+	if jobStatus == "unknown" && strings.EqualFold(builder.evidence.Run.Conclusion, "cancelled") {
+		visual.Capture = VisualCapture{Status: statusNotRun, Scope: "full", Complete: boolPtr(false)}
+		visual.Reason = stringPtr("workflow run was cancelled before visual evidence completed")
+		setVisualNotRun(&visual)
+		return visual
+	}
+	capture, reason := missingCaptureForJob(jobStatus, jobReason)
+	visual.Capture = capture
+	visual.Reason = stringPtr(reason)
+	setVisualNotRun(&visual)
+	visual.Baseline.Status = "unavailable"
+	visual.Baseline.Reason = stringPtr("visual baseline evidence is unavailable")
+	return visual
+}
+
+func setVisualNotRun(visual *Visual) {
+	visual.Comparison.Status = statusNotRun
+	visual.Comparison.Complete = boolPtr(false)
+	visual.Comparison.Comparable = boolPtr(false)
+	visual.Comparison.Reason = visual.Reason
+}
+
+func missingCaptureForJob(jobStatus string, jobReason *string) (VisualCapture, string) {
+	switch jobStatus {
+	case "success":
+		return VisualCapture{Status: "unknown", Scope: "unknown"}, "screenshot capture job succeeded but no visual manifest or evidence was published"
+	case "failure":
+		reason := "screenshot capture job failed and no visual evidence was published"
+		if jobReason != nil {
+			reason = *jobReason
+		}
+		return VisualCapture{Status: "failed", Scope: "full", Complete: boolPtr(false)}, reason
+	case "skipped":
+		return VisualCapture{Status: statusNotRun, Scope: "full", Complete: boolPtr(false)}, "screenshot capture job was skipped"
+	case "cancelled":
+		return VisualCapture{Status: statusNotRun, Scope: "full", Complete: boolPtr(false)}, "screenshot capture job was cancelled"
+	default:
+		return VisualCapture{Status: "unknown", Scope: "unknown"}, "visual report evidence is unavailable for this run"
+	}
+}
+
 func visualFromManifest(manifest manifestDocument) Visual {
-	baselineStatus := "valid"
-	var baselineReason *string
 	label := strings.TrimSpace(manifest.Baseline.Label)
-	switch {
-	case label == "":
-		baselineStatus = "unavailable"
-		baselineReason = stringPtr("baseline label is unavailable")
-	case strings.HasPrefix(label, "none "):
-		baselineStatus = "awaiting"
-		baselineReason = stringPtr("no trusted main baseline was available")
-	case strings.HasPrefix(label, "unavailable "):
-		baselineStatus = "unavailable"
-		baselineReason = stringPtr("trusted main baseline artifact was unavailable")
-	}
-	var provenance *VisualProvenance
-	if manifest.Baseline.Run != nil {
-		run := manifest.Baseline.Run
-		provenance = &VisualProvenance{
-			RunURL: run.RunURL,
-			Commit: run.Commit,
-			Branch: run.Branch,
-			Status: optionalString(run.Status),
-			Scope:  optionalString(run.Scope),
-		}
-		if run.RunID != nil {
-			switch value := run.RunID.(type) {
-			case float64:
-				if value >= 0 {
-					provenance.RunID = int64Ptr(int64(value))
-				}
-			case int:
-				if value >= 0 {
-					provenance.RunID = int64Ptr(int64(value))
-				}
-			case int64:
-				if value >= 0 {
-					provenance.RunID = int64Ptr(value)
-				}
-			case string:
-				if parsed, ok := parseNonNegativeInt(value); ok {
-					provenance.RunID = int64Ptr(parsed)
-				}
-			}
-		}
-		if run.PullRequest > 0 {
-			provenance.PullRequest = intPtr(run.PullRequest)
-		}
-		if run.CapturedAt != "" {
-			provenance.CapturedAt = optionalString(run.CapturedAt)
-		}
-	}
-	captureStatus := manifest.Capture.Status
-	if captureStatus == "" {
-		captureStatus = "unknown"
-	}
-	scope := manifest.Capture.Scope
-	if scope == "" {
-		scope = "unknown"
-	}
-	comparisonStatus := manifest.Comparison.Status
-	if comparisonStatus == "" {
-		comparisonStatus = "unknown"
-	}
-	comparable := comparisonStatus == "compared" && manifest.Comparison.Complete != nil && *manifest.Comparison.Complete
+	baselineStatus, baselineReason := baselineStatusForLabel(label)
+	provenance := provenanceFromManifestRun(manifest.Baseline.Run)
+	captureStatus, scope := manifestCaptureDefaults(manifest)
+	comparisonStatus := manifestComparisonStatus(manifest)
+	isComparable := comparisonStatus == "compared" && manifest.Comparison.Complete != nil && *manifest.Comparison.Complete
 	status := comparisonStatus
-	if status == "unknown" || status == "" {
+	if status == "unknown" {
 		status = captureStatus
 	}
 	return Visual{
@@ -223,9 +196,82 @@ func visualFromManifest(manifest manifestDocument) Visual {
 		Comparison: VisualComparison{
 			Status:     comparisonStatus,
 			Complete:   manifest.Comparison.Complete,
-			Comparable: boolPtr(comparable),
+			Comparable: boolPtr(isComparable),
 		},
 	}
+}
+
+func baselineStatusForLabel(label string) (string, *string) {
+	switch {
+	case label == "":
+		return "unavailable", stringPtr("baseline label is unavailable")
+	case strings.HasPrefix(label, "none "):
+		return "awaiting", stringPtr("no trusted main baseline was available")
+	case strings.HasPrefix(label, "unavailable "):
+		return "unavailable", stringPtr("trusted main baseline artifact was unavailable")
+	default:
+		return "valid", nil
+	}
+}
+
+func provenanceFromManifestRun(run *manifestRun) *VisualProvenance {
+	if run == nil {
+		return nil
+	}
+	provenance := &VisualProvenance{
+		RunID:      parseManifestRunID(run.RunID),
+		RunURL:     run.RunURL,
+		Commit:     run.Commit,
+		Branch:     run.Branch,
+		Status:     optionalString(run.Status),
+		Scope:      optionalString(run.Scope),
+		CapturedAt: optionalString(run.CapturedAt),
+	}
+	if run.PullRequest > 0 {
+		provenance.PullRequest = intPtr(run.PullRequest)
+	}
+	return provenance
+}
+
+func parseManifestRunID(value any) *int64 {
+	switch typed := value.(type) {
+	case float64:
+		if typed >= 0 {
+			return int64Ptr(int64(typed))
+		}
+	case int:
+		if typed >= 0 {
+			return int64Ptr(int64(typed))
+		}
+	case int64:
+		if typed >= 0 {
+			return int64Ptr(typed)
+		}
+	case string:
+		if parsed, ok := parseNonNegativeInt(typed); ok {
+			return int64Ptr(parsed)
+		}
+	}
+	return nil
+}
+
+func manifestCaptureDefaults(manifest manifestDocument) (string, string) {
+	captureStatus := manifest.Capture.Status
+	if captureStatus == "" {
+		captureStatus = "unknown"
+	}
+	scope := manifest.Capture.Scope
+	if scope == "" {
+		scope = "unknown"
+	}
+	return captureStatus, scope
+}
+
+func manifestComparisonStatus(manifest manifestDocument) string {
+	if manifest.Comparison.Status == "" {
+		return "unknown"
+	}
+	return manifest.Comparison.Status
 }
 
 func parseNonNegativeInt(value string) (int64, bool) {

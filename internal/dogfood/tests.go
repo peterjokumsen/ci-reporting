@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 )
@@ -15,7 +16,7 @@ type testCounts struct {
 	skipped int
 }
 
-func (counts testCounts) record(id, label, platform, producer string, status string, reason *string) TestRecord {
+func (counts testCounts) record(id, label, platform, producer, status string, reason *string) TestRecord {
 	record := TestRecord{
 		ID:       id,
 		Label:    label,
@@ -57,7 +58,7 @@ func (builder *dashboardBuilder) jobStatus(name string) (string, *string) {
 	return status, jobReason(job, status)
 }
 
-func missingTestRecord(id, label, platform, producer string, jobStatus string, jobReason *string, missingFile bool) TestRecord {
+func missingTestRecord(id, label, platform, producer, jobStatus string, jobReason *string, missingFile bool) TestRecord {
 	record := TestRecord{
 		ID: id, Label: label, Platform: platform, Producer: producer,
 		Status: jobStatus,
@@ -113,6 +114,17 @@ func (builder *dashboardBuilder) goTests() TestRecord {
 	return counts.record(id, label, platform, producer, status, reason)
 }
 
+type goTestEvent struct {
+	Action  string `json:"Action"`
+	Package string `json:"Package"`
+	Test    string `json:"Test"`
+}
+
+type goTestResult struct {
+	action string
+	failed bool
+}
+
 func parseGoTestJSON(path string) (testCounts, string, *string, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -122,55 +134,63 @@ func parseGoTestJSON(path string) (testCounts, string, *string, error) {
 		return testCounts{}, "", nil, err
 	}
 	defer file.Close()
-	type result struct {
-		action string
-		failed bool
+	results, packageFailed, err := parseGoTestEvents(file)
+	if err != nil {
+		return testCounts{}, "", nil, err
 	}
-	results := map[string]*result{}
+	return summarizeGoTestResults(results, packageFailed)
+}
+
+func parseGoTestEvents(reader io.Reader) (map[string]*goTestResult, bool, error) {
+	results := map[string]*goTestResult{}
 	packageFailed := false
-	lineCount := 0
-	scanner := bufio.NewScanner(file)
+	lineNumber := 0
+	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
+		lineNumber++
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
 			continue
 		}
-		var event struct {
-			Action  string `json:"Action"`
-			Package string `json:"Package"`
-			Test    string `json:"Test"`
-		}
+		var event goTestEvent
 		if err := json.Unmarshal([]byte(line), &event); err != nil {
-			return testCounts{}, "", nil, fmt.Errorf("line %d: %w", lineCount+1, err)
+			return nil, false, fmt.Errorf("line %d: %w", lineNumber, err)
 		}
-		lineCount++
-		if event.Test == "" {
-			if event.Action == "fail" {
-				packageFailed = true
-			}
-			continue
-		}
-		if strings.Contains(event.Test, "/") {
-			continue
-		}
-		key := event.Package + "\x00" + event.Test
-		switch event.Action {
-		case "pass", "fail", "skip":
-			current := results[key]
-			if current == nil {
-				current = &result{}
-				results[key] = current
-			}
-			current.action = event.Action
-			if event.Action == "fail" {
-				current.failed = true
-			}
-		}
+		recordGoTestEvent(event, results, &packageFailed)
 	}
 	if err := scanner.Err(); err != nil {
-		return testCounts{}, "", nil, err
+		return nil, false, err
 	}
+	return results, packageFailed, nil
+}
+
+func recordGoTestEvent(event goTestEvent, results map[string]*goTestResult, packageFailed *bool) {
+	if event.Test == "" {
+		if event.Action == "fail" {
+			*packageFailed = true
+		}
+		return
+	}
+	if strings.Contains(event.Test, "/") {
+		return
+	}
+	if event.Action != "pass" && event.Action != "fail" && event.Action != "skip" {
+		return
+	}
+	key := event.Package + "\x00" + event.Test
+	current := results[key]
+	if current == nil {
+		current = &goTestResult{}
+		results[key] = current
+	}
+	current.action = event.Action
+	if event.Action == "fail" {
+		current.failed = true
+	}
+}
+
+func summarizeGoTestResults(results map[string]*goTestResult, packageFailed bool) (testCounts, string, *string, error) {
 	if len(results) == 0 {
 		if packageFailed {
 			reason := "Go test packages failed before emitting individual test results"
@@ -180,15 +200,7 @@ func parseGoTestJSON(path string) (testCounts, string, *string, error) {
 	}
 	var counts testCounts
 	for _, item := range results {
-		counts.total++
-		switch {
-		case item.failed || item.action == "fail":
-			counts.failed++
-		case item.action == "skip":
-			counts.skipped++
-		default:
-			counts.passed++
-		}
+		addGoTestResult(&counts, item)
 	}
 	if counts.failed > 0 || packageFailed {
 		reason := fmt.Sprintf("%d Go test(s) failed.", counts.failed)
@@ -198,6 +210,18 @@ func parseGoTestJSON(path string) (testCounts, string, *string, error) {
 		return counts, "failed", &reason, nil
 	}
 	return counts, "passed", nil, nil
+}
+
+func addGoTestResult(counts *testCounts, item *goTestResult) {
+	counts.total++
+	switch {
+	case item.failed || item.action == "fail":
+		counts.failed++
+	case item.action == "skip":
+		counts.skipped++
+	default:
+		counts.passed++
+	}
 }
 
 type vitestJSON struct {
@@ -244,13 +268,15 @@ func (builder *dashboardBuilder) webTests() TestRecord {
 	return counts.record(id, label, platform, producer, status, reason)
 }
 
+type playwrightStats struct {
+	Expected   int `json:"expected"`
+	Unexpected int `json:"unexpected"`
+	Flaky      int `json:"flaky"`
+	Skipped    int `json:"skipped"`
+}
+
 type playwrightReport struct {
-	Stats struct {
-		Expected   int `json:"expected"`
-		Unexpected int `json:"unexpected"`
-		Flaky      int `json:"flaky"`
-		Skipped    int `json:"skipped"`
-	} `json:"stats"`
+	Stats  playwrightStats   `json:"stats"`
 	Suites []playwrightSuite `json:"suites"`
 }
 
@@ -311,37 +337,47 @@ func (builder *dashboardBuilder) e2eTests() TestRecord {
 
 func playwrightCounts(report *playwrightReport) testCounts {
 	var counts testCounts
-	var walk func([]playwrightSuite)
-	walk = func(suites []playwrightSuite) {
-		for _, suite := range suites {
-			for _, spec := range suite.Specs {
-				for _, test := range spec.Tests {
-					counts.total++
-					outcome := playwrightOutcome(test)
-					switch outcome {
-					case "passed":
-						counts.passed++
-					case "skipped":
-						counts.skipped++
-					default:
-						counts.failed++
-					}
-				}
+	countPlaywrightSuites(report.Suites, &counts)
+	if counts.total > 0 {
+		return counts
+	}
+	return playwrightStatsCounts(report.Stats)
+}
+
+func countPlaywrightSuites(suites []playwrightSuite, counts *testCounts) {
+	for _, suite := range suites {
+		for _, spec := range suite.Specs {
+			for _, test := range spec.Tests {
+				counts.total++
+				addPlaywrightOutcome(counts, playwrightOutcome(test))
 			}
-			walk(suite.Suites)
 		}
+		countPlaywrightSuites(suite.Suites, counts)
 	}
-	walk(report.Suites)
-	if counts.total == 0 {
-		stats := report.Stats
-		if stats.Expected+stats.Unexpected+stats.Flaky+stats.Skipped > 0 {
-			counts.total = stats.Expected + stats.Unexpected + stats.Flaky + stats.Skipped
-			counts.passed = stats.Expected + stats.Flaky
-			counts.failed = stats.Unexpected
-			counts.skipped = stats.Skipped
-		}
+}
+
+func addPlaywrightOutcome(counts *testCounts, outcome string) {
+	switch outcome {
+	case "passed":
+		counts.passed++
+	case "skipped":
+		counts.skipped++
+	default:
+		counts.failed++
 	}
-	return counts
+}
+
+func playwrightStatsCounts(stats playwrightStats) testCounts {
+	total := stats.Expected + stats.Unexpected + stats.Flaky + stats.Skipped
+	if total == 0 {
+		return testCounts{}
+	}
+	return testCounts{
+		total:   total,
+		passed:  stats.Expected + stats.Flaky,
+		failed:  stats.Unexpected,
+		skipped: stats.Skipped,
+	}
 }
 
 func playwrightOutcome(test playwrightTest) string {

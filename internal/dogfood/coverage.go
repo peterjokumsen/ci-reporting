@@ -152,26 +152,15 @@ func parseGoCoverage(path string) (goCoverageCounts, error) {
 	for scanner.Scan() {
 		lineNumber++
 		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
+		if line == "" || strings.HasPrefix(line, "mode:") {
 			continue
 		}
-		if strings.HasPrefix(line, "mode:") {
-			continue
-		}
-		parts := strings.Fields(line)
-		if len(parts) != 3 {
-			return goCoverageCounts{}, fmt.Errorf("line %d: malformed coverage profile entry", lineNumber)
-		}
-		statements, err := strconv.Atoi(parts[1])
-		if err != nil || statements < 0 {
-			return goCoverageCounts{}, fmt.Errorf("line %d: invalid statement count", lineNumber)
-		}
-		count, err := strconv.ParseInt(parts[2], 10, 64)
-		if err != nil || count < 0 {
-			return goCoverageCounts{}, fmt.Errorf("line %d: invalid execution count", lineNumber)
+		statements, executed, err := parseGoCoverageEntry(line, lineNumber)
+		if err != nil {
+			return goCoverageCounts{}, err
 		}
 		counts.total += statements
-		if count > 0 {
+		if executed {
 			counts.covered += statements
 		}
 	}
@@ -179,6 +168,22 @@ func parseGoCoverage(path string) (goCoverageCounts, error) {
 		return goCoverageCounts{}, err
 	}
 	return counts, nil
+}
+
+func parseGoCoverageEntry(line string, lineNumber int) (int, bool, error) {
+	parts := strings.Fields(line)
+	if len(parts) != 3 {
+		return 0, false, fmt.Errorf("line %d: malformed coverage profile entry", lineNumber)
+	}
+	statements, err := strconv.Atoi(parts[1])
+	if err != nil || statements < 0 {
+		return 0, false, fmt.Errorf("line %d: invalid statement count", lineNumber)
+	}
+	count, err := strconv.ParseInt(parts[2], 10, 64)
+	if err != nil || count < 0 {
+		return 0, false, fmt.Errorf("line %d: invalid execution count", lineNumber)
+	}
+	return statements, count > 0, nil
 }
 
 type lcovCounts struct {
@@ -289,7 +294,7 @@ func (builder *dashboardBuilder) buildSonar() Sonar {
 		}
 		sonar.Status = coverageStatusForJob(jobStatus)
 		sonar.Reason = &reason
-		builder.addDiagnostic("warning", "missing-sonar-evidence", reason, stringPtr("sonar"), nil)
+		builder.addDiagnostic("warning", sonarMissingEvidence, reason, stringPtr("sonar"), nil)
 		return sonar
 	}
 	if pr := builder.evidence.findPRNumber(); pr != nil {
@@ -304,7 +309,7 @@ func (builder *dashboardBuilder) buildPullRequestSonar(sonar Sonar, pr int) Sona
 	if err != nil {
 		reason := "SonarCloud pull request evidence could not be parsed"
 		sonar.Reason = &reason
-		builder.addDiagnostic("warning", "invalid-sonar-evidence", reason, stringPtr("sonar"), nil)
+		builder.addDiagnostic("warning", sonarInvalidEvidence, reason, stringPtr("sonar"), nil)
 		return sonar
 	}
 	prKey := strconv.Itoa(pr)
@@ -319,21 +324,21 @@ func (builder *dashboardBuilder) buildPullRequestSonar(sonar Sonar, pr int) Sona
 	if !found || matched == nil {
 		reason := "SonarCloud pull request analysis evidence was not found for this candidate"
 		sonar.Reason = &reason
-		builder.addDiagnostic("warning", "missing-sonar-evidence", reason, stringPtr("sonar"), nil)
+		builder.addDiagnostic("warning", sonarMissingEvidence, reason, stringPtr("sonar"), nil)
 		return sonar
 	}
 	gateRaw := strings.TrimSpace(matched.Status.QualityGateStatus)
 	if gateRaw == "" {
 		reason := "SonarCloud pull request quality gate status is unavailable"
 		sonar.Reason = &reason
-		builder.addDiagnostic("warning", "missing-sonar-evidence", reason, stringPtr("sonar"), nil)
+		builder.addDiagnostic("warning", sonarMissingEvidence, reason, stringPtr("sonar"), nil)
 		return sonar
 	}
 	headSHA := strings.TrimSpace(builder.evidence.Run.HeadSHA)
 	if headSHA == "" || !strings.EqualFold(strings.TrimSpace(matched.Commit.SHA), headSHA) {
 		reason := "SonarCloud pull request analysis commit does not match the source commit"
 		sonar.Reason = &reason
-		builder.addDiagnostic("warning", "sonar-evidence-mismatch", reason, stringPtr("sonar"), nil)
+		builder.addDiagnostic("warning", sonarEvidenceMismatch, reason, stringPtr("sonar"), nil)
 		return sonar
 	}
 	sonar.Status = "available"
@@ -342,7 +347,7 @@ func (builder *dashboardBuilder) buildPullRequestSonar(sonar Sonar, pr int) Sona
 	sonar.DashboardURL = "https://sonarcloud.io/dashboard?id=" + sonar.ProjectKey + "&pullRequest=" + prKey
 	sonar.Reason = nil
 	if sonar.GateStatus == "failed" {
-		builder.addDiagnostic("error", "sonar-gate-failed", "SonarCloud quality gate failed for this analysis.", stringPtr("sonar"), &sonar.DashboardURL)
+		builder.addDiagnostic("error", sonarGateFailedCode, "SonarCloud quality gate failed for this analysis.", stringPtr("sonar"), &sonar.DashboardURL)
 	}
 	return sonar
 }
@@ -353,7 +358,7 @@ func (builder *dashboardBuilder) buildBranchSonar(sonar Sonar) Sonar {
 	if gateErr != nil {
 		reason := "SonarCloud quality gate evidence could not be parsed"
 		sonar.Reason = &reason
-		builder.addDiagnostic("warning", "invalid-sonar-evidence", reason, stringPtr("sonar"), nil)
+		builder.addDiagnostic("warning", sonarInvalidEvidence, reason, stringPtr("sonar"), nil)
 		return sonar
 	}
 	headSHA := strings.TrimSpace(builder.evidence.Run.HeadSHA)
@@ -361,7 +366,7 @@ func (builder *dashboardBuilder) buildBranchSonar(sonar Sonar) Sonar {
 	if !gateFound || strings.TrimSpace(gate.ProjectStatus.Status) == "" || analysisID == "" {
 		reason := "SonarCloud analysis or quality gate evidence matching this commit is unavailable"
 		sonar.Reason = &reason
-		builder.addDiagnostic("warning", "missing-sonar-evidence", reason, stringPtr("sonar"), nil)
+		builder.addDiagnostic("warning", sonarMissingEvidence, reason, stringPtr("sonar"), nil)
 		return sonar
 	}
 	sonar.Status = "available"
@@ -370,7 +375,7 @@ func (builder *dashboardBuilder) buildBranchSonar(sonar Sonar) Sonar {
 	sonar.DashboardURL = "https://sonarcloud.io/dashboard?id=" + sonar.ProjectKey + "&analysisId=" + analysisID
 	sonar.Reason = nil
 	if sonar.GateStatus == "failed" {
-		builder.addDiagnostic("error", "sonar-gate-failed", "SonarCloud quality gate failed for this analysis.", stringPtr("sonar"), &sonar.DashboardURL)
+		builder.addDiagnostic("error", sonarGateFailedCode, "SonarCloud quality gate failed for this analysis.", stringPtr("sonar"), &sonar.DashboardURL)
 	}
 	return sonar
 }
@@ -380,7 +385,7 @@ func (builder *dashboardBuilder) matchingAnalysisID(headSHA string, required boo
 	found, err := readOptionalJSON(builder.evidence.file("sonar-analyses.json"), &analyses)
 	if err != nil || !found || headSHA == "" {
 		if required {
-			builder.addDiagnostic("warning", "invalid-sonar-evidence", "SonarCloud analysis evidence is unavailable or invalid.", stringPtr("sonar"), nil)
+			builder.addDiagnostic("warning", sonarInvalidEvidence, "SonarCloud analysis evidence is unavailable or invalid.", stringPtr("sonar"), nil)
 		}
 		return ""
 	}
@@ -394,7 +399,7 @@ func (builder *dashboardBuilder) matchingAnalysisID(headSHA string, required boo
 		}
 	}
 	if required {
-		builder.addDiagnostic("warning", "sonar-evidence-mismatch", "SonarCloud analysis revision does not match the source commit.", stringPtr("sonar"), nil)
+		builder.addDiagnostic("warning", sonarEvidenceMismatch, "SonarCloud analysis revision does not match the source commit.", stringPtr("sonar"), nil)
 	}
 	return ""
 }

@@ -24,7 +24,7 @@ var requiredJobs = []struct {
 	{"web", "Web tests and build"},
 	{"sonar", "SonarCloud analysis"},
 	{"e2e", "End-to-end report pipeline"},
-	{"ci-success", "Required CI gate"},
+	{ciSuccessJob, "Required CI gate"},
 }
 
 // DashboardOptions configures generating the public dashboard document.
@@ -238,60 +238,100 @@ func (builder *dashboardBuilder) buildGate() Gate {
 		builder.addDiagnostic("error", "missing-jobs-evidence", "Job results for this run attempt were unavailable; required gate outcomes are unknown.", nil, stringPtr(run.URL))
 	}
 	for _, required := range requiredJobs {
-		job, found := builder.evidence.findJob(required.id)
-		result := GateResult{Job: required.id, Required: true}
-		if !found {
-			result.Result = "not-run"
-			result.Status = "not-run"
-			result.Reason = stringPtr("no job record for this run attempt")
-			if builder.evidence.HasJobs {
-				builder.addDiagnostic("warning", "missing-job-"+required.id, fmt.Sprintf("Required job %s is missing from the run attempt evidence.", required.id), stringPtr(required.id), stringPtr(run.URL))
-			}
-		} else {
-			status := normalizeJobStatus(job)
-			result.Result = status
-			result.Status = status
-			result.Reason = jobReason(job, status)
-			if status == "failure" || status == "cancelled" {
-				gate.FailedJobs = append(gate.FailedJobs, required.id)
-			}
-		}
+		result := builder.gateJobResult(required.id, run.URL)
 		gate.Results = append(gate.Results, result)
-	}
-	if gateJob, found := builder.evidence.findJob("ci-success"); found {
-		gateJobStatus := normalizeJobStatus(gateJob)
-		gate.Status = gateJobStatus
-		gate.Authoritative = strings.EqualFold(gateJob.Status, "completed")
-		if check, ok := builder.findCheckForJob(gateJob); ok {
-			checkStatus := normalizeConclusion(check.Conclusion)
-			if !strings.EqualFold(check.Status, "completed") || checkStatus == "unknown" {
-				checkStatus = "unknown"
-			}
-			if checkStatus != gate.Status {
-				builder.addDiagnostic("warning", "gate-check-mismatch", fmt.Sprintf("ci-success job status %s differs from check-run status %s.", gate.Status, checkStatus), stringPtr("ci-success"), stringPtr(check.DetailsURL))
-			}
-			gate.Status = checkStatus
-		}
-	} else if builder.evidence.HasChecks {
-		if check, ok := builder.findLooseCheck("ci-success"); ok {
-			gate.Status = normalizeConclusion(check.Conclusion)
-			gate.Authoritative = strings.EqualFold(check.Status, "completed")
-			if gate.Status == "failure" || gate.Status == "cancelled" {
-				gate.FailedJobs = appendUnique(gate.FailedJobs, "ci-success")
-			}
+		if result.Status == "failure" || result.Status == "cancelled" {
+			gate.FailedJobs = append(gate.FailedJobs, required.id)
 		}
 	}
-	if gate.Status == "unknown" && strings.EqualFold(run.Conclusion, "cancelled") {
-		gate.Status = "cancelled"
-	}
-	if gate.Status == "unknown" && !strings.EqualFold(run.Status, "completed") {
-		gate.Status = "unknown"
-	}
-	if gate.Status == "unknown" && strings.EqualFold(run.Conclusion, "failure") {
-		gate.Status = "failure"
-		builder.addDiagnostic("warning", "gate-status-inferred", "ci-success evidence was unavailable; gate failure recorded from the workflow run conclusion.", stringPtr("ci-success"), stringPtr(run.URL))
-	}
+	builder.applyGateAuthority(&gate)
+	builder.inferGateStatus(&gate, run)
 	return gate
+}
+
+func (builder *dashboardBuilder) gateJobResult(jobID, runURL string) GateResult {
+	result := GateResult{Job: jobID, Required: true}
+	job, found := builder.evidence.findJob(jobID)
+	if !found {
+		result.Result = statusNotRun
+		result.Status = statusNotRun
+		result.Reason = stringPtr("no job record for this run attempt")
+		if builder.evidence.HasJobs {
+			builder.addDiagnostic("warning", "missing-job-"+jobID, fmt.Sprintf("Required job %s is missing from the run attempt evidence.", jobID), stringPtr(jobID), stringPtr(runURL))
+		}
+		return result
+	}
+	result.Result = normalizeJobStatus(job)
+	result.Status = result.Result
+	result.Reason = jobReason(job, result.Status)
+	return result
+}
+
+func (builder *dashboardBuilder) applyGateAuthority(gate *Gate) {
+	if gateJob, found := builder.evidence.findJob(ciSuccessJob); found {
+		builder.applyGateJob(gate, gateJob)
+		return
+	}
+	if !builder.evidence.HasChecks {
+		return
+	}
+	check, found := builder.findLooseCheck(ciSuccessJob)
+	if !found {
+		return
+	}
+	gate.Status = normalizeConclusion(check.Conclusion)
+	gate.Authoritative = strings.EqualFold(check.Status, "completed")
+	if gate.Status == "failure" || gate.Status == "cancelled" {
+		gate.FailedJobs = appendUnique(gate.FailedJobs, ciSuccessJob)
+	}
+}
+
+func (builder *dashboardBuilder) applyGateJob(gate *Gate, gateJob Job) {
+	gate.Status = normalizeJobStatus(gateJob)
+	gate.Authoritative = strings.EqualFold(gateJob.Status, "completed")
+	check, found := builder.findCheckForJob(gateJob)
+	if !found {
+		return
+	}
+	checkStatus := completedCheckStatus(check)
+	if checkStatus != gate.Status {
+		builder.addDiagnostic(
+			"warning",
+			"gate-check-mismatch",
+			fmt.Sprintf("ci-success job status %s differs from check-run status %s.", gate.Status, checkStatus),
+			stringPtr(ciSuccessJob),
+			stringPtr(check.DetailsURL),
+		)
+	}
+	gate.Status = checkStatus
+}
+
+func completedCheckStatus(check CheckRun) string {
+	status := normalizeConclusion(check.Conclusion)
+	if !strings.EqualFold(check.Status, "completed") || status == "unknown" {
+		return "unknown"
+	}
+	return status
+}
+
+func (builder *dashboardBuilder) inferGateStatus(gate *Gate, run Run) {
+	if gate.Status != "unknown" {
+		return
+	}
+	if strings.EqualFold(run.Conclusion, "cancelled") {
+		gate.Status = "cancelled"
+		return
+	}
+	if strings.EqualFold(run.Conclusion, "failure") && strings.EqualFold(run.Status, "completed") {
+		gate.Status = "failure"
+		builder.addDiagnostic(
+			"warning",
+			"gate-status-inferred",
+			"ci-success evidence was unavailable; gate failure recorded from the workflow run conclusion.",
+			stringPtr(ciSuccessJob),
+			stringPtr(run.URL),
+		)
+	}
 }
 
 func jobReason(job Job, status string) *string {
@@ -354,7 +394,7 @@ func appendUnique(values []string, value string) []string {
 func (builder *dashboardBuilder) buildChecks() []Check {
 	checks := make([]Check, 0, len(requiredJobs))
 	for _, required := range requiredJobs {
-		check := Check{ID: required.id, Label: required.label, Producer: "ci", Required: true, Status: "not-run", Reason: stringPtr("no job record for this run attempt")}
+		check := Check{ID: required.id, Label: required.label, Producer: "ci", Required: true, Status: statusNotRun, Reason: stringPtr("no job record for this run attempt")}
 		if job, found := builder.evidence.findJob(required.id); found {
 			check.Status = normalizeJobStatus(job)
 			check.Reason = jobReason(job, check.Status)
@@ -416,33 +456,13 @@ func (builder *dashboardBuilder) candidate() Candidate {
 	run := builder.evidence.Run
 	candidate := Candidate{SHA: run.HeadSHA, Ref: run.HeadBranch}
 	if builder.evidence.HasContext {
-		ctx := builder.evidence.Context
-		if ctx.HeadSHA != "" {
-			candidate.SHA = ctx.HeadSHA
-		}
-		if ctx.Ref != "" {
-			candidate.Ref = ctx.Ref
-		}
-		candidate.BaseRef = ctx.BaseRef
-		candidate.BaseSHA = ctx.BaseSHA
-		if ctx.PullRequest != nil && *ctx.PullRequest > 0 {
-			value := *ctx.PullRequest
-			candidate.PullRequest = &value
-		}
+		applyCandidateContext(&candidate, builder.evidence.Context)
 	}
 	if candidate.PullRequest == nil {
 		candidate.PullRequest = builder.evidence.findPRNumber()
 	}
 	if candidate.BaseRef == "" {
-		for _, pr := range run.PullRequests {
-			if pr.Base.Ref != "" {
-				candidate.BaseRef = pr.Base.Ref
-				if pr.Base.SHA != "" {
-					candidate.BaseSHA = pr.Base.SHA
-				}
-				break
-			}
-		}
+		applyPullRequestBase(&candidate, run.PullRequests)
 	}
 	if candidate.BaseRef == "" && run.Event == "push" {
 		candidate.BaseRef = run.HeadBranch
@@ -451,6 +471,34 @@ func (builder *dashboardBuilder) candidate() Candidate {
 		candidate.BaseSHA = candidate.SHA
 	}
 	return candidate
+}
+
+func applyCandidateContext(candidate *Candidate, ctx Context) {
+	if ctx.HeadSHA != "" {
+		candidate.SHA = ctx.HeadSHA
+	}
+	if ctx.Ref != "" {
+		candidate.Ref = ctx.Ref
+	}
+	candidate.BaseRef = ctx.BaseRef
+	candidate.BaseSHA = ctx.BaseSHA
+	if ctx.PullRequest != nil && *ctx.PullRequest > 0 {
+		value := *ctx.PullRequest
+		candidate.PullRequest = &value
+	}
+}
+
+func applyPullRequestBase(candidate *Candidate, pullRequests []RunPullRequest) {
+	for _, pr := range pullRequests {
+		if pr.Base.Ref == "" {
+			continue
+		}
+		candidate.BaseRef = pr.Base.Ref
+		if pr.Base.SHA != "" {
+			candidate.BaseSHA = pr.Base.SHA
+		}
+		return
+	}
 }
 
 func (builder *dashboardBuilder) scope() Scope {

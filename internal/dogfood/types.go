@@ -1,5 +1,14 @@
 package dogfood
 
+const (
+	statusNotRun          = "not-run"
+	ciSuccessJob          = "ci-success"
+	sonarMissingEvidence  = "missing-sonar-evidence"
+	sonarInvalidEvidence  = "invalid-sonar-evidence"
+	sonarEvidenceMismatch = "sonar-evidence-mismatch"
+	sonarGateFailedCode   = "sonar-gate-failed"
+)
+
 // DashboardReport mirrors the public dashboard.json schema version 1.
 type DashboardReport struct {
 	SchemaVersion   int             `json:"schemaVersion"`
