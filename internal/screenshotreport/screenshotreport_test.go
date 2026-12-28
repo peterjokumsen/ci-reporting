@@ -808,7 +808,7 @@ func assertRootThemeAssets(t *testing.T, siteDir string) {
 	}
 	js := string(reportThemeJS)
 	for _, want := range []string{
-		"mw-screenshot-report-theme",
+		"ci-screenshot-report-theme",
 		"data-report-theme",
 		"createReportThemeController",
 		"initReportTheme",

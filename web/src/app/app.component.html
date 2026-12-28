@@ -1,0 +1,14 @@
+<div class="report-shell">
+  <ci-app-shell
+    [activeSection]="activeSection()"
+    [dashboardAvailable]="false"
+    [screenshotsAvailable]="false"
+    [themePreference]="themePreference()"
+    (sectionChange)="selectSection($event)"
+    (themePreferenceChange)="setThemePreference($event)"
+  />
+  <section class="state-message" aria-label="Report data">
+    <h2>CI Report</h2>
+    <p>Report data loading is not available yet.</p>
+  </section>
+</div>
