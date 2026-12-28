@@ -39,13 +39,14 @@ func parseOutputs(t *testing.T, path string) map[string]string {
 func runWorkflowStep(t *testing.T, script string, dir string, env map[string]string) (map[string]string, string, error) {
 	t.Helper()
 	outputPath := filepath.Join(dir, "github-output.txt")
-	values := map[string]string{"GITHUB_OUTPUT": outputPath}
+	values := map[string]string{}
 	for _, entry := range os.Environ() {
 		key, value, found := strings.Cut(entry, "=")
 		if found {
 			values[key] = value
 		}
 	}
+	values["GITHUB_OUTPUT"] = outputPath
 	for key, value := range env {
 		values[key] = value
 	}
