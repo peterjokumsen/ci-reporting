@@ -1,4 +1,5 @@
 name: publish-release
+run-name: Publish release ${{ github.event.client_payload.tag || inputs.version }}
 
 on:
   repository_dispatch:
