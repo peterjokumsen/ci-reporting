@@ -165,6 +165,12 @@
         @case ('nx') {
           <ci-dashboard-nx [report]="report" />
         }
+        @case ('quality') {
+          <ci-dashboard-quality
+            [report]="report"
+            (openScreenshots)="selectSection('screenshots')"
+          />
+        }
         @default {
           <section class="state-message">
             <h2>{{ activeSection() }}</h2>
