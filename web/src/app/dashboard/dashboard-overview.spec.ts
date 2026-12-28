@@ -104,7 +104,7 @@ describe('DashboardOverviewComponent context and notices', () => {
     const noAffected = await renderOverview(NO_AFFECTED_DASHBOARD_FIXTURE);
     expect(noAffected.componentInstance.noAffectedLabel()).toContain('verified no affected');
     expect((noAffected.nativeElement as HTMLElement).textContent).toContain(
-      'Verified no-affected run',
+      'Yes — verified no affected tasks',
     );
 
     const noElapsed = await renderOverview(
