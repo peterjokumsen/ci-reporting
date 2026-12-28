@@ -40,6 +40,16 @@ elif [[ "$event_name" == "workflow_dispatch" ]]; then
     echo "Failed to read CI workflow run ${input_run_id} from ${repo}." >&2
     exit 1
   fi
+elif [[ "$event_name" == "schedule" ]]; then
+  if ! runs_json="$(gh api "repos/${repo}/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1")"; then
+    echo "Failed to resolve the latest successful main CI run for the scheduled report." >&2
+    exit 1
+  fi
+  run_json="$(jq -c '.workflow_runs[0] // empty' <<<"$runs_json")"
+  if [[ -z "$run_json" ]]; then
+    echo "No successful main CI run was available for the scheduled report." >&2
+    exit 1
+  fi
 else
   echo "Unsupported event for source resolution: ${event_name}" >&2
   exit 1

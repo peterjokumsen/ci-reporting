@@ -14,7 +14,10 @@
 
 `publish_pages` is intentionally not a workflow input. The reusable workflow does
 not request `pages: write` or `id-token: write` and never deploys. Consumers add
-their own deployment job with only the permissions/hosting they choose.
+their own deployment job with only the permissions/hosting they choose. The
+ci-reporting repository itself follows this split in its
+[dogfooding workflow](dogfooding.md), keeping trusted Pages deployment separate
+from reusable assembly.
 
 ## Reusable workflow
 
