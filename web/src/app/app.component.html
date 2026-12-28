@@ -2,13 +2,32 @@
   <ci-app-shell
     [activeSection]="activeSection()"
     [dashboardAvailable]="false"
-    [screenshotsAvailable]="false"
+    [screenshotsAvailable]="!!manifest()"
     [themePreference]="themePreference()"
     (sectionChange)="selectSection($event)"
     (themePreferenceChange)="setThemePreference($event)"
   />
-  <section class="state-message" aria-label="Report data">
-    <h2>CI Report</h2>
-    <p>Report data loading is not available yet.</p>
-  </section>
+
+  @if (loading()) {
+    <output class="state-message">Loading screenshot report…</output>
+  } @else if (error()) {
+    <div class="state-message error-message" role="alert">
+      <h2>Unable to load the screenshot report</h2>
+      <p>{{ error() }}</p>
+    </div>
+  } @else if (manifest()) {
+    <ci-report-overview [manifest]="manifest()" />
+    <section class="state-message" aria-label="Screenshot entries">
+      <h2>Screenshot report</h2>
+      <p>
+        {{ manifest()!.entries.length }} screenshot{{ manifest()!.entries.length === 1 ? '' : 's' }}
+        loaded.
+      </p>
+    </section>
+  } @else {
+    <section class="state-message report-empty" aria-label="Screenshot report unavailable">
+      <h2>Screenshots are not available for this report</h2>
+      <p>This published CI report does not include a screenshot manifest.</p>
+    </section>
+  }
 </div>

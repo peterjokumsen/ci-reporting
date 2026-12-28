@@ -67,6 +67,38 @@ func validManifest() Manifest {
 	}
 }
 
+func TestManifestValidateRejectsEncodedTraversalAssetPaths(t *testing.T) {
+	encodedTraversalPaths := []string{
+		"images/current/%2e%2e/secret.png",
+		"images/current/%2E%2E/%2E%2E/secret.png",
+		"images/current/..%2fsecret.png",
+		"images/current/%2e%2e%2fsecret.png",
+		"images/current/..%5csecret.png",
+		"images/current/%2fsecret.png",
+		"images/current/%252e%252e%252fsecret.png",
+		"images/current/%zz.png",
+	}
+	fields := []struct {
+		name string
+		set  func(*Images, string)
+	}{
+		{"current", func(images *Images, value string) { images.Current = value }},
+		{"previous", func(images *Images, value string) { images.Previous = value }},
+		{"diff", func(images *Images, value string) { images.Diff = value }},
+	}
+	for _, field := range fields {
+		for _, candidate := range encodedTraversalPaths {
+			t.Run(field.name+"/"+candidate, func(t *testing.T) {
+				manifest := validManifest()
+				field.set(&manifest.Entries[0].Images, candidate)
+				if err := manifest.Validate(); err == nil {
+					t.Fatalf("expected validation error for encoded path %q", candidate)
+				}
+			})
+		}
+	}
+}
+
 func TestManifestValidate(t *testing.T) {
 	if err := validManifest().Validate(); err != nil {
 		t.Fatalf("valid manifest rejected: %v", err)

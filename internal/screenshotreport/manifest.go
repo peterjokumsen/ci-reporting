@@ -419,10 +419,16 @@ func safeRelativePath(value string) bool {
 	if strings.Contains(value, "\\") || strings.Contains(value, ":") {
 		return false
 	}
-	if strings.HasPrefix(value, "/") || path.IsAbs(value) {
+	decoded, err := url.PathUnescape(value)
+	if err != nil || decoded != value {
+		// Reject malformed or percent-encoded asset paths so encoded traversal
+		// cannot bypass the segment checks below.
 		return false
 	}
-	cleaned := path.Clean(value)
+	if strings.HasPrefix(decoded, "/") || path.IsAbs(decoded) {
+		return false
+	}
+	cleaned := path.Clean(decoded)
 	return cleaned != "." && cleaned != ".." && !strings.HasPrefix(cleaned, "../")
 }
 
