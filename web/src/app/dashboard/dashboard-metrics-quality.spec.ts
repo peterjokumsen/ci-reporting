@@ -148,7 +148,7 @@ describe('DashboardQualityComponent', () => {
 
 describe('DashboardQualityComponent metadata readability', () => {
   it('renders compact baseline provenance with readable timestamps, short SHA disclosure and grouped links', async () => {
-    const fixture = await renderQuality();
+    const fixture = await renderQuality(GREEN_DASHBOARD_FIXTURE);
     const element = fixture.nativeElement as HTMLElement;
     expect(element.querySelector('.visual-card code.commit-short')?.textContent).toContain(
       '86217e874ad6',
