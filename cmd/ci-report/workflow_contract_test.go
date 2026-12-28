@@ -204,7 +204,7 @@ func TestWorkflowActionsArePinnedToCommitSHAs(t *testing.T) {
 		".github/actions/publish-report/action.yml",
 		"examples/consumer-repo/.github/workflows/ci-report.yml",
 	}
-	pinned := regexp.MustCompile(`@[0-9a-f]{40}`)
+	pinned := regexp.MustCompile(`@[0-9a-f]{40}$`)
 	usesPattern := regexp.MustCompile(`uses:\s*([^\s#]+)`)
 	for _, relative := range paths {
 		content := readContractFile(t, root, relative)
