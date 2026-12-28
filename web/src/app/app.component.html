@@ -1,7 +1,7 @@
 <div class="report-shell">
   <ci-app-shell
     [activeSection]="activeSection()"
-    [dashboardAvailable]="false"
+    [dashboardAvailable]="dashboardState() === 'loaded'"
     [screenshotsAvailable]="!!manifest()"
     [showThemeControl]="false"
     [themePreference]="themePreference()"
