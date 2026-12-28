@@ -9,6 +9,13 @@ import (
 	"strings"
 )
 
+const (
+	invalidDiagnosticPrefix     = "invalid-"
+	testResultsSuffix           = "-test-results"
+	testsFailedDiagnosticSuffix = "-tests-failed"
+	jobFailedParityReason       = " job failed despite all parsed tests passing"
+)
+
 type testCounts struct {
 	total   int
 	passed  int
@@ -108,7 +115,7 @@ func (builder *dashboardBuilder) goTests(adapter TestAdapter, jobStatus string, 
 	path := builder.evidence.file(adapter.Path)
 	counts, status, reason, err := parseGoTestJSON(path)
 	if err != nil {
-		builder.addDiagnostic("warning", "invalid-"+adapter.DiagnosticKey+"-test-results", adapter.Label+" JSON evidence could not be parsed: "+err.Error(), stringPtr(adapter.Job), nil)
+		builder.addDiagnostic("warning", invalidDiagnosticPrefix+adapter.DiagnosticKey+testResultsSuffix, adapter.Label+" JSON evidence could not be parsed: "+err.Error(), stringPtr(adapter.Job), nil)
 		return missingTestRecord(adapter.ID, adapter.Label, adapter.Platform, adapter.Producer, jobStatus, jobReason, true)
 	}
 	if status == "" {
@@ -116,10 +123,10 @@ func (builder *dashboardBuilder) goTests(adapter TestAdapter, jobStatus string, 
 	}
 	if jobStatus == "failure" && status == "passed" {
 		status = "failed"
-		reason = stringPtr(adapter.Label + " job failed despite all parsed tests passing")
+		reason = stringPtr(adapter.Label + jobFailedParityReason)
 	}
 	if status == "failed" {
-		builder.addDiagnostic("error", adapter.DiagnosticKey+"-tests-failed", adapter.Label+" reported failing tests.", stringPtr(adapter.Job), nil)
+		builder.addDiagnostic("error", adapter.DiagnosticKey+testsFailedDiagnosticSuffix, adapter.Label+" reported failing tests.", stringPtr(adapter.Job), nil)
 	} else if status != "passed" {
 		builder.addDiagnostic("warning", adapter.DiagnosticKey+"-tests-"+status, adapter.Label+" evidence is incomplete.", stringPtr(adapter.Job), nil)
 	}
@@ -248,12 +255,12 @@ func (builder *dashboardBuilder) webTests(adapter TestAdapter, jobStatus string,
 	var report vitestJSON
 	found, err := readOptionalJSON(builder.evidence.file(adapter.Path), &report)
 	if err != nil {
-		builder.addDiagnostic("warning", "invalid-"+adapter.DiagnosticKey+"-test-results", adapter.Label+" test JSON evidence could not be parsed: "+err.Error(), stringPtr(adapter.Job), nil)
+		builder.addDiagnostic("warning", invalidDiagnosticPrefix+adapter.DiagnosticKey+testResultsSuffix, adapter.Label+" test JSON evidence could not be parsed: "+err.Error(), stringPtr(adapter.Job), nil)
 		return missingTestRecord(adapter.ID, adapter.Label, adapter.Platform, adapter.Producer, jobStatus, jobReason, true)
 	}
 	if !found || report.Total == 0 {
 		if found && report.Total == 0 && report.Failed == 0 {
-			builder.addDiagnostic("warning", "empty-"+adapter.DiagnosticKey+"-test-results", adapter.Label+" test JSON evidence contained no tests.", stringPtr(adapter.Job), nil)
+			builder.addDiagnostic("warning", "empty-"+adapter.DiagnosticKey+testResultsSuffix, adapter.Label+" test JSON evidence contained no tests.", stringPtr(adapter.Job), nil)
 		}
 		return missingTestRecord(adapter.ID, adapter.Label, adapter.Platform, adapter.Producer, jobStatus, jobReason, true)
 	}
@@ -263,10 +270,10 @@ func (builder *dashboardBuilder) webTests(adapter TestAdapter, jobStatus string,
 	if report.Failed > 0 {
 		status = "failed"
 		reason = stringPtr(fmt.Sprintf("%d %s test(s) failed.", report.Failed, adapter.Label))
-		builder.addDiagnostic("error", adapter.DiagnosticKey+"-tests-failed", adapter.Label+" reported failing tests.", stringPtr(adapter.Job), nil)
+		builder.addDiagnostic("error", adapter.DiagnosticKey+testsFailedDiagnosticSuffix, adapter.Label+" reported failing tests.", stringPtr(adapter.Job), nil)
 	} else if jobStatus == "failure" {
 		status = "failed"
-		reason = stringPtr(adapter.Label + " job failed despite all parsed tests passing")
+		reason = stringPtr(adapter.Label + jobFailedParityReason)
 	} else if jobStatus != "success" && jobStatus != "unknown" {
 		status = jobStatus
 		reason = jobReason
@@ -308,7 +315,7 @@ func (builder *dashboardBuilder) e2eTests(adapter TestAdapter, jobStatus string,
 	var report playwrightReport
 	found, err := readOptionalJSON(builder.evidence.file(adapter.Path), &report)
 	if err != nil {
-		builder.addDiagnostic("warning", "invalid-"+adapter.DiagnosticKey+"-results", adapter.Label+" JSON evidence could not be parsed: "+err.Error(), stringPtr(adapter.Job), nil)
+		builder.addDiagnostic("warning", invalidDiagnosticPrefix+adapter.DiagnosticKey+"-results", adapter.Label+" JSON evidence could not be parsed: "+err.Error(), stringPtr(adapter.Job), nil)
 		return missingTestRecord(adapter.ID, adapter.Label, adapter.Platform, adapter.Producer, jobStatus, jobReason, true)
 	}
 	if !found {
@@ -324,10 +331,10 @@ func (builder *dashboardBuilder) e2eTests(adapter TestAdapter, jobStatus string,
 	if counts.failed > 0 {
 		status = "failed"
 		reason = stringPtr(fmt.Sprintf("%d %s test(s) failed.", counts.failed, adapter.Label))
-		builder.addDiagnostic("error", adapter.DiagnosticKey+"-tests-failed", adapter.Label+" reported failures.", stringPtr(adapter.Job), nil)
+		builder.addDiagnostic("error", adapter.DiagnosticKey+testsFailedDiagnosticSuffix, adapter.Label+" reported failures.", stringPtr(adapter.Job), nil)
 	} else if jobStatus == "failure" {
 		status = "failed"
-		reason = stringPtr(adapter.Label + " job failed despite all parsed tests passing")
+		reason = stringPtr(adapter.Label + jobFailedParityReason)
 	} else if jobStatus != "success" && jobStatus != "unknown" {
 		status = jobStatus
 		reason = jobReason

@@ -1,6 +1,5 @@
 {
   "schemaVersion": 1,
-  "trustedBranch": "main",
   "gate": {
     "job": "ci-success",
     "requiredJobs": [

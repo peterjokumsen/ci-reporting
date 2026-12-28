@@ -46,6 +46,10 @@ func TestDogfoodReportWorkflowContracts(t *testing.T) {
 	workflow := readContractFile(t, root, ".github/workflows/dogfood-report.yml")
 	requireText(t, "dogfood-report.yml", workflow,
 		"name: dogfood-report",
+		"run-name: Dogfood source report for",
+		"github.event.workflow_run.display_title",
+		"format('CI run {0}', inputs.run_id)",
+		"'scheduled main CI run'",
 		"workflow_run:",
 		"workflows: [ci]",
 		"types: [completed]",
@@ -163,6 +167,9 @@ func TestDogfoodReleasedWorkflowContracts(t *testing.T) {
 	tag := match[1]
 	requireText(t, "dogfood-released.yml", workflow,
 		"name: dogfood-released",
+		"run-name: Dogfood released report for",
+		"github.event.workflow_run.display_title",
+		"format('CI run {0}', inputs.run_id)",
 		"workflow_run:",
 		"workflows: [ci]",
 		"github.event.workflow_run.event == 'push'",
