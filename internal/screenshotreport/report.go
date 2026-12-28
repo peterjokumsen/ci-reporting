@@ -82,9 +82,6 @@ func BuildWebReport(opts BuildOptions) (Manifest, error) {
 		generatedAt = time.Now().UTC()
 	}
 	expected := opts.Expected
-	if expected == nil {
-		expected = DefaultWebExpectedCoverage()
-	}
 	provenance := resolveBuildProvenance(opts, results, expected, currentFiles)
 	manifest := Manifest{
 		SchemaVersion: SchemaVersion,

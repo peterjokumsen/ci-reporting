@@ -1,6 +1,13 @@
 package screenshotreport
 
-import "strings"
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+)
 
 // ExpectedScenario describes one expected screenshot coverage cell without
 // creating an actual image entry or affecting summary counts.
@@ -13,171 +20,56 @@ type ExpectedScenario struct {
 	Outcome  string `json:"outcome,omitempty"`
 }
 
-const (
-	webShellApp      = "web-shell"
-	populatedDark    = "populated-dark"
-	errorDark        = "error-dark"
-	readyDark        = "ready-dark"
-	pixelSevenDevice = "pixel-7"
-)
-
-var expectedDevices = []string{"desktop-chrome", "ipad-gen-7", pixelSevenDevice}
-
-var expectedAppStates = map[string][]string{
-	webShellApp: {
-		"guest-landing",
-		"guest-landing-dark",
-		"signed-in",
-		"signed-in-dashboard",
-		"signed-in-dashboard-dark",
-		"remote-unavailable",
-		"remote-unavailable-dark",
-		"chronicle-switcher-open",
-		"onboarding-setup",
-		"onboarding-setup-dark",
-		"onboarding-awaiting-invite",
-		"onboarding-session-error",
-	},
-	"web-dashboard": {
-		"populated",
-		populatedDark,
-		"onboarding",
-		"onboarding-dark",
-		"empty-chronicles",
-		"empty-chronicles-dark",
-		"empty-memories",
-		"empty-memories-dark",
-		"multi-chronicle",
-		"multi-chronicle-dark",
-		"long-content",
-		"long-content-dark",
-		"privacy-menu-open",
-		"error",
-		errorDark,
-		"activity-error",
-		"activity-error-dark",
-	},
-	"web-timeline": {
-		"populated",
-		populatedDark,
-		"empty",
-		"varied-memories",
-		"varied-memories-dark",
-		"filters-active",
-		"no-match",
-		"error",
-		errorDark,
-	},
-	"web-capture": {
-		"ready",
-		readyDark,
-		"saved",
-		"saved-dark",
-		"validation",
-		"validation-dark",
-		"error",
-		errorDark,
-	},
-	"web-chat": {
-		"ready",
-		readyDark,
-		"conversation",
-		"conversation-dark",
-		"error",
-		errorDark,
-	},
-	"web-review": {
-		"pending",
-		"pending-dark",
-		"duplicate-context",
-		"duplicate-context-dark",
-		"all-clear",
-		"all-clear-dark",
-		"error",
-		errorDark,
-	},
-	"web-admin": {
-		"populated",
-		populatedDark,
-		"empty-contributors",
-		"empty-contributors-dark",
-		"empty-households",
-		"empty-households-dark",
-		"invitations",
-		"error",
-	},
-	"web-admin-invite-claim": {
-		"ready",
-		readyDark,
-		"claimed",
-		"pending-confirmation",
-		"validation",
-		"validation-dark",
-		"error",
-		errorDark,
-	},
-}
-
-var expectedApps = []string{
-	webShellApp,
-	"web-dashboard",
-	"web-timeline",
-	"web-capture",
-	"web-chat",
-	"web-review",
-	"web-admin",
-	"web-admin-invite-claim",
-}
-
-func expectedTheme(state string) string {
-	if strings.HasSuffix(state, "-dark") {
-		return "dark"
+// ValidateExpectedCoverage validates consumer-provided expected coverage
+// scenarios against the public manifest contract.
+func ValidateExpectedCoverage(scenarios []ExpectedScenario) error {
+	var problems []string
+	add := func(format string, args ...any) {
+		problems = append(problems, fmt.Sprintf(format, args...))
 	}
-	return "light"
-}
-
-func deviceScenarios(app, state string, outcomeForDevice func(string) string) []ExpectedScenario {
-	theme := expectedTheme(state)
-	scenarios := make([]ExpectedScenario, 0, len(expectedDevices))
-	for _, device := range expectedDevices {
-		scenarios = append(scenarios, ExpectedScenario{
-			Platform: PlatformWeb,
-			App:      app,
-			Device:   device,
-			State:    state,
-			Theme:    theme,
-			Outcome:  outcomeForDevice(device),
-		})
+	validateExpectedScenarios(scenarios, add)
+	if len(problems) == 0 {
+		return nil
 	}
-	return scenarios
+	return errors.New(strings.Join(problems, "; "))
 }
 
-func standardOutcome(string) string {
-	return ""
-}
-
-func mobileOverflowOutcome(device string) string {
-	if device == pixelSevenDevice {
-		return ""
+// ParseExpectedCoverage parses expected coverage scenarios from a JSON array
+// or an object with an "expected" array. Consumer repositories define their own
+// matrix; the report tooling carries no repository-specific scenarios.
+func ParseExpectedCoverage(data []byte) ([]ExpectedScenario, error) {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, errors.New("expected coverage config must contain scenarios")
 	}
-	return "not-applicable"
-}
-
-// DefaultWebExpectedCoverage returns the documented screenshot matrix for all
-// web apps and emulated devices. Mobile overflow captures are applicable only
-// to the Pixel 7 project; other devices record that limitation explicitly.
-func DefaultWebExpectedCoverage() []ExpectedScenario {
 	var scenarios []ExpectedScenario
-	for _, app := range expectedApps {
-		for _, state := range expectedAppStates[app] {
-			scenarios = append(scenarios, deviceScenarios(app, state, standardOutcome)...)
+	if err := json.Unmarshal(trimmed, &scenarios); err != nil {
+		var envelope struct {
+			Expected []ExpectedScenario `json:"expected"`
 		}
+		if err := json.Unmarshal(trimmed, &envelope); err != nil {
+			return nil, errors.New("expected coverage config must be a JSON array or object with an expected array")
+		}
+		if envelope.Expected == nil {
+			return nil, errors.New("expected coverage config must contain an expected array")
+		}
+		scenarios = envelope.Expected
 	}
-	for _, state := range []string{"mobile-overflow-open", "mobile-overflow-open-dark"} {
-		scenarios = append(
-			scenarios,
-			deviceScenarios(webShellApp, state, mobileOverflowOutcome)...,
-		)
+	if err := ValidateExpectedCoverage(scenarios); err != nil {
+		return nil, err
 	}
-	return scenarios
+	return scenarios, nil
+}
+
+// LoadExpectedCoverage reads a consumer-provided expected coverage config file.
+func LoadExpectedCoverage(path string) ([]ExpectedScenario, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read expected coverage %s: %w", path, err)
+	}
+	scenarios, err := ParseExpectedCoverage(data)
+	if err != nil {
+		return nil, fmt.Errorf("parse expected coverage %s: %w", path, err)
+	}
+	return scenarios, nil
 }

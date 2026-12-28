@@ -474,42 +474,24 @@ func TestManifestProvenanceMetadataValidation(t *testing.T) {
 	}
 }
 
-func TestDefaultWebExpectedCoverageAndValidation(t *testing.T) {
-	scenarios := DefaultWebExpectedCoverage()
-	if len(scenarios) == 0 {
-		t.Fatal("expected default coverage scenarios")
+func TestExpectedCoverageConsumerConfigAndValidation(t *testing.T) {
+	scenarios := []ExpectedScenario{
+		{
+			Platform: PlatformWeb,
+			App:      "consumer-app",
+			Device:   "desktop-chrome",
+			State:    "ready",
+			Theme:    "light",
+		},
+		{
+			Platform: PlatformMobile,
+			App:      "consumer-app",
+			Device:   "phone",
+			State:    "ready-dark",
+			Theme:    "dark",
+			Outcome:  "not-applicable",
+		},
 	}
-	seen := map[string]bool{}
-	for _, scenario := range scenarios {
-		key := scenario.Platform + "/" + scenario.App + "/" + scenario.Device + "/" + scenario.State + "/" + scenario.Theme
-		if seen[key] {
-			t.Fatalf("duplicate expected scenario %s", key)
-		}
-		seen[key] = true
-		if scenario.App == "web-shell" && scenario.State == "mobile-overflow-open" {
-			if scenario.Device == "pixel-7" && scenario.Outcome != "" {
-				t.Fatalf("pixel mobile overflow should be expected, got %+v", scenario)
-			}
-			if scenario.Device != "pixel-7" && scenario.Outcome != "not-applicable" {
-				t.Fatalf("non-pixel mobile overflow should be not-applicable, got %+v", scenario)
-			}
-		}
-	}
-	for _, app := range []string{
-		"web-shell", "web-dashboard", "web-timeline", "web-capture",
-		"web-chat", "web-review", "web-admin", "web-admin-invite-claim",
-	} {
-		foundDark := false
-		for _, scenario := range scenarios {
-			if scenario.App == app && scenario.Theme == "dark" {
-				foundDark = true
-			}
-		}
-		if !foundDark {
-			t.Errorf("%s missing dark expected scenario", app)
-		}
-	}
-
 	manifest := validManifest()
 	manifest.Expected = scenarios
 	if err := manifest.Validate(); err != nil {
@@ -580,13 +562,33 @@ func TestBuildWebReportIncludesOptionalProvenance(t *testing.T) {
 func TestBuildWebReportWritesExpectedCoverageSeparately(t *testing.T) {
 	root := t.TempDir()
 	current := filepath.Join(root, "current")
-	writePNG(t, filepath.Join(current, "web-shell", "desktop-chrome", "ready.png"), testWhite)
-	manifest, err := BuildWebReport(BuildOptions{Current: current, Output: filepath.Join(root, "report")})
+	writePNG(t, filepath.Join(current, "consumer-app", "desktop-chrome", "ready.png"), testWhite)
+	expected := []ExpectedScenario{
+		{
+			Platform: PlatformWeb,
+			App:      "consumer-app",
+			Device:   "desktop-chrome",
+			State:    "ready",
+			Theme:    "light",
+		},
+		{
+			Platform: PlatformWeb,
+			App:      "consumer-app",
+			Device:   "desktop-chrome",
+			State:    "missing",
+			Theme:    "light",
+		},
+	}
+	manifest, err := BuildWebReport(BuildOptions{
+		Current:  current,
+		Output:   filepath.Join(root, "report"),
+		Expected: expected,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(manifest.Expected) == 0 {
-		t.Fatal("expected coverage metadata missing")
+	if len(manifest.Expected) != len(expected) {
+		t.Fatalf("expected coverage metadata missing: %+v", manifest.Expected)
 	}
 	if manifest.Summary.Total != 1 || len(manifest.Entries) != 1 {
 		t.Fatalf("expected metadata must not manufacture entries: %+v %+v", manifest.Summary, manifest.Entries)
@@ -597,6 +599,29 @@ func TestBuildWebReportWritesExpectedCoverageSeparately(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), `"expected"`) {
 		t.Fatal("manifest JSON missing expected coverage")
+	}
+}
+
+func TestBuildWebReportHasNoImplicitExpectedCoverage(t *testing.T) {
+	root := t.TempDir()
+	current := filepath.Join(root, "current")
+	writePNG(t, filepath.Join(current, "consumer-app", "desktop-chrome", "ready.png"), testWhite)
+	manifest, err := BuildWebReport(BuildOptions{
+		Current: current,
+		Output:  filepath.Join(root, "report"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.Expected) != 0 {
+		t.Fatalf("expected no implicit repository-specific coverage: %+v", manifest.Expected)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "report", ManifestFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"expected"`) {
+		t.Fatalf("manifest JSON included implicit expected coverage: %s", raw)
 	}
 }
 
