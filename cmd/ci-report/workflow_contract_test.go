@@ -38,7 +38,7 @@ func rejectText(t *testing.T, name, content string, forbidden ...string) {
 func TestPublishingWorkflowContracts(t *testing.T) {
 	root := repoRoot(t)
 	reusable := readContractFile(t, root, ".github/workflows/reusable-publish.yml")
-	rejectText(t, "reusable-publish.yml", reusable, "publish_pages", "@latest", "actions/checkout")
+	rejectText(t, "reusable-publish.yml", reusable, "publish_pages", "@"+"latest", "actions/checkout")
 	requireText(t, "reusable-publish.yml", reusable,
 		"report_artifact_name",
 		"report_dir",
@@ -67,7 +67,7 @@ func TestPublishingWorkflowContracts(t *testing.T) {
 	)
 
 	action := readContractFile(t, root, ".github/actions/publish-report/action.yml")
-	rejectText(t, "publish-report action", action, "@latest", "publish_pages")
+	rejectText(t, "publish-report action", action, "@"+"latest", "publish_pages")
 	requireText(t, "publish-report action", action,
 		"cli-version",
 		"existing-site-dir",
@@ -81,7 +81,7 @@ func TestPublishingWorkflowContracts(t *testing.T) {
 	)
 
 	release := readContractFile(t, root, ".github/workflows/release.yml")
-	rejectText(t, "release.yml", release, "@latest")
+	rejectText(t, "release.yml", release, "@"+"latest")
 	requireText(t, "release.yml", release,
 		"scripts/package-viewer.sh",
 		"scripts/verify-release-assets.sh",
@@ -98,7 +98,7 @@ func TestPublishingWorkflowContracts(t *testing.T) {
 func TestConsumerExampleContracts(t *testing.T) {
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, "examples/consumer-repo/.github/workflows/ci-report.yml")
-	rejectText(t, "consumer example workflow", workflow, "@latest", "publish_pages")
+	rejectText(t, "consumer example workflow", workflow, "@"+"latest", "publish_pages")
 	requireText(t, "consumer example workflow", workflow,
 		"CI_REPORT_VERSION: v0.1.0",
 		"ci-report version",
