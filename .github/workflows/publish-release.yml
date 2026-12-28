@@ -7,9 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release tag: existing tag to republish, or new vX.Y.Z-<suffix> prerelease tag'
+        description: 'Exact release tag: existing release to recover/republish, or new vX.Y.Z-<suffix> prerelease tag'
         required: true
         type: string
+      release_id:
+        description: 'Optional immutable GitHub release ID (recommended for draft recovery; must match version)'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -27,233 +32,130 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Validate and resolve release target
+      - name: Checkout trusted release orchestration
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: orchestration
+          persist-credentials: false
+          fetch-depth: 1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27'
+          cache: false
+
+      - name: Resolve and validate release target
         id: target
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_VERSION: ${{ inputs.version }}
           CLIENT_TAG: ${{ github.event.client_payload.tag }}
+          CLIENT_RELEASE_ID: ${{ github.event.client_payload.release_id }}
           CLIENT_SHA: ${{ github.event.client_payload.sha }}
-          DISPATCH_SHA: ${{ github.sha }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_RELEASE_ID: ${{ inputs.release_id }}
         run: |
           set -euo pipefail
-
-          prerelease_re='^v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*$'
-          tag_re='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
-          repo="$GITHUB_REPOSITORY"
-
-          check_ci_success() {
-            local sha="$1"
-            local matches
-            matches="$(gh api --paginate "repos/${repo}/commits/${sha}/check-runs?per_page=100" \
-              --jq '.check_runs[] | select(.name == "ci-success" and .status == "completed" and .conclusion == "success") | .name')"
-            if [[ -z "$matches" ]]; then
-              echo "Commit ${sha} has no successful ci-success check run." >&2
-              exit 1
-            fi
-          }
-
-          resolve_tag_sha() {
-            local tag="$1"
-            local ref object_type object_sha
-            ref="$(gh api "repos/${repo}/git/ref/tags/${tag}")"
-            object_type="$(jq -r '.object.type' <<<"$ref")"
-            object_sha="$(jq -r '.object.sha' <<<"$ref")"
-            if [[ "$object_type" == "tag" ]]; then
-              gh api "repos/${repo}/git/tags/${object_sha}" --jq '.object.sha'
-            else
-              printf '%s\n' "$object_sha"
-            fi
-          }
-
-          release_json=""
-          if [[ "$EVENT_NAME" == "repository_dispatch" ]]; then
-            tag="${CLIENT_TAG}"
-            expected_sha="${CLIENT_SHA}"
-            if [[ ! "$tag" =~ $tag_re ]]; then
-              echo "Invalid release tag: ${tag}" >&2
-              exit 1
-            fi
-            if [[ ! "$expected_sha" =~ ^[0-9a-f]{40}$ ]]; then
-              echo "Invalid release commit: ${expected_sha}" >&2
-              exit 1
-            fi
-            if ! release_json="$(gh release view "$tag" --json tagName,isDraft,isPrerelease 2>/dev/null)"; then
-              echo "Draft release ${tag} was not found." >&2
-              exit 1
-            fi
-            sha="$(resolve_tag_sha "$tag")"
-            if [[ "$sha" != "$expected_sha" ]]; then
-              echo "Tag ${tag} points to ${sha}, expected ${expected_sha}." >&2
-              exit 1
-            fi
-            compare_status="$(gh api "repos/${repo}/compare/${sha}...main" --jq '.status')"
-            if [[ "$compare_status" != "ahead" && "$compare_status" != "identical" ]]; then
-              echo "Release ${tag} is not based on a commit on main." >&2
-              exit 1
-            fi
-            check_ci_success "$sha"
-            mode="stable"
-          elif [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            tag="${INPUT_VERSION}"
-            if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
-              echo "Manual releases must be dispatched from main (got ${GITHUB_REF})." >&2
-              exit 1
-            fi
-            if [[ ! "$tag" =~ $tag_re ]]; then
-              echo "Invalid release tag: ${tag}" >&2
-              exit 1
-            fi
-            sha=""
-            if tag_ref="$(gh api "repos/${repo}/git/ref/tags/${tag}" 2>/dev/null)"; then
-              object_type="$(jq -r '.object.type' <<<"$tag_ref")"
-              object_sha="$(jq -r '.object.sha' <<<"$tag_ref")"
-              if [[ "$object_type" == "tag" ]]; then
-                sha="$(gh api "repos/${repo}/git/tags/${object_sha}" --jq '.object.sha')"
-              else
-                sha="$object_sha"
-              fi
-              if ! release_json="$(gh release view "$tag" --json tagName,isDraft,isPrerelease 2>/dev/null)"; then
-                echo "Tag ${tag} exists but has no GitHub release to republish." >&2
-                exit 1
-              fi
-              mode="republish"
-            elif release_json="$(gh release view "$tag" --json tagName,isDraft,isPrerelease,targetCommitish 2>/dev/null)"; then
-              if [[ "$(jq -r 'if .isDraft then "true" else "false" end' <<<"$release_json")" != "true" ]]; then
-                echo "Release ${tag} is published but its tag is missing." >&2
-                exit 1
-              fi
-              target="$(jq -r '.targetCommitish // empty' <<<"$release_json")"
-              if [[ -z "$target" ]]; then
-                echo "Draft release ${tag} has no target commit." >&2
-                exit 1
-              fi
-              sha="$(gh api "repos/${repo}/commits/${target}" --jq '.sha')"
-              mode="republish"
-            else
-              if [[ ! "$tag" =~ $prerelease_re ]]; then
-                echo "New tags must be pre-releases such as v0.2.0-rc.1: ${tag}" >&2
-                exit 1
-              fi
-              sha="$DISPATCH_SHA"
-              mode="prerelease"
-            fi
-            if [[ "$mode" == "republish" ]]; then
-              compare_status="$(gh api "repos/${repo}/compare/${sha}...main" --jq '.status')"
-              if [[ "$compare_status" != "ahead" && "$compare_status" != "identical" ]]; then
-                echo "Release ${tag} is not based on a commit on main." >&2
-                exit 1
-              fi
-            fi
-            check_ci_success "$sha"
-          else
-            echo "Unsupported event: ${EVENT_NAME}" >&2
-            exit 1
-          fi
-
-          if [[ "$mode" == "prerelease" ]]; then
-            is_draft="true"
-            is_prerelease="true"
-          else
-            if [[ "$(jq -r '.tagName // empty' <<<"$release_json")" != "$tag" ]]; then
-              echo "Release metadata does not match tag ${tag}." >&2
-              exit 1
-            fi
-            is_draft="$(jq -r 'if .isDraft then "true" else "false" end' <<<"$release_json")"
-            is_prerelease="$(jq -r 'if .isPrerelease then "true" else "false" end' <<<"$release_json")"
-          fi
-          if [[ "$mode" == "stable" && "$is_draft" != "true" ]]; then
-            echo "Release ${tag} was not created as a draft." >&2
-            exit 1
-          fi
-
-          {
-            echo "mode=${mode}"
-            echo "tag=${tag}"
-            echo "sha=${sha}"
-            echo "draft=${is_draft}"
-            echo "prerelease=${is_prerelease}"
-          } >> "$GITHUB_OUTPUT"
+          cd "${GITHUB_WORKSPACE:?}/orchestration"
+          go run ./cmd/ci-release plan --outputs-file "${GITHUB_OUTPUT:?}"
 
       - name: Checkout release commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.target.outputs.sha }}
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.27'
-      - run: go build ./...
-      - run: go test ./...
+          path: source
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Verify checked out release commit
+        env:
+          TARGET_SHA: ${{ steps.target.outputs.sha }}
+        run: |
+          set -euo pipefail
+          actual="$(git -C source rev-parse HEAD)"
+          if [[ ! "$TARGET_SHA" =~ ^[0-9a-f]{40}$ || "$actual" != "$TARGET_SHA" ]]; then
+            echo "Checked out commit '${actual}' does not match resolved release commit '${TARGET_SHA}'." >&2
+            exit 1
+          fi
+          echo "Building release assets from verified commit ${actual}."
+
+      - name: Build Go release sources
+        working-directory: source
+        run: go build ./...
+
+      - name: Test Go release sources
+        working-directory: source
+        run: go test ./...
+
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10
+
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: 'pnpm'
-          cache-dependency-path: web/pnpm-lock.yaml
+          cache-dependency-path: source/web/pnpm-lock.yaml
+
       - name: Install web dependencies
-        working-directory: web
+        working-directory: source/web
         run: pnpm install --frozen-lockfile
+
       - name: Test web viewer
-        working-directory: web
+        working-directory: source/web
         run: pnpm test --watch=false
+
       - name: Build web viewer
-        working-directory: web
+        working-directory: source/web
         run: pnpm build
-      - name: Package versioned release assets
+
+      - name: Package and verify versioned release assets
         shell: bash
         env:
           RELEASE_TAG: ${{ steps.target.outputs.tag }}
+          TARGET_SHA: ${{ steps.target.outputs.sha }}
         run: |
           set -euo pipefail
-          platform="linux-amd64"
+          workspace="${GITHUB_WORKSPACE:?}"
+          actual="$(git -C "$workspace/source" rev-parse HEAD)"
+          if [[ "$actual" != "$TARGET_SHA" ]]; then
+            echo "Release source commit '${actual}' changed before packaging; expected '${TARGET_SHA}'." >&2
+            exit 1
+          fi
+          release_dir="$workspace/dist/release"
+          rm -rf "$release_dir"
+          mkdir -p "$release_dir"
           cli_stage="$(mktemp -d)"
           trap 'rm -rf "$cli_stage"' EXIT
-          go build -trimpath -ldflags "-s -w -X github.com/peterjokumsen/ci-reporting/internal/version.Version=${RELEASE_TAG}" -o "$cli_stage/ci-report" ./cmd/ci-report
+          (
+            cd "$workspace/source"
+            go build -trimpath \
+              -ldflags "-s -w -X github.com/peterjokumsen/ci-reporting/internal/version.Version=${RELEASE_TAG}" \
+              -o "$cli_stage/ci-report" ./cmd/ci-report
+          )
           installed_version="$("$cli_stage/ci-report" version)"
           if [[ "$installed_version" != "ci-report ${RELEASE_TAG}" ]]; then
             echo "Built CLI version '${installed_version}' does not match ${RELEASE_TAG}." >&2
             exit 1
           fi
-          ./scripts/package-viewer.sh "$RELEASE_TAG" web/dist/browser dist/release
-          cli_asset="ci-report-cli-${RELEASE_TAG}-${platform}.tar.gz"
-          tar -C "$cli_stage" -czf "dist/release/${cli_asset}" ci-report
+          "$workspace/orchestration/scripts/package-viewer.sh" \
+            "$RELEASE_TAG" "$workspace/source/web/dist/browser" "$release_dir"
+          cli_asset="ci-report-cli-${RELEASE_TAG}-linux-amd64.tar.gz"
+          tar -C "$cli_stage" -czf "$release_dir/${cli_asset}" ci-report
           (
-            cd dist/release
+            cd "$release_dir"
             sha256sum "$cli_asset" > "${cli_asset}.sha256"
           )
-          ./scripts/verify-release-assets.sh "$RELEASE_TAG" dist/release
-      - name: Create draft prerelease release
-        if: steps.target.outputs.mode == 'prerelease'
+          "$workspace/orchestration/scripts/verify-release-assets.sh" "$RELEASE_TAG" "$release_dir"
+
+      - name: Publish verified release assets
         env:
-          TAG: ${{ steps.target.outputs.tag }}
-          SHA: ${{ steps.target.outputs.sha }}
+          RELEASE_MODE: ${{ steps.target.outputs.mode }}
+          RELEASE_ID: ${{ steps.target.outputs.release_id }}
+          RELEASE_TAG: ${{ steps.target.outputs.tag }}
+          RELEASE_SHA: ${{ steps.target.outputs.sha }}
+          RELEASE_PRERELEASE: ${{ steps.target.outputs.prerelease }}
+          RELEASE_ASSETS_DIR: ${{ github.workspace }}/dist/release
         run: |
           set -euo pipefail
-          gh release create "$TAG" \
-            --target "$SHA" \
-            --title "$TAG" \
-            --draft \
-            --prerelease \
-            --generate-notes
-      - name: Upload and publish release assets
-        env:
-          TAG: ${{ steps.target.outputs.tag }}
-          DRAFT: ${{ steps.target.outputs.draft }}
-          PRERELEASE: ${{ steps.target.outputs.prerelease }}
-        run: |
-          set -euo pipefail
-          gh release upload "$TAG" \
-            dist/release/ci-report-viewer-*.tar.gz \
-            dist/release/ci-report-viewer-*.tar.gz.sha256 \
-            dist/release/ci-report-cli-*.tar.gz \
-            dist/release/ci-report-cli-*.tar.gz.sha256 \
-            --clobber
-          if [[ "$DRAFT" == "true" ]]; then
-            if [[ "$PRERELEASE" == "true" ]]; then
-              gh release edit "$TAG" --draft=false --prerelease=true
-            else
-              gh release edit "$TAG" --draft=false
-            fi
-          fi
+          cd "${GITHUB_WORKSPACE:?}/orchestration"
+          go run ./cmd/ci-release publish

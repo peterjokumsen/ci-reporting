@@ -3,6 +3,7 @@ package release
 import (
 	"bytes"
 	"context"
+	"os"
 	"strings"
 	"testing"
 )
@@ -26,6 +27,17 @@ func TestCLIValidationAndOutputHelpers(t *testing.T) {
 
 	if err := WriteGitHubOutputs("", Plan{Mode: ModeVerifyPublished}); err != nil {
 		t.Fatalf("empty output path should be a no-op: %v", err)
+	}
+	createOutputs := t.TempDir() + "/create-outputs"
+	if err := WriteGitHubOutputs(createOutputs, Plan{Mode: ModeCreatePrerelease, Tag: "v0.2.0-rc.1", SHA: testSHA, Prerelease: true, Draft: true}); err != nil {
+		t.Fatal(err)
+	}
+	createData, err := os.ReadFile(createOutputs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(createData), "release_id=\n") || !strings.Contains(string(createData), "mode=create-prerelease\n") {
+		t.Fatalf("unexpected create-prerelease outputs: %q", string(createData))
 	}
 	if err := WriteGitHubOutputs(t.TempDir(), Plan{Mode: ModeVerifyPublished}); err == nil {
 		t.Fatal("writing outputs to a directory should fail")

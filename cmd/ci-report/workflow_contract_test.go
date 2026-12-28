@@ -82,17 +82,28 @@ func TestPublishingWorkflowContracts(t *testing.T) {
 	)
 
 	release := readContractFile(t, root, ".github/workflows/publish-release.yml")
-	rejectText(t, "publish-release.yml", release, "@"+"latest")
+	rejectText(t, "publish-release.yml", release,
+		"@"+"latest",
+		"gh release view",
+		"gh release upload",
+		"gh release edit",
+		"--clobber",
+	)
 	requireText(t, "publish-release.yml", release,
 		"scripts/package-viewer.sh",
 		"scripts/verify-release-assets.sh",
 		"internal/version.Version",
-		"ci-report-cli-",
-		"ci-report-cli-*.tar.gz",
-		"ci-report-viewer-*.tar.gz",
-		"ci-report-viewer-*.tar.gz.sha256",
+		"ci-report-cli-${RELEASE_TAG}-linux-amd64.tar.gz",
 		"go test ./...",
 		"pnpm test --watch=false",
+		"cmd/ci-release plan",
+		"cmd/ci-release publish",
+		"path: orchestration",
+		"path: source",
+		"steps.target.outputs.sha",
+		"git -C source rev-parse HEAD",
+		"checks: read",
+		"release_id:",
 	)
 }
 
@@ -111,6 +122,11 @@ func TestReleaseAutomationContracts(t *testing.T) {
 		"dispatches",
 		"client_payload",
 		"publish-release",
+		"repos/${repo}/releases?per_page=100&page=${page}",
+		"repos/${repo}/git/ref/tags/${tag}",
+		"repos/${repo}/git/tags/${object_sha}",
+		`client_payload: {release_id: $release_id, tag: $tag, sha: $sha}`,
+		".draft == true and .prerelease == false",
 	)
 	rejectText(t, "release.yml", release,
 		"app-id:",
@@ -118,6 +134,7 @@ func TestReleaseAutomationContracts(t *testing.T) {
 		"workflow_dispatch:",
 		"softprops/action-gh-release",
 		"tags:\n      - 'v*'",
+		"release_created",
 	)
 
 	publish := readContractFile(t, root, ".github/workflows/publish-release.yml")
@@ -126,16 +143,17 @@ func TestReleaseAutomationContracts(t *testing.T) {
 		"repository_dispatch:",
 		"workflow_dispatch:",
 		"actions/checkout@",
-		"ci-success",
-		"gh release upload",
-		"gh release edit",
-		"--draft=false",
 		"steps.target.outputs.mode",
+		"steps.target.outputs.release_id",
+		"steps.target.outputs.prerelease",
+		"checks: read",
 	)
 	rejectText(t, "publish-release.yml", publish,
 		"workflow_run:",
 		"softprops/action-gh-release",
 		"tags:\n      - 'v*'",
+		"gh release view",
+		"release_created",
 	)
 
 	config := readContractFile(t, root, "release-please-config.json")
