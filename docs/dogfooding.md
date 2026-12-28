@@ -1,89 +1,74 @@
 # Dogfooding ci-reporting
 
-This repository is its own consumer of `ci-reporting`. Repository-specific
-data collection and hosting live in this repository's scripts, workflows and
-`cmd/ci-dogfood`; the generic `ci-report` CLI, report viewer and reusable
-publishing workflow only consume the public contracts documented in
-[`docs/workflows.md`](workflows.md) and [`web/README.md`](../web/README.md).
+This repository is its own consumer. Repository-specific collection, reporting
+and hosting live in its scripts, workflows and `cmd/ci-dogfood`; the generic
+`ci-report` CLI, viewer and reusable workflows consume only the public contracts
+documented in [workflows.md](workflows.md) and [web/README.md](../web/README.md).
 
 ## CI evidence
 
-The authoritative `ci` workflow emits machine-readable evidence alongside the
-existing required checks. The `ci-success` gate and its required jobs are
-unchanged.
+The authoritative `ci` workflow produces evidence alongside the required
+`ci-success` gate; it does not change required jobs or CI behavior.
 
 | Artifact | Produced by | Contents | Retention |
 |---|---|---|---|
 | `go-coverage` | `build` | `coverage.out` | 14 days |
 | `go-test-results` | `build` | `go-test.json` (`go test -json`) | 14 days |
 | `web-coverage` | `web` | `coverage-web.info` (LCOV) | 14 days |
-| `web-test-results` | `web` | `unit-test-results.json` (Vitest JSON reporter) | 14 days |
-| `e2e-results` | `e2e` | `e2e-results.json` (Playwright JSON reporter) | 14 days |
+| `web-test-results` | `web` | `unit-test-results.json` (Vitest JSON) | 14 days |
+| `e2e-results` | `e2e` | `e2e-results.json` (Playwright JSON) | 14 days |
 | `viewer-screenshots` | `e2e` | deterministic production viewer screenshots (baseline source) | 30 days |
 | `dogfood-config` | `build` | `.github/ci-report/expected-coverage.json` | 14 days |
-| `report-config` | `build` | rich generic reporting configuration (`internal/dogfood/config.json`) | 14 days |
-| `candidate-tools` | `build` | candidate `ci-report` CLI built from the tested commit | 14 days |
-| `candidate-viewer` | `web` | candidate production viewer built from the tested commit | 14 days |
+| `report-config` | `build` | generic reporting configuration (`internal/dogfood/config.json`) | 14 days |
+| `candidate-tools` | `build` | candidate `ci-report` CLI from the tested commit | 14 days |
+| `candidate-viewer` | `web` | candidate production viewer from the tested commit | 14 days |
 
-Evidence upload steps use `if: always()` so failed or partially completed runs
-keep whatever evidence was produced. When an artifact is missing, the report
-records that evidence as unavailable instead of inferring success or zero
-counts.
+Evidence uploads use `if: always()` so failed or partial runs retain available
+evidence; missing evidence is reported as unavailable rather than inferred.
 
 ## Dashboard producer
 
-`cmd/ci-dogfood dashboard` projects an evidence directory into
-`dashboard.json` conforming to the public dashboard contract. It reads:
-
-- `run.json`, `jobs.json`, `artifacts.json` and `checks.json` from the GitHub
-  Actions API (run/attempt ID, event, commit/PR, job durations and required gate
-  outcomes).
-- `context.json` for base-ref/base-SHA and lane provenance when available.
-- `go-test.json`, `web-test.json`, `e2e-results.json` for test totals.
-- `coverage.out` and `lcov.info` for coverage groups.
-- `sonar-gate.json`, `sonar-analyses.json` and (for PRs)
-  `sonar-pull-requests.json` from the public SonarCloud API for quality-gate
-  and analysis provenance. Sonar evidence is only accepted when the source
-  run's `sonar` job succeeded and the PR/analysis revision matches the source
-  commit; skipped/failed jobs or mismatched revisions are reported as
-  unavailable instead of borrowing another commit's result.
-- `manifest.json` and optional `visual-evidence.json` for visual evidence.
-
-Retries are represented by the source run attempt and current-attempt job
-records. Failed, skipped, cancelled and missing evidence is reported as such;
-Nx is explicitly marked `not-applicable` with null metrics because this
-repository does not use Nx.
+`cmd/ci-dogfood dashboard` projects an evidence directory into `dashboard.json`
+conforming to the public contract. It reads GitHub Actions API evidence
+(`run.json`, `jobs.json`, `artifacts.json`, `checks.json`, `context.json`), test
+results (`go-test.json`, `web-test.json`, `e2e-results.json`), coverage
+(`coverage.out`, `lcov.info`), SonarCloud evidence (`sonar-gate.json`,
+`sonar-analyses.json`, and `sonar-pull-requests.json` for PRs), plus
+`manifest.json` and optional `visual-evidence.json`. Sonar evidence is accepted
+only when the source `sonar` job succeeded and the PR/analysis revision matches
+the source commit; skipped/failed jobs or mismatched revisions are recorded as
+unavailable. Retries use the source run attempt. Nx is explicitly
+`not-applicable` with null metrics because this repository does not use Nx.
 
 ## Viewer screenshots and visual reporting
 
 The `e2e` job renders the production viewer with deterministic fixture data and
-captures the report viewer itself on desktop (`desktop-1280`) and mobile
-(`mobile-390`) viewports in light and dark themes. States cover the dashboard
-overview, screenshot coverage matrix and comparison viewer. Captures use a
-fixed locale/timezone, device scale factor 1, reduced motion, disabled
-animations/transitions and the committed expected matrix in
-`.github/ci-report/expected-coverage.json`.
+captures desktop (`desktop-1280`) and mobile (`mobile-390`) viewports in light
+and dark themes for the dashboard overview, coverage matrix and comparison
+viewer. It also verifies responsive desktop/mobile gallery and Changes layouts,
+comparison viewer behaviours, loading/error states, section deep links/history,
+capability-aware sections, metadata readability and shared theme persistence.
+Captures use fixed locale/timezone, scale factor 1, reduced motion and disabled
+animations/transitions against `.github/ci-report/expected-coverage.json`. The
+UX behaviors covered here are merged on `main` for the upcoming `v0.4.0`
+release; the published `v0.3.0` viewer predates them. See
+[`e2e/README.md`](../e2e/README.md), [`web/README.md`](../web/README.md) and
+[UX/UI evidence](ux-evidence/README.md).
 
-Do not commit baseline screenshots. The consumer workflow selects a baseline
-from the latest successful trusted `main` run of `ci.yml` using
+Baseline screenshots are not committed. The consumer workflow selects a
+baseline from the latest successful trusted `main` `ci.yml` run with
 `ci-report baseline --artifact-name viewer-screenshots --branch main
---exclude-run-id <current run>`, then compares with `ci-report compare` and
-passes the resulting metadata, results and diff assets to `ci-report build`.
-Missing, expired, failed or empty baseline artifacts are recorded honestly as
-awaiting/unavailable rather than silently falling back to source or a fake
-baseline. The server-side view of the viewer remains the production build.
+--exclude-run-id <current-run>`, then compares with `ci-report compare` and
+passes metadata/results/diff assets to `ci-report build`. Missing, expired,
+failed or empty baselines are recorded honestly; the server-side view remains
+the production build.
 
-`ci-report baseline` invokes the GitHub CLI (`gh`) to list completed runs and
-artifacts. Workflow steps that run baseline selection must receive
-`GH_TOKEN: ${{ github.token }}` (jobs already need `actions: read`), and local
-runs need an authenticated `gh` or `GH_TOKEN`/`GITHUB_TOKEN`. Without working
-auth/API access the selector returns `unavailable` with reason
-`baseline-query-failed`; that is a query failure, not a first run. A genuine
-first run with no prior trusted `main` baseline returns `awaiting-baseline`
-with reason `no-prior-baseline`. Baseline selection is excluded from comparing
-the current run against itself via `--exclude-run-id`.
-
-To capture locally:
+`ci-report baseline` invokes `gh`. Workflows must provide `GH_TOKEN` (jobs need
+`actions: read`); local runs need authenticated `gh` or
+`GH_TOKEN`/`GITHUB_TOKEN`. Without auth/API access it returns `unavailable` with
+reason `baseline-query-failed`, not a first-run `awaiting-baseline`; a genuine
+first run returns `awaiting-baseline`/`no-prior-baseline`. `--exclude-run-id`
+prevents self-comparison.
 
 ```sh
 cd e2e
@@ -93,63 +78,59 @@ pnpm test
 # screenshots are written to ../dist/.playwright/screenshots
 ```
 
-## Source and released consumer lanes
+## Consumer lanes
 
-Two isolated downstream workflows consume the authoritative `ci` run without
-changing `ci-success`, the release workflow or release eligibility:
+Downstream workflows consume `ci` runs without changing `ci-success`, release
+eligibility or release automation.
 
 ### Source lane (`dogfood-report.yml`)
 
-- Triggered by `workflow_run` for `ci` completion (all conclusions) and by
-  `workflow_dispatch` for an explicit run ID.
-- Resolves run ID, attempt, event, commit, PR and base context, then downloads
-  existing CI evidence/artifacts from that run via `scripts/fetch-ci-artifacts.sh`.
-  Failed/skipped jobs and missing artifacts are recorded honestly rather than
-  blocking report generation.
-- Uses the candidate CLI (`candidate-tools` artifact) and candidate production
-  viewer (`candidate-viewer` artifact) built by CI from the same tested commit.
-- Selects a trusted `main` screenshot baseline with `ci-report baseline`,
-  compares with the candidate CLI, builds visual metadata with `ci-dogfood`,
-  builds the report with `ci-report build`, generates `dashboard.json` with
+- Runs on `workflow_run` completion of `ci` (all conclusions) and manual
+  `workflow_dispatch` with an explicit run ID.
+- Resolves run/attempt/event/commit/PR/base context and downloads existing CI
+  artifacts through `scripts/fetch-ci-artifacts.sh`; missing/failed evidence is
+  recorded honestly.
+- Uses candidate CLI (`candidate-tools`) and production viewer
+  (`candidate-viewer`) built by CI from the tested commit, selects a trusted
+  `main` baseline with `ci-report baseline`, compares with `ci-report compare`,
+  builds visual metadata with `ci-dogfood visual`, builds the report with
+  `ci-report build`, generates `dashboard.json` with
   `ci-dogfood dashboard --lane source`, and assembles the site with the
   candidate CLI.
-- PR reports are artifact-only (`ci-report-source-pr-<n>` /
-  `ci-report-source-site-pr-<n>`, 7-day retention) with read-only permissions,
-  no secrets and no Pages credentials. Main reports are uploaded as
-  `ci-report-source-report` / `ci-report-source-site` (14-day retention) for
-  trusted publishing; `dashboard.json` is also uploaded separately.
-- Appends a concise Actions summary with source run, attempt, commit, visual
-  evidence state, artifact names and run artifact links.
+- PR reports are artifact-only (`ci-report-source-pr-<n>` / site plus dashboard
+  artifacts, 7-day retention, read-only permissions, no secrets/Pages
+  credentials). Main reports upload `ci-report-source-report` /
+  `ci-report-source-site` (14-day retention) and `dashboard.json` for trusted
+  publishing.
+- Appends an Actions summary with source run, attempt, commit, visual state,
+  artifact names and links.
 
 ### Released lane (`dogfood-released.yml`)
 
-- Runs only for successful trusted `main` CI runs (manual dispatch is also
-  restricted to `main`).
-- Pins one exact release tag in `CI_REPORT_VERSION` (`v0.1.0`) and uses that
-  same exact tag for the checksum-verified CLI, viewer and reusable publishing
-  workflow reference. There is no fallback to candidate source, floating latest
-  or partial assets.
-- Verifies release availability through the GitHub API, failing closed into an
-  explicit blocked summary when the release is missing, draft, published but
-  incomplete or otherwise unusable. Release recovery (#55) is therefore never
-  bypassed silently.
-- Downloads the four release assets, verifies SHA-256 checksums and archive
-  contents/versions with `scripts/verify-release-assets.sh`, extracts the
-  released CLI/viewer, builds the report with those exact released assets and
-  assembles the site via
-  `reusable-publish.yml@v0.1.0` / `ci_report_version: v0.1.0`.
-- Uploads clearly distinguishable artifacts
-  (`ci-report-released-<tag>-report` and `ci-report-released-<tag>-site`) and
-  never deploys to Pages. It is isolated from source report failures, release
-  automation and release writes.
+- Runs only for successful trusted `main` CI runs (manual dispatch also limited
+  to `main`).
+- Pins `CI_REPORT_VERSION` (`v0.1.0`) and uses the same exact tag for verified
+  CLI/viewer assets and `reusable-publish.yml@v0.1.0` /
+  `ci_report_version: v0.1.0`. There is no fallback to candidate source,
+  floating latest or partial assets.
+- Checks release availability and fails closed into an explicit blocked summary
+  if the release is missing, draft, incomplete or unusable; release recovery is
+  never bypassed silently.
+- Verifies assets with `scripts/verify-release-assets.sh`, builds the report
+  with released tools using `scripts/fetch-ci-artifacts.sh` and dogfood helpers,
+  and assembles via `reusable-publish.yml@v0.1.0`.
+- Uploads `ci-report-released-<tag>-report` and `...-site` (14-day report
+  retention; publish workflow uses its default artifact retention) and never
+  deploys to Pages. It is isolated from source report failures, release
+  automation and writes.
 
 ### Minimal lane (`dogfood-minimal.yml`)
 
-`dogfood-minimal.yml` is the zero-script consumer proof for the public
-`reusable-report.yml` interface. It runs on every completed `ci` workflow run
-(including failed and cancelled runs) and via manual `workflow_dispatch` with an
-explicit run ID/attempt. Its only job grants read permissions and calls the
-same-revision local reusable workflow:
+`dogfood-minimal.yml` is the zero-script proof for the public
+`reusable-report.yml` interface. It runs on every completed `ci` run and via
+manual `workflow_dispatch` with explicit run ID/attempt, calling the
+same-revision local workflow with no checkout, scripts, dogfood helpers,
+custom evidence, dashboard JSON or manual run resolution:
 
 ```yaml
 report-minimal:
@@ -162,106 +143,94 @@ report-minimal:
     pre_release_tooling_run_id: auto
 ```
 
-It has no checkout, scripts, dogfood helpers, custom evidence artifacts,
-dashboard JSON or manual run resolution. Basic mode uses the generic run,
-attempt, jobs, durations, links and run-conclusion gate evidence; it does not
-enable test/coverage/Sonar/screenshot adapters. Because `reusable-report.yml`
-is not yet present in a published release, this lane uses same-revision local
-workflow orchestration and explicitly trusted pre-release candidate tooling
-resolved from the latest successful trusted-branch `push` CI run (validated
-same-repository, non-fork provenance). It never executes candidate binaries
-from PR or fork source runs, so PR/fork reports remain safe. That is pre-release
-validation only and is clearly distinct from a real pinned-release consumer smoke test; it does not claim a released workflow was tested. Its report and
-site artifacts use the default `ci-report-report` and `ci-report-site` names
-with bounded retention.
+Basic mode uses run/attempt/job/duration/link/run-conclusion gate evidence
+without test/coverage/Sonar/screenshot adapters. The checked-in lane currently
+uses same-revision orchestration and explicitly trusted pre-release candidate
+tooling resolved from the latest successful trusted-branch `push` CI run
+(same-repository, non-fork provenance); it never executes candidate binaries
+from PR/fork runs. This is pre-release candidate tooling validation, distinct
+from a pinned-release consumer smoke test. It uses default
+`ci-report-report`/`ci-report-site` artifact names with bounded retention and is
+non-blocking for `ci-success` and release eligibility.
 
 ### Rich opt-in lane (`dogfood-rich.yml`)
 
-`dogfood-rich.yml` is a manual-dispatch-only lane that exercises progressive
-enhancements through the public reusable workflow and a source-run config
-artifact (`report-config`). It resolves pre-release candidate tooling from the
-latest trusted-branch CI run, never from the source PR run. The config enables the existing Go/Vitest/
-Playwright test adapters, Go/LCOV coverage adapters, SonarCloud evidence,
-viewer screenshot artifact and baseline selection/comparison, plus the standard
-dashboard links/extension behavior. It uses custom artifact names
-`ci-report-rich-report` and `ci-report-rich-site`. It is never triggered
-automatically, so existing source/released lanes and CI execution cost remain
-unchanged.
+`dogfood-rich.yml` is manual-dispatch only and exercises progressive features
+through `reusable-report.yml` and source-run `report-config` artifact. It
+resolves trusted pre-release candidate tooling from the latest trusted-branch CI
+run, never from the source PR run, and enables Go/Vitest/Playwright adapters,
+Go/LCOV coverage, SonarCloud evidence, viewer screenshot baseline/comparison and
+standard links/extensions. It uses `ci-report-rich-report` and
+`ci-report-rich-site`; it is never triggered automatically, preserving existing
+lanes and cost.
 
 ### Post-release live validation requirement
 
-The minimal lane validates basic mode offline and on real source evidence via
-local workflow orchestration and candidate tooling. A live pinned-release
-consumer smoke test for `reusable-report.yml` is a post-release validation
-requirement that needs a subsequent human-merged release publishing the
-workflow and matching CLI/viewer assets; `v0.2.0` predates the workflow and
-`v0.3.0` is the next exact target tag. Once that release exists, update a live
-consumer lane to reference `reusable-report.yml@<exact-tag>` with no
-`pre_release_tooling_run_id` and verify the derived exact tag from `refs/tags/`,
-checksum-verified assets, generated report and native artifact outputs. Do not
-treat the pre-release candidate lane as released consumer evidence.
+`v0.3.0` is published with matching CLI/viewer assets and includes
+`reusable-report.yml`; a pinned-release consumer run using
+`reusable-report.yml@v0.3.0` verified the released assets and completed report
+generation. `v0.1.0`/`v0.2.0` predate the workflow. `v0.4.0` is upcoming and
+not yet published. The checked-in minimal/rich lanes remain pre-release
+candidate lanes until switched to an exact published tag; that switch and
+verification is the post-release live validation requirement for future
+releases. When validating a pinned upgrade, use the
+exact tag with no `pre_release_tooling_run_id`, verify derived tag, checksums and
+native artifact outputs, and do not treat pre-release candidate runs as released
+consumer evidence. Never present an unpublished release as consumable.
 
 ## Trusted GitHub Pages publishing
 
-The repository owns its Pages deployment job (`publish-pages` in
-`dogfood-report.yml`) separately from the reusable `reusable-publish.yml`
-assembly workflow. The reusable workflow still has no deployment inputs or
-hosting permissions.
+`publish-pages` lives in `dogfood-report.yml` separately from reusable workflow
+assembly. Reusable workflows still have no deployment inputs or hosting
+permissions.
 
-### Repository setup (owner-visible settings)
+### Repository setup and live locations
 
-Confirmed before publication (the workflow does not mutate repository settings):
+Confirmed owner-visible settings (workflows do not mutate repository settings):
+public repository visibility; Pages enabled with **Source: GitHub Actions**
+(`build_type: workflow`), public visibility and HTTPS enforced; `github-pages`
+environment exists with allowed branch policy for `main` (owner may need to
+allow/approve the environment). No extra services, paid infrastructure,
+deployment secrets or custom domains are required.
 
-- Repository visibility is public and Pages is enabled with **Source: GitHub
-  Actions** (`build_type: workflow`), public visibility and HTTPS enforced.
-- The `github-pages` environment exists with an allowed-branch policy; the
-  owner must allow deployments from `main` (and approve/allow the environment
-  if protection rules require it).
-- No additional services, paid infrastructure, deployment secrets or custom
-  domains are required.
-
-Expected public locations once the workflow runs on `main`:
-`https://peterjokumsen.github.io/ci-reporting/` (root snapshot index) and
+Published locations: `https://peterjokumsen.github.io/ci-reporting/` (root
+snapshot index with repository identity and report cards) and
 `https://peterjokumsen.github.io/ci-reporting/nightly/` (latest trusted report).
-The workflow appends these actual URLs to the trusted Pages CI summary after a
-successful deployment; live deployment is a post-merge owner-visible action and
-is not assumed to have happened merely because the workflow exists.
+The job appends actual URLs to the trusted Pages CI summary after successful
+deployment. Viewer sections use URL-backed navigation, summary/coverage meters,
+capability-aware sections, readable metadata disclosures and responsive
+gallery/comparison layouts (merged on `main` for upcoming `v0.4.0`); see
+[web/README.md](../web/README.md).
 
 ### Publication rules and provenance
 
-- `publish-pages` runs only when the source CI run is a trusted `main` run with
-  conclusion `success`, the candidate source report was built, and the trigger
-  is not a PR (manual dispatch is restricted to `main`). A failed or cancelled
-  main CI run still produces artifact-only source reports and never deploys.
+- `publish-pages` runs only when the source CI run is a trusted `main` CI push
+  run with conclusion `success`, the candidate source report was built, and the
+  trigger is not a PR (manual dispatch limited to `main`). A scheduled trigger
+  resolves the latest successful `main` CI run rather than rerunning CI; the
+  trigger event is recorded separately. Failed/cancelled main runs stay
+  artifact-only and never deploy.
 - The job has explicit `pages: write` and `id-token: write` permissions plus
   `environment: github-pages`; other source/PR jobs remain read-only without
   deployment credentials or secrets.
 - `concurrency: { group: ci-report-pages-publish, cancel-in-progress: false }`
-  serializes snapshot restore, assembly, snapshot upload and Pages deployment so
-  concurrent runs cannot lose updates.
-- The published path is the existing supported `kind: nightly`. Provenance is
-  explicit in the dashboard and CI summary: the snapshot comes from the trusted
-  `main` CI push run (a scheduled trigger resolves the latest successful `main`
-  CI run rather than rerunning full CI), and the report trigger event is
-  recorded separately. It is not a PR or fork report.
-- PR reports (`ci-report-source-pr-<n>` and its assembled artifact-only site)
-  are never restored into the Pages snapshot and have no deployment job. The
-  Pages job rejects any restored or assembled snapshot that contains a `pr/`
-  directory or symbolic links.
-- The trusted Pages job never checks out an event/PR ref; it uses the default
-  branch tooling checkout and downloads the candidate CLI artifact produced by
-  the trusted CI run for assembly.
-- The durable `ci-report-pages-snapshot` artifact is uploaded only by the
-  trusted Pages job with explicit 14-day retention. Restore resolves only
-  successful `main` runs of `dogfood-report.yml` on `push`, `schedule` or
-  `workflow_dispatch` (bounded to recent pages), ignores the current run and PR
-  runs, skips expired artifacts and searches recent history for a non-expired
-  trusted snapshot. Missing or expired snapshots assemble from an empty site
-  snapshot cleanly. Any API failure, unexpected snapshot shape or deployment
-  error fails closed rather than silently overwriting or restoring untrusted
-  data.
+  serializes snapshot restore, assembly, upload and deployment.
+- The published snapshot uses supported `kind: nightly`; provenance records the
+  trusted `main` CI push run and separate trigger event—never PR/fork content.
+- PR reports (`ci-report-source-pr-<n>` and artifact-only site) are never
+  restored into the Pages snapshot and have no deployment job. The Pages job
+  rejects any snapshot containing `pr/` or symbolic links.
+- The trusted Pages job never checks out an event/PR ref; it uses default-branch
+  tooling and the candidate CLI artifact from the trusted CI run for assembly.
+- The durable `ci-report-pages-snapshot` artifact is uploaded only by this job
+  with 14-day retention. Restore resolves only successful `main` runs of
+  `dogfood-report.yml` on `push`, `schedule` or `workflow_dispatch` (bounded to
+  recent pages), ignoring the current/PR runs, skipping expired snapshots and
+  searching recent history for a non-expired trusted snapshot. Missing or
+  expired snapshots assemble cleanly from an empty site; API failures,
+  unexpected snapshot shape or deployment errors fail closed.
 
-### Bounded retention summary
+### Bounded retention
 
 | Artifact | Retention | Notes |
 |---|---|---|
@@ -270,57 +239,53 @@ is not assumed to have happened merely because the workflow exists.
 | Main source report/site/dashboard artifacts | 14 days | source lane |
 | `ci-report-pages-snapshot` | 14 days | trusted Pages job only |
 | Released report artifact | 14 days | released lane; artifact-only |
-| Released site artifact from pinned `reusable-publish.yml@v0.1.0` | GitHub default retention | pinned generic workflow upload (no Pages deployment) |
-| Published site snapshots | current `nightly/` replaced; `max_prs: 5` in assembly | PR reports not hosted on Pages |
+| Released site artifact from pinned reusable-publish workflow | GitHub default retention | workflow upload without Pages deployment |
+| Published snapshots | current `nightly/` replaced; `max_prs: 5` in assembly | PR reports not hosted on Pages |
 
 ### Failure handling and rollback
 
-- Failed/missing upstream CI jobs produce a truthful dashboard/report artifact
-  where feasible; missing/cancelled evidence is reported as incomplete and
-  never fabricated as success or zero counts.
-- Baseline missing/expired/failed states are reported honestly and do not cause
-  a silent fallback to source or an old untrusted run.
-- If the previous Pages snapshot is expired or missing, a fresh `nightly/`
-  snapshot is assembled and deployed without restoring anything.
-- To redeploy an earlier trusted source run from `main` (within CI/artifact
-  retention), manually dispatch `dogfood-report.yml` from `main` with that
-  `run_id`, e.g.
+- Failed/missing upstream jobs produce a truthful dashboard/report where
+  feasible; missing/cancelled evidence is reported as incomplete, never
+  fabricated as success or zero counts.
+- Missing/expired/failed baselines are reported honestly with no silent
+  fallback to old or untrusted runs.
+- Missing/expired previous Pages snapshots assemble a fresh `nightly/` snapshot
+  without restoring.
+- To redeploy an earlier trusted `main` source run within retention, manually
+  dispatch from `main`:
   `gh workflow run dogfood-report.yml --ref main -f run_id=<run-id>`. The job
-  revalidates trusted provenance, rebuilds the report from that run's available
-  artifacts and restores the latest trusted Pages snapshot before deploying.
-- Rollback beyond retained snapshots/artifacts requires re-running trusted CI
-  for the desired commit; PR-controlled snapshots are never accepted as a
-  rollback source.
+  revalidates trusted provenance, rebuilds from available artifacts and restores
+  the latest trusted Pages snapshot before deploying.
+- Rollback beyond retained snapshots requires rerunning trusted CI for the
+  desired commit; PR-controlled snapshots are never accepted as rollback
+  sources.
 
 ### Version upgrades
 
-- Source lane: candidate CLI/viewer always come from the tested commit's CI
-  artifacts; no release pin is involved and release recovery cannot block it.
+- Source lane uses candidate CLI/viewer from the tested CI commit; release
+  recovery cannot block it.
 - Released lane: update `CI_REPORT_VERSION`, the
   `reusable-publish.yml@<tag>` reference and `ci_report_version` together in
-  `dogfood-released.yml`, then run the workflow contract tests. Never use
-  `latest`; a missing/draft/incomplete release is reported as blocked.
-- Minimal/rich lanes: `reusable-report.yml` derives its exact release version
-  from the pinned workflow reference when released, so consumers do not repeat
-  the version in caller inputs; an explicit `ci_report_version` must match the
-  workflow tag. `dogfood-minimal.yml` and `dogfood-rich.yml` are local
-  pre-release validation lanes until replaced with an exact pinned release
-  reference after a release containing the workflow is published. Never use a
-  floating branch or `latest` reference in consumer examples.
-- Generic workflow/CLI compatibility rules remain in
-  [`docs/release.md`](release.md).
+  `dogfood-released.yml`, then run workflow contract tests. Never use `latest`;
+  missing/draft/incomplete releases are reported blocked.
+- Minimal/rich lanes currently use local same-revision pre-release candidate
+  tooling; once updated to pinned release references, `reusable-report.yml`
+  derives the exact tag so callers do not duplicate version inputs. Never use a
+  floating branch or `latest`. Generic compatibility rules are in
+  [release.md](release.md).
 
-Local reproduction (requires a directory containing the evidence files):
+## Local reproduction
+
+Requires an evidence directory containing the fetched evidence files:
 
 ```sh
 go run ./cmd/ci-dogfood dashboard \
-  --evidence dist/dogfood/evidence \
+  --evidence evidence \
   --repository peterjokumsen/ci-reporting \
   --output dist/dogfood/dashboard.json
 ```
 
-Full local report flow (using evidence/artifacts fetched by
-`scripts/fetch-ci-artifacts.sh` and screenshots from the E2E run):
+Full local report flow with fetched evidence and E2E screenshots:
 
 ```sh
 go build -o dist/tools/ci-dogfood ./cmd/ci-dogfood
@@ -351,15 +316,17 @@ dist/candidate/ci-report assemble --report dist/report --output dist/site --kind
 - PR runs are read-only, artifact-only and have no deployment secrets or write
   credentials. No workflow uses `pull_request_target` to execute PR code.
 - Reported data is an allowlisted structured projection (counts, statuses,
-  timings, public run/report links), not raw logs or credentials. Screenshots
-  show the deterministic public viewer fixture, not private application data.
-- Trusted tooling is checked out from the default branch; the source report job
-  does not check out or execute the PR source tree. Candidate CLI/viewer
-  artifacts are produced by the authoritative CI run and executed only in the
-  read-only report job; the Pages job runs only for trusted `main`/scheduled
-  successful reports from a trusted resolved `main` commit.
-- Pages hosting and GitHub Actions standard runners are existing free-tier
-  GitHub capabilities; no paid infrastructure, additional cloud service or
-  deployment secrets are introduced. Downstream report workflows reuse existing
-  CI evidence instead of rerunning full CI, and are non-blocking for
+  timings, public links), not raw logs or credentials. Screenshots show the
+  deterministic public viewer fixture, not private application data.
+- Trusted tooling checks out default-branch code; the source report job does not
+  checkout or execute PR source. Candidate CLI/viewer artifacts are built by the
+  authoritative CI run and executed only in read-only reporting; Pages runs
+  only for trusted `main`/scheduled successful reports from a trusted resolved
+  `main` commit.
+- Pages hosting and GitHub Actions standard runners use existing GitHub
+  capabilities; no new paid infrastructure, cloud service, deployment secrets or
+  other services are introduced. R0 means no new paid infrastructure or
+  services—existing GitHub Actions runner minutes, artifact/storage quotas and
+  consumer hosting remain subject to consumer plan quotas. Downstream workflows
+  reuse existing CI evidence, do not rerun full CI and are non-blocking for
   `ci-success` and release eligibility.
