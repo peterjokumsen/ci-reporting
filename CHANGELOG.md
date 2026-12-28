@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.2.0](https://github.com/peterjokumsen/ci-reporting/compare/v0.1.0...v0.2.0) (2026-12-28)
+
+
+### Features
+
+* **dogfood:** capture viewer screenshots and visual metadata ([#62](https://github.com/peterjokumsen/ci-reporting/issues/62)) ([e98274d](https://github.com/peterjokumsen/ci-reporting/commit/e98274d40b28aaf4b3093c1b343b368f83e8cbf7))
+* **dogfood:** produce dashboard from real CI evidence ([#61](https://github.com/peterjokumsen/ci-reporting/issues/61)) ([3a67438](https://github.com/peterjokumsen/ci-reporting/commit/3a67438fad98a477a15f0fdbfa2908b280fef5bd))
+* **dogfood:** publish trusted Pages snapshots with bounded retention ([#64](https://github.com/peterjokumsen/ci-reporting/issues/64)) ([6fadf64](https://github.com/peterjokumsen/ci-reporting/commit/6fadf642acf687d9b98d904b5f87a53ee8f8622e))
+* **dogfood:** report from candidate source and released consumer lanes ([#63](https://github.com/peterjokumsen/ci-reporting/issues/63)) ([262d229](https://github.com/peterjokumsen/ci-reporting/commit/262d2294d2da5e7e7f0e09ad274ec742c7f0835e))
+* **release:** add resumable release lifecycle engine ([#56](https://github.com/peterjokumsen/ci-reporting/issues/56)) ([65ccf2d](https://github.com/peterjokumsen/ci-reporting/commit/65ccf2d57616ba17b3bbd61aef13a1e943d21288))
+
+
+### Bug Fixes
+
+* **dogfood:** pass GitHub token to baseline selection ([#66](https://github.com/peterjokumsen/ci-reporting/issues/66)) ([8a83f0a](https://github.com/peterjokumsen/ci-reporting/commit/8a83f0a6306df1f572bd278672e397930f6b7e7c))
+* **release:** harden release workflow orchestration and recovery ([#57](https://github.com/peterjokumsen/ci-reporting/issues/57)) ([33f5bb5](https://github.com/peterjokumsen/ci-reporting/commit/33f5bb5165cbd2cd0fe017c39bd233786ded717c))
+
 ## 0.1.0 (2026-12-28)
 
 
