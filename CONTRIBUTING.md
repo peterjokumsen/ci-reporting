@@ -1,33 +1,63 @@
 # Contributing to ci-reporting
 
-All changes must go through a pull request. Direct pushes to `main` are not allowed.
+Shared contributor and maintainer guidance. AI-agent-specific requirements are
+in [AGENTS.md](AGENTS.md), which builds on this file.
 
-## Branch protection (configure in GitHub settings)
+## Repository overview
 
-Apply the following to the `main` branch (Settings → Branches → Branch protection
-rules, or Rulesets):
+- Go CLI (`cmd/ci-report`, `cmd/ci-dogfood`, `internal/...`) built with Go 1.27.
+- Angular report viewer in `web/` (Angular 22, pnpm 10, Vitest via
+  `@angular/build:unit-test`).
+- Reusable GitHub Actions workflows in `.github/workflows`, composite action in
+  `.github/actions`, and consumer example in `examples/consumer-repo`.
+- Playwright browser end-to-end test in `e2e/`; release packaging/verification
+  scripts in `scripts/`.
+- Documentation lives in `README.md`, `docs/`, `web/README.md` and
+  `examples/consumer-repo/README.md`.
 
-- **Require a pull request before merging**
-  - Require approvals: 0 (solo dev; CI is the gate)
-  - Dismiss stale reviews on new commits (if approvals are ever enabled)
-- **Require status checks to pass before merging**
-  - Required check: `ci-success` (aggregate job in `.github/workflows/ci.yml`)
-    covering `build`, `go-format`, `web`, `sonar` and `e2e`
-  - SonarCloud quality gate must pass; do not bypass security checks,
-    coverage, or branch protection
-- **Require linear history** (squash or rebase merges only)
-- **Block force pushes**
-- **Block branch deletion**
-- **Restrict who can push to matching branches** (only maintainers via PR)
+## Pull requests and branch protection
 
-## Workflow
+All changes go through a pull request. Direct pushes to `main` are not allowed.
 
-1. Create a branch from latest `origin/main`: `<type>/<issue-number>-<slug>`
-   (e.g. `feat/42-oauth-login`).
-2. Open a PR using the provided template; link the issue (`Refs #N`; only the
-   final PR completing the issue uses `Closes #N`).
-3. Ensure CI (`ci-success`), SonarCloud quality gate and E2E pass and a code
-   owner approves.
+Apply these protections to `main` (Settings → Branches → Branch protection rules
+or Rulesets):
+
+- **Require a pull request before merging** — approvals: 0 (solo dev; CI is the
+  gate); dismiss stale reviews if approvals are ever enabled.
+- **Require status checks**: `ci-success` (aggregate job in
+  `.github/workflows/ci.yml` covering `build`, `go-format`, `web`, `sonar` and
+  `e2e`) and the SonarCloud quality gate. Do not bypass security checks,
+  coverage or branch protection.
+- **Require linear history** (squash or rebase merges only), **block force
+  pushes**, **block branch deletion**, and restrict pushes to maintainers via PR.
+
+### Conventions
+
+- Branch names: `<type>/<issue-number>-<slug>` (e.g. `feat/42-oauth-login`).
+- Commit messages follow Conventional Commits and reference the issue.
+- Keep one independently reviewable responsibility per PR.
+- Never commit directly to `main`; use PRs with `ci-success` passing.
+- Pin third-party GitHub Actions to full commit SHAs (SonarCloud
+  `githubactions:S7637`).
+- Keep CLI and viewer release tags compatible (`ci_report_version`, viewer
+  `version.json`, manifest schema); never use floating latest references in
+  workflows or documentation.
+- Publishing workflow assembly is artifact-based; deployment remains
+  consumer-managed (no Pages deployment input or deployment inside reusable
+  workflows).
+- Update docs when behavior contracts change: `README.md`,
+  `docs/quickstart.md`, `docs/architecture.md`, `docs/cli.md`,
+  `docs/workflows.md`, `docs/release.md`, `docs/migration.md`,
+  `docs/dogfooding.md`, `web/README.md`, `examples/consumer-repo/README.md`.
+- Keep examples synchronized with actual workflows and CLI/schema behavior.
+
+### Workflow
+
+1. Create a branch from latest `origin/main`: `<type>/<issue-number>-<slug>`.
+2. Open a PR using the template; link the issue (`Refs #N`; only the final PR
+   completing the issue uses `Closes #N`).
+3. Ensure `ci-success`, SonarCloud quality gate and E2E pass and a code owner
+   approves.
 4. Squash-merge to keep linear history.
 
 ## Local validation
@@ -43,6 +73,8 @@ go vet ./...
 gofmt -l .   # must print nothing
 ```
 
+CI runs Go tests with coverage (`coverage.out`).
+
 ### Angular (web/)
 
 ```sh
@@ -53,9 +85,7 @@ pnpm test:coverage --watch=false
 pnpm build
 ```
 
-Coverage reports are consumed by the SonarCloud CI-based analysis. The quality
-gate requires at least 80% new-code coverage and no more than 3% new-code
-duplication; add tests rather than weakening thresholds.
+CI runs `pnpm test:coverage --watch=false`, producing LCOV coverage.
 
 ### Browser E2E
 
@@ -66,50 +96,69 @@ pnpm exec playwright install chromium
 pnpm test
 ```
 
-The E2E test builds the production Angular viewer, packages/extracts/verifies
-its release archive, runs the Go CLI build/assembly with synthetic consumer
-data, and verifies browser rendering of dashboard, screenshot matrix, gallery,
-viewer and shared theme persistence.
+E2E builds the production Angular viewer, packages/extracts/verifies its release
+archive, runs the Go CLI build/assembly with synthetic consumer data, and checks
+browser rendering of dashboard, screenshot matrix, gallery, viewer and shared
+theme persistence.
 
-### Release packaging and checksums
+### Release packaging and verification
 
 ```sh
 cd web && pnpm build && cd ..
-./scripts/package-viewer.sh v0.1.0 web/dist/browser /tmp/ci-release
+./scripts/package-viewer.sh v0.3.0 web/dist/browser /tmp/ci-release
 # package/verify CLI or run the Go release asset tests
 go test ./cmd/ci-report -run 'TestPackageViewer|TestVerifyReleaseAssets'
 ```
 
+`scripts/package-viewer.sh` and `scripts/verify-release-assets.sh` are also
+covered by Go tests. Never publish a release without authorization.
+
 ### Documentation
 
-Keep `README.md`, `docs/cli.md`, `docs/workflows.md`, `docs/release.md`,
-`docs/migration.md`, `web/README.md`, `AGENTS.md` and
-`examples/consumer-repo/README.md` aligned with actual CLI and workflow
-behavior. Documentation contract tests check option/input names and release
-asset references.
+Keep documentation aligned with actual CLI and workflow behavior. Documentation
+contract tests check CLI flags, workflow/action inputs, release asset
+references, report contracts, links/anchors and the synchronized minimal
+workflow snippet.
+
+## CI, coverage and SonarCloud
+
+- Required gate: `ci-success`, aggregating `build`, `go-format`, `web`, `sonar`
+  and `e2e` in `.github/workflows/ci.yml`.
+- Go and Angular coverage are uploaded as artifacts and imported by SonarCloud
+  CI-based analysis (secretless auth); Automatic Analysis is disabled.
+- Quality gate requires at least 80% new-code coverage and no more than 3%
+  new-code duplication. Add tests rather than weakening thresholds, exclusions
+  or security checks.
 
 ## Releases
 
 Releases are automated with release-please. Use Conventional Commits (`fix:`,
-`feat:`, `!`/`BREAKING CHANGE:`) so the release PR contains the expected
-version bump and changelog entry, then merge the release PR when ready. Do not
-push `v*` tags manually; pre-releases, draft recovery and asset verification use
-the `publish-release` workflow (pending stable drafts are also redispatched
+`feat:`, `!`/`BREAKING CHANGE:`) so the release PR contains the expected version
+bump and changelog entry, then merge the release PR when ready. Do not push
+`v*` tags manually; pre-releases, draft recovery and asset verification use the
+`publish-release` workflow (pending stable drafts are also redispatched
 automatically on successful `main` CI). See [docs/release.md](docs/release.md)
-for the lifecycle, recovery/diagnostics, verification evidence and required
-GitHub App secrets.
+for lifecycle, recovery/diagnostics, verification evidence and required GitHub
+App secrets.
 
 ## Stacked PRs
 
-- Use `gh stack` for dependent changes; identify dependencies and target branches.
+- Use `gh stack` for dependent changes; identify dependencies and target
+  branches.
 - Keep each PR independently reviewable with one responsibility.
+- Preserve existing PR review history; prefer new commits over force-push
+  unless approved.
+- Every PR needs a meaningful description, issue reference, validation evidence
+  and stack dependencies.
 - Monitor the entire stack and report per-PR CI and SonarCloud results.
-- Preserve existing review history; prefer new commits over force-push unless approved.
 
 ## Code ownership
 
-See `.github/CODEOWNERS`. Changes to any path require approval from the listed owner(s).
+See `.github/CODEOWNERS`. Changes to any path require approval from the listed
+owner(s).
 
 ## Agent workflow
 
-See `AGENTS.md` for repository conventions, approved-plan adherence, validation, CI/SonarCloud/E2E monitoring, publishing/release rules and GitHub mutation expectations.
+See [AGENTS.md](AGENTS.md) for agent-specific requirements: approved-plan
+adherence, validation/reporting, monitoring the full PR stack with the
+`monitor-pr` skill, release/publishing safety and GitHub mutation approvals.
