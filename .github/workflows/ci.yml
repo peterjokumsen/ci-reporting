@@ -15,6 +15,13 @@ jobs:
           path: .github/ci-report/expected-coverage.json
           if-no-files-found: warn
           retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: report-config
+          path: internal/dogfood/config.json
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27'
@@ -86,8 +93,10 @@ jobs:
         working-directory: web
         run: pnpm test:coverage --watch=false
       - name: Copy coverage report
+        if: always()
         run: cp web/coverage/ci-dashboard/lcov.info coverage-web.info
       - name: Build
+        if: always()
         working-directory: web
         run: pnpm build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

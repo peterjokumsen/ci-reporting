@@ -227,6 +227,87 @@ test.beforeAll(async () => {
     '2026-12-28T00:00:00Z',
   ]);
 
+  const minimalEvidence = join(tempRoot, 'minimal-evidence');
+  mkdirSync(minimalEvidence, { recursive: true });
+  writeFileSync(
+    join(minimalEvidence, 'run.json'),
+    JSON.stringify({
+      id: 700,
+      run_attempt: 2,
+      html_url: 'https://github.com/acme/widgets/actions/runs/700',
+      event: 'push',
+      name: 'build',
+      display_title: 'minimal build',
+      status: 'completed',
+      conclusion: 'failure',
+      head_sha: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      head_branch: 'main',
+      run_started_at: '2026-12-28T10:00:00Z',
+      updated_at: '2026-12-28T10:02:00Z',
+    }),
+  );
+  writeFileSync(
+    join(minimalEvidence, 'jobs.json'),
+    JSON.stringify({
+      jobs: [
+        {
+          id: 1,
+          name: 'lint',
+          status: 'completed',
+          conclusion: 'success',
+          started_at: '2026-12-28T10:00:00Z',
+          completed_at: '2026-12-28T10:00:30Z',
+          html_url: 'https://github.com/acme/widgets/actions/runs/700/job/1',
+        },
+        {
+          id: 2,
+          name: 'unit-tests',
+          status: 'completed',
+          conclusion: 'failure',
+          started_at: '2026-12-28T10:00:00Z',
+          completed_at: '2026-12-28T10:01:00Z',
+          html_url: 'https://github.com/acme/widgets/actions/runs/700/job/2',
+        },
+      ],
+    }),
+  );
+  const minimalReportDir = join(tempRoot, 'minimal-report');
+  run('go', ['run', './cmd/ci-report', 'build', '--app-dir', appDir, '--output', minimalReportDir]);
+  run('go', [
+    'run',
+    './cmd/ci-report',
+    'dashboard',
+    '--evidence',
+    minimalEvidence,
+    '--manifest',
+    join(minimalReportDir, 'manifest.json'),
+    '--output',
+    join(minimalReportDir, 'dashboard.json'),
+    '--repository',
+    'acme/widgets',
+    '--generated-at',
+    '2026-12-28T10:05:00Z',
+  ]);
+  const minimalSiteDir = join(tempRoot, 'minimal-site');
+  run('go', [
+    'run',
+    './cmd/ci-report',
+    'assemble',
+    '--report',
+    minimalReportDir,
+    '--output',
+    minimalSiteDir,
+    '--site',
+    siteDir,
+    '--kind',
+    'nightly',
+    '--run-url',
+    'https://github.com/acme/widgets/actions/runs/700',
+    '--updated-at',
+    '2026-12-28T10:05:00Z',
+  ]);
+  siteDir = minimalSiteDir;
+
   baseUrl = await startStaticServer(siteDir);
   browser = await chromium.launch();
   page = await browser.newPage();
@@ -398,5 +479,25 @@ test('renders the assembled production report and shares theme storage with the 
   await expect
     .poll(() => page.evaluate((key) => localStorage.getItem(key), themeStorageKey))
     .toBe('dark');
+  expect(errors).toEqual([]);
+});
+
+test('renders minimal generic dashboard from arbitrary evidence without optional integrations', async () => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+
+  await page.goto(`${baseUrl}/nightly/`);
+  await page.waitForSelector('#dashboard-overview-title');
+  await expect(page.locator('#dashboard-overview-title')).toContainText('failure');
+  await expect(page.locator('body')).toContainText('build #700 · attempt 2');
+  await expect(page.locator('body')).toContainText('unit-tests');
+  await expect(page.locator('body')).toContainText('lint');
+  await expect(page.locator('body')).toContainText('1m 0s');
+  await expect(page.locator('body')).toContainText(
+    'Derived from the source workflow run conclusion',
+  );
+  await expect(page.locator('a[href="https://github.com/acme/widgets/actions/runs/700"]').first()).toBeVisible();
+  await page.goto(`${baseUrl}/`);
+  await expect(page.locator('a[href="nightly/"]')).toContainText('minimal build');
   expect(errors).toEqual([]);
 });

@@ -21,6 +21,7 @@ unchanged.
 | `e2e-results` | `e2e` | `e2e-results.json` (Playwright JSON reporter) | 14 days |
 | `viewer-screenshots` | `e2e` | deterministic production viewer screenshots (baseline source) | 30 days |
 | `dogfood-config` | `build` | `.github/ci-report/expected-coverage.json` | 14 days |
+| `report-config` | `build` | rich generic reporting configuration (`internal/dogfood/config.json`) | 14 days |
 | `candidate-tools` | `build` | candidate `ci-report` CLI built from the tested commit | 14 days |
 | `candidate-viewer` | `web` | candidate production viewer built from the tested commit | 14 days |
 
@@ -142,6 +143,64 @@ changing `ci-success`, the release workflow or release eligibility:
   never deploys to Pages. It is isolated from source report failures, release
   automation and release writes.
 
+### Minimal lane (`dogfood-minimal.yml`)
+
+`dogfood-minimal.yml` is the zero-script consumer proof for the public
+`reusable-report.yml` interface. It runs on every completed `ci` workflow run
+(including failed and cancelled runs) and via manual `workflow_dispatch` with an
+explicit run ID/attempt. Its only job grants read permissions and calls the
+same-revision local reusable workflow:
+
+```yaml
+report-minimal:
+  permissions:
+    contents: read
+    actions: read
+    checks: read
+  uses: ./.github/workflows/reusable-report.yml
+  with:
+    pre_release_tooling_run_id: auto
+```
+
+It has no checkout, scripts, dogfood helpers, custom evidence artifacts,
+dashboard JSON or manual run resolution. Basic mode uses the generic run,
+attempt, jobs, durations, links and run-conclusion gate evidence; it does not
+enable test/coverage/Sonar/screenshot adapters. Because `reusable-report.yml`
+is not yet present in a published release, this lane uses same-revision local
+workflow orchestration and explicitly trusted pre-release candidate tooling
+resolved from the latest successful trusted-branch `push` CI run (validated
+same-repository, non-fork provenance). It never executes candidate binaries
+from PR or fork source runs, so PR/fork reports remain safe. That is pre-release
+validation only and is clearly distinct from a real pinned-release consumer smoke test; it does not claim a released workflow was tested. Its report and
+site artifacts use the default `ci-report-report` and `ci-report-site` names
+with bounded retention.
+
+### Rich opt-in lane (`dogfood-rich.yml`)
+
+`dogfood-rich.yml` is a manual-dispatch-only lane that exercises progressive
+enhancements through the public reusable workflow and a source-run config
+artifact (`report-config`). It resolves pre-release candidate tooling from the
+latest trusted-branch CI run, never from the source PR run. The config enables the existing Go/Vitest/
+Playwright test adapters, Go/LCOV coverage adapters, SonarCloud evidence,
+viewer screenshot artifact and baseline selection/comparison, plus the standard
+dashboard links/extension behavior. It uses custom artifact names
+`ci-report-rich-report` and `ci-report-rich-site`. It is never triggered
+automatically, so existing source/released lanes and CI execution cost remain
+unchanged.
+
+### Post-release live validation requirement
+
+The minimal lane validates basic mode offline and on real source evidence via
+local workflow orchestration and candidate tooling. A live pinned-release
+consumer smoke test for `reusable-report.yml` is a post-release validation
+requirement that needs a subsequent human-merged release publishing the
+workflow and matching CLI/viewer assets; `v0.2.0` predates the workflow and
+`v0.3.0` is the next exact target tag. Once that release exists, update a live
+consumer lane to reference `reusable-report.yml@<exact-tag>` with no
+`pre_release_tooling_run_id` and verify the derived exact tag from `refs/tags/`,
+checksum-verified assets, generated report and native artifact outputs. Do not
+treat the pre-release candidate lane as released consumer evidence.
+
 ## Trusted GitHub Pages publishing
 
 The repository owns its Pages deployment job (`publish-pages` in
@@ -241,6 +300,13 @@ is not assumed to have happened merely because the workflow exists.
   `reusable-publish.yml@<tag>` reference and `ci_report_version` together in
   `dogfood-released.yml`, then run the workflow contract tests. Never use
   `latest`; a missing/draft/incomplete release is reported as blocked.
+- Minimal/rich lanes: `reusable-report.yml` derives its exact release version
+  from the pinned workflow reference when released, so consumers do not repeat
+  the version in caller inputs; an explicit `ci_report_version` must match the
+  workflow tag. `dogfood-minimal.yml` and `dogfood-rich.yml` are local
+  pre-release validation lanes until replaced with an exact pinned release
+  reference after a release containing the workflow is published. Never use a
+  floating branch or `latest` reference in consumer examples.
 - Generic workflow/CLI compatibility rules remain in
   [`docs/release.md`](release.md).
 

@@ -4,22 +4,121 @@
     "job": "ci-success",
     "producer": "ci",
     "requiredJobs": [
-      {"id": "build", "label": "Build and Go tests"},
-      {"id": "go-format", "label": "Go formatting"},
-      {"id": "web", "label": "Web tests and build"},
-      {"id": "sonar", "label": "SonarCloud analysis"},
-      {"id": "e2e", "label": "End-to-end report pipeline"},
-      {"id": "ci-success", "label": "Required CI gate"}
+      {
+        "id": "build",
+        "label": "Build and Go tests"
+      },
+      {
+        "id": "go-format",
+        "label": "Go formatting"
+      },
+      {
+        "id": "web",
+        "label": "Web tests and build"
+      },
+      {
+        "id": "sonar",
+        "label": "SonarCloud analysis"
+      },
+      {
+        "id": "e2e",
+        "label": "End-to-end report pipeline"
+      },
+      {
+        "id": "ci-success",
+        "label": "Required CI gate"
+      }
     ]
   },
+  "artifacts": [
+    {
+      "name": "go-coverage",
+      "file": "coverage.out",
+      "target": "coverage.out"
+    },
+    {
+      "name": "go-test-results",
+      "file": "go-test.json",
+      "target": "go-test.json"
+    },
+    {
+      "name": "web-coverage",
+      "file": "coverage-web.info",
+      "target": "lcov.info"
+    },
+    {
+      "name": "web-test-results",
+      "file": "unit-test-results.json",
+      "target": "web-test.json"
+    },
+    {
+      "name": "e2e-results",
+      "file": "e2e-results.json",
+      "target": "e2e-results.json"
+    },
+    {
+      "name": "dogfood-config",
+      "file": "expected-coverage.json",
+      "target": "expected-coverage.json"
+    },
+    {
+      "name": "viewer-screenshots",
+      "path": "viewer-screenshots"
+    }
+  ],
   "tests": [
-    {"id": "go-unit", "label": "Go unit tests", "platform": "go", "producer": "build", "job": "build", "adapter": "go-test-json", "path": "go-test.json", "diagnosticKey": "go"},
-    {"id": "web-unit", "label": "Angular viewer unit tests", "platform": "node", "producer": "web", "job": "web", "adapter": "vitest-json", "path": "web-test.json", "diagnosticKey": "web"},
-    {"id": "e2e-report-pipeline", "label": "Report pipeline end-to-end test", "platform": "browser", "producer": "e2e", "job": "e2e", "adapter": "playwright-json", "path": "e2e-results.json", "diagnosticKey": "e2e"}
+    {
+      "id": "go-unit",
+      "label": "Go unit tests",
+      "platform": "go",
+      "producer": "build",
+      "job": "build",
+      "adapter": "go-test-json",
+      "path": "go-test.json",
+      "diagnosticKey": "go"
+    },
+    {
+      "id": "web-unit",
+      "label": "Angular viewer unit tests",
+      "platform": "node",
+      "producer": "web",
+      "job": "web",
+      "adapter": "vitest-json",
+      "path": "web-test.json",
+      "diagnosticKey": "web"
+    },
+    {
+      "id": "e2e-report-pipeline",
+      "label": "Report pipeline end-to-end test",
+      "platform": "browser",
+      "producer": "e2e",
+      "job": "e2e",
+      "adapter": "playwright-json",
+      "path": "e2e-results.json",
+      "diagnosticKey": "e2e"
+    }
   ],
   "coverage": [
-    {"id": "go", "label": "Go", "job": "build", "adapter": "go-coverprofile", "path": "coverage.out", "source": "go-coverage/coverage.out", "reportName": "go test ./...", "diagnosticKey": "go"},
-    {"id": "web", "label": "Angular viewer", "job": "web", "adapter": "lcov", "path": "lcov.info", "source": "web-coverage/lcov.info", "reportName": "Angular unit tests", "diagnosticKey": "web"}
+    {
+      "id": "go",
+      "label": "Go",
+      "job": "build",
+      "adapter": "go-coverprofile",
+      "path": "coverage.out",
+      "source": "go-coverage/coverage.out",
+      "reportName": "go test ./...",
+      "diagnosticKey": "go"
+    },
+    {
+      "id": "web",
+      "label": "Angular viewer",
+      "job": "web",
+      "adapter": "lcov",
+      "path": "lcov.info",
+      "source": "web-coverage/lcov.info",
+      "reportName": "Angular unit tests",
+      "diagnosticKey": "web"
+    }
   ],
   "sonar": {
     "provider": "sonarcloud",
@@ -31,7 +130,9 @@
     "artifactName": "viewer-screenshots",
     "screenshotsPath": "viewer-screenshots",
     "expectedCoveragePath": "expected-coverage.json",
-    "workflows": ["ci.yml"],
+    "workflows": [
+      "ci.yml"
+    ],
     "branch": "main",
     "maxRuns": 30
   },
@@ -42,7 +143,10 @@
       "kind": "docs"
     }
   ],
-  "producer": {"id": "dogfood-report", "label": "CI report producer"},
+  "producer": {
+    "id": "dogfood-report",
+    "label": "CI report producer"
+  },
   "nx": {
     "reason": "Nx is not configured in this repository.",
     "executionReason": "This repository uses direct Go and Angular commands, not Nx.",
