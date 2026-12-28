@@ -129,7 +129,13 @@ func (f *fixture) allSuccessEvidence() {
 		"projectStatus": map[string]any{"status": "OK"},
 	})
 	writeFixtureJSON(t, filepath.Join(f.dir, "sonar-analyses.json"), map[string]any{
-		"analyses": []any{map[string]any{"key": "analysis-123"}},
+		"analyses": []any{map[string]any{"key": "analysis-123", "revision": strings.Repeat("a", 40)}},
+	})
+	writeFixtureJSON(t, filepath.Join(f.dir, "sonar-pull-requests.json"), map[string]any{
+		"pullRequests": []any{map[string]any{
+			"key": "61", "status": map[string]any{"qualityGateStatus": "OK"},
+			"commit": map[string]any{"sha": strings.Repeat("a", 40)},
+		}},
 	})
 	writeFixtureJSON(t, filepath.Join(f.dir, "manifest.json"), map[string]any{
 		"schemaVersion": 1, "generatedAt": "2026-12-28T10:03:00Z",
@@ -213,7 +219,7 @@ func TestGenerateDashboardFromRealEvidence(t *testing.T) {
 	if webGroup.Status != "available" || webGroup.Totals == nil || *webGroup.Totals.LinePercent != 85 || *webGroup.Totals.BranchPercent != 75 || *webGroup.Totals.BranchesTotal != 20 {
 		t.Fatalf("web coverage = %+v", webGroup)
 	}
-	if report.Sonar.Status != "available" || report.Sonar.GateStatus != "passed" || report.Sonar.AnalysisID != "analysis-123" || !strings.Contains(report.Sonar.DashboardURL, "analysisId=analysis-123") {
+	if report.Sonar.Status != "available" || report.Sonar.GateStatus != "passed" || report.Sonar.AnalysisID != "analysis-123" || !strings.Contains(report.Sonar.DashboardURL, "pullRequest=61") {
 		t.Fatalf("sonar = %+v", report.Sonar)
 	}
 	if report.Visual.Status != "compared" || report.Visual.Baseline.Status != "valid" || report.Visual.Baseline.Provenance == nil || *report.Visual.Baseline.Provenance.RunID != 400 {
@@ -591,6 +597,10 @@ func TestGenerateDashboardProblemEvidenceAndParseErrors(t *testing.T) {
 	writeFixtureJSON(t, filepath.Join(f.dir, "web-test.json"), map[string]any{"numTotalTests": 0})
 	writeFixtureJSON(t, filepath.Join(f.dir, "e2e-results.json"), map[string]any{"stats": map[string]any{"expected": 1, "unexpected": 1}, "suites": []any{}})
 	writeFixtureJSON(t, filepath.Join(f.dir, "sonar-gate.json"), map[string]any{"projectStatus": map[string]any{"status": "ERROR"}})
+	writeFixtureJSON(t, filepath.Join(f.dir, "sonar-analyses.json"), map[string]any{"analyses": []any{map[string]any{"key": "analysis-err", "revision": strings.Repeat("a", 40)}}})
+	writeFixtureJSON(t, filepath.Join(f.dir, "sonar-pull-requests.json"), map[string]any{"pullRequests": []any{
+		map[string]any{"key": "61", "status": map[string]any{"qualityGateStatus": "ERROR"}, "commit": map[string]any{"sha": strings.Repeat("a", 40)}},
+	}})
 	writeFixtureFile(t, filepath.Join(f.dir, "manifest.json"), "{broken")
 	report, err := GenerateDashboard(DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
 	if err != nil {
@@ -616,6 +626,147 @@ func TestGenerateDashboardProblemEvidenceAndParseErrors(t *testing.T) {
 		if !codes[code] {
 			t.Errorf("missing diagnostic %s: %+v", code, report.Diagnostics)
 		}
+	}
+}
+
+func TestSonarEvidenceRequiresMatchingJobAndCommit(t *testing.T) {
+	sonarFiles := func(t *testing.T, dir string, gateStatus, prGate, gitRevision, prSHA string, includePR bool) {
+		t.Helper()
+		if gateStatus != "" {
+			writeFixtureJSON(t, filepath.Join(dir, "sonar-gate.json"), map[string]any{"projectStatus": map[string]any{"status": gateStatus}})
+		}
+		if gitRevision != "" {
+			writeFixtureJSON(t, filepath.Join(dir, "sonar-analyses.json"), map[string]any{"analyses": []any{
+				map[string]any{"key": "analysis-match", "revision": gitRevision},
+			}})
+		}
+		if includePR {
+			writeFixtureJSON(t, filepath.Join(dir, "sonar-pull-requests.json"), map[string]any{"pullRequests": []any{
+				map[string]any{"key": "61", "status": map[string]any{"qualityGateStatus": prGate}, "commit": map[string]any{"sha": prSHA}},
+				map[string]any{"key": "99", "status": map[string]any{"qualityGateStatus": "OK"}, "commit": map[string]any{"sha": prSHA}},
+			}})
+		}
+	}
+	generate := func(t *testing.T, f *fixture) DashboardReport {
+		t.Helper()
+		report, err := GenerateDashboard(DashboardOptions{EvidenceDir: f.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return report
+	}
+	hasDiagnostic := func(report DashboardReport, code string) bool {
+		for _, diagnostic := range report.Diagnostics {
+			if diagnostic.Code == code {
+				return true
+			}
+		}
+		return false
+	}
+
+	t.Run("pull request success with matching commit and optional analysis id", func(t *testing.T) {
+		f := newFixture(t, "success")
+		sonarFiles(t, f.dir, "OK", "OK", strings.Repeat("b", 40), strings.Repeat("a", 40), true)
+		report := generate(t, f)
+		if report.Sonar.Status != "available" || report.Sonar.GateStatus != "passed" || report.Sonar.AnalysisID != "" || !strings.Contains(report.Sonar.DashboardURL, "pullRequest=61") {
+			t.Fatalf("sonar = %+v", report.Sonar)
+		}
+	})
+	t.Run("pull request commit mismatch", func(t *testing.T) {
+		f := newFixture(t, "success")
+		sonarFiles(t, f.dir, "OK", "OK", strings.Repeat("a", 40), strings.Repeat("b", 40), true)
+		report := generate(t, f)
+		if report.Sonar.Status != "unavailable" || report.Sonar.GateStatus != "" || !hasDiagnostic(report, "sonar-evidence-mismatch") {
+			t.Fatalf("sonar = %+v diagnostics=%+v", report.Sonar, report.Diagnostics)
+		}
+	})
+	t.Run("pull request missing entry and missing file", func(t *testing.T) {
+		f := newFixture(t, "success")
+		sonarFiles(t, f.dir, "OK", "OK", strings.Repeat("a", 40), strings.Repeat("a", 40), false)
+		report := generate(t, f)
+		if report.Sonar.Status != "unavailable" || !hasDiagnostic(report, "missing-sonar-evidence") {
+			t.Fatalf("missing PR evidence = %+v", report.Sonar)
+		}
+		writeFixtureJSON(t, filepath.Join(f.dir, "sonar-pull-requests.json"), map[string]any{"pullRequests": []any{
+			map[string]any{"key": "7", "status": map[string]any{"qualityGateStatus": "OK"}, "commit": map[string]any{"sha": strings.Repeat("a", 40)}},
+		}})
+		report = generate(t, f)
+		if report.Sonar.Status != "unavailable" {
+			t.Fatalf("unmatched PR entry = %+v", report.Sonar)
+		}
+	})
+	t.Run("pull request blank gate status and invalid json", func(t *testing.T) {
+		f := newFixture(t, "success")
+		sonarFiles(t, f.dir, "OK", "", strings.Repeat("a", 40), strings.Repeat("a", 40), true)
+		report := generate(t, f)
+		if report.Sonar.Status != "unavailable" {
+			t.Fatalf("blank PR gate = %+v", report.Sonar)
+		}
+		writeFixtureFile(t, filepath.Join(f.dir, "sonar-pull-requests.json"), "{broken")
+		report = generate(t, f)
+		if report.Sonar.Status != "unavailable" || !hasDiagnostic(report, "invalid-sonar-evidence") {
+			t.Fatalf("invalid PR evidence = %+v diagnostics=%+v", report.Sonar, report.Diagnostics)
+		}
+	})
+	t.Run("pull request failed gate records error diagnostic", func(t *testing.T) {
+		f := newFixture(t, "success")
+		sonarFiles(t, f.dir, "OK", "ERROR", strings.Repeat("a", 40), strings.Repeat("a", 40), true)
+		report := generate(t, f)
+		if report.Sonar.Status != "available" || report.Sonar.GateStatus != "failed" || !hasDiagnostic(report, "sonar-gate-failed") {
+			t.Fatalf("failed gate = %+v diagnostics=%+v", report.Sonar, report.Diagnostics)
+		}
+	})
+	t.Run("branch success requires matching revision", func(t *testing.T) {
+		f := newFixture(t, "success")
+		writeFixtureJSON(t, filepath.Join(f.dir, "context.json"), map[string]any{
+			"repository": "peterjokumsen/ci-reporting", "event": "push", "ref": "main",
+			"headSha": strings.Repeat("a", 40), "baseRef": "main", "baseSha": strings.Repeat("a", 40),
+			"runId": 500, "attempt": 1, "lane": "source",
+		})
+		sonarFiles(t, f.dir, "ERROR", "", strings.Repeat("a", 40), "", false)
+		report := generate(t, f)
+		if report.Sonar.Status != "available" || report.Sonar.GateStatus != "failed" || report.Sonar.AnalysisID != "analysis-match" || !strings.Contains(report.Sonar.DashboardURL, "analysisId=analysis-match") {
+			t.Fatalf("branch sonar = %+v", report.Sonar)
+		}
+		sonarFiles(t, f.dir, "OK", "", strings.Repeat("b", 40), "", false)
+		report = generate(t, f)
+		if report.Sonar.Status != "unavailable" || !hasDiagnostic(report, "sonar-evidence-mismatch") {
+			t.Fatalf("branch mismatch = %+v diagnostics=%+v", report.Sonar, report.Diagnostics)
+		}
+		writeFixtureFile(t, filepath.Join(f.dir, "sonar-gate.json"), "{broken")
+		report = generate(t, f)
+		if report.Sonar.Status != "unavailable" || !hasDiagnostic(report, "invalid-sonar-evidence") {
+			t.Fatalf("branch invalid gate = %+v", report.Sonar)
+		}
+		deleteFixture(t, filepath.Join(f.dir, "sonar-gate.json"))
+		writeFixtureJSON(t, filepath.Join(f.dir, "sonar-analyses.json"), map[string]any{"analyses": []any{}})
+		report = generate(t, f)
+		if report.Sonar.Status != "unavailable" {
+			t.Fatalf("branch missing gate/analysis = %+v", report.Sonar)
+		}
+	})
+	t.Run("sonar job skipped or failed ignores API files", func(t *testing.T) {
+		for _, conclusion := range []string{"skipped", "failure", "cancelled"} {
+			f := newFixture(t, "success")
+			writeFixtureJSON(t, filepath.Join(f.dir, "jobs.json"), map[string]any{"jobs": []any{
+				map[string]any{"id": 104, "name": "sonar", "status": "completed", "conclusion": conclusion},
+			}})
+			sonarFiles(t, f.dir, "OK", "OK", strings.Repeat("a", 40), strings.Repeat("a", 40), true)
+			report := generate(t, f)
+			if report.Sonar.Status == "available" {
+				t.Fatalf("job %s must not accept API evidence: %+v", conclusion, report.Sonar)
+			}
+			if !hasDiagnostic(report, "missing-sonar-evidence") {
+				t.Fatalf("job %s missing diagnostic: %+v", conclusion, report.Diagnostics)
+			}
+		}
+	})
+}
+
+func deleteFixture(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
 	}
 }
 

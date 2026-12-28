@@ -218,9 +218,12 @@ func (evidence *Evidence) findJob(name string) (Job, bool) {
 }
 
 func (evidence *Evidence) findPRNumber() *int {
-	if evidence.HasContext && evidence.Context.PullRequest != nil && *evidence.Context.PullRequest > 0 {
-		value := *evidence.Context.PullRequest
-		return &value
+	if evidence.HasContext {
+		if evidence.Context.PullRequest != nil && *evidence.Context.PullRequest > 0 {
+			value := *evidence.Context.PullRequest
+			return &value
+		}
+		return nil
 	}
 	for _, pr := range evidence.Run.PullRequests {
 		if pr.Number > 0 {
