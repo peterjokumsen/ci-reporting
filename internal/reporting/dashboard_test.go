@@ -2,6 +2,7 @@ package reporting
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -476,39 +477,6 @@ func TestGenerateDashboardGateMismatchAndFailureInference(t *testing.T) {
 		t.Fatalf("expected gate mismatch diagnostic: %+v", report.Diagnostics)
 	}
 
-	lone := &fixture{dir: t.TempDir()}
-	writeFixtureJSON(t, filepath.Join(lone.dir, "run.json"), map[string]any{
-		"id": 502, "run_attempt": 1, "status": "completed", "conclusion": "failure", "head_sha": strings.Repeat("e", 40),
-	})
-	writeFixtureJSON(t, filepath.Join(lone.dir, "jobs.json"), map[string]any{"jobs": []any{}})
-	for name, detailsURL := range map[string]string{
-		"missing details":      "",
-		"another workflow run": "https://github.com/peterjokumsen/ci-reporting/actions/runs/999/job/1",
-	} {
-		t.Run("loose check "+name+" is not authoritative", func(t *testing.T) {
-			writeFixtureJSON(t, filepath.Join(lone.dir, "checks.json"), map[string]any{"check_runs": []any{
-				map[string]any{"name": "ci-success", "status": "completed", "conclusion": "failure", "head_sha": strings.Repeat("e", 40), "details_url": detailsURL},
-			}})
-			inferred, err := generateRichDashboard(t, DashboardOptions{EvidenceDir: lone.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if inferred.Gate.Status != "failure" || inferred.Gate.Authoritative {
-				t.Fatalf("unattributed loose check must be ignored: %+v", inferred.Gate)
-			}
-		})
-	}
-
-	writeFixtureJSON(t, filepath.Join(lone.dir, "checks.json"), map[string]any{"check_runs": []any{
-		map[string]any{"name": "ci-success", "status": "completed", "conclusion": "failure", "head_sha": strings.Repeat("e", 40), "details_url": "https://github.com/peterjokumsen/ci-reporting/actions/runs/502/job/1"},
-	}})
-	inferred, err := generateRichDashboard(t, DashboardOptions{EvidenceDir: lone.dir, Repository: "repo", GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if inferred.Gate.Status != "failure" || !inferred.Gate.Authoritative {
-		t.Fatalf("same-run loose check fallback failed: %+v", inferred.Gate)
-	}
 }
 
 func TestGenerateDashboardVisualEvidenceVariants(t *testing.T) {
@@ -912,4 +880,214 @@ func TestEvidenceValidationAndParsers(t *testing.T) {
 	if got := playwrightOutcome(playwrightTest{}); got != "failed" {
 		t.Fatalf("unknown status should be failed: %s", got)
 	}
+}
+
+func looseGateJob(id int64, attempt int, name, conclusion string) map[string]any {
+	return map[string]any{
+		"id": id, "run_id": 502, "run_attempt": attempt, "name": name,
+		"status": "completed", "conclusion": conclusion,
+	}
+}
+
+func looseGateCheck(id int64, jobID int64, conclusion string) map[string]any {
+	return map[string]any{
+		"id": id, "name": "ci-success", "status": "completed", "conclusion": conclusion,
+		"head_sha":    strings.Repeat("e", 40),
+		"details_url": fmt.Sprintf("https://github.com/peterjokumsen/ci-reporting/actions/runs/502/job/%d", jobID),
+	}
+}
+
+func generateLooseGateReport(t *testing.T, attempt int, runConclusion string, jobs, checks []any) DashboardReport {
+	t.Helper()
+	dir := t.TempDir()
+	writeFixtureJSON(t, filepath.Join(dir, "run.json"), map[string]any{
+		"id": 502, "run_attempt": attempt,
+		"html_url": "https://github.com/peterjokumsen/ci-reporting/actions/runs/502",
+		"event":    "push", "name": "ci", "status": "completed", "conclusion": runConclusion,
+		"head_sha": strings.Repeat("e", 40), "head_branch": "main",
+		"run_started_at": "2026-12-28T10:00:00Z", "updated_at": "2026-12-28T10:02:00Z",
+	})
+	writeFixtureJSON(t, filepath.Join(dir, "jobs.json"), map[string]any{"jobs": jobs})
+	writeFixtureJSON(t, filepath.Join(dir, "checks.json"), map[string]any{"check_runs": checks})
+	config := &Config{Gate: &GateConfig{
+		Job: "ci-success", Producer: "ci",
+		RequiredJobs: []RequiredJob{{ID: "ci-success", Label: "Required gate"}},
+	}}
+	report, err := GenerateDashboard(DashboardOptions{
+		EvidenceDir: dir, Repository: "repo", Config: config,
+		GeneratedAt: time.Date(2026, 12, 28, 10, 4, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report
+}
+
+func hasDiagnosticCode(report DashboardReport, code string) bool {
+	for _, diagnostic := range report.Diagnostics {
+		if diagnostic.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
+func TestLooseCheckRequiresExactAttemptAttribution(t *testing.T) {
+	t.Run("correct run attempt and job identity", func(t *testing.T) {
+		report := generateLooseGateReport(t, 2, "success",
+			[]any{looseGateJob(200, 2, "renamed-gate", "success")},
+			[]any{looseGateCheck(900, 200, "success")},
+		)
+		if report.Gate.Status != "success" || !report.Gate.Authoritative {
+			t.Fatalf("exact attempt attribution failed: %+v", report.Gate)
+		}
+		if hasDiagnosticCode(report, "gate-check-attribution-unavailable") {
+			t.Fatalf("unexpected attribution diagnostic: %+v", report.Diagnostics)
+		}
+	})
+
+	t.Run("same run and commit from different attempt is rejected", func(t *testing.T) {
+		report := generateLooseGateReport(t, 2, "success",
+			[]any{looseGateJob(201, 1, "renamed-gate", "success"), looseGateJob(203, 2, "current-attempt", "failure")},
+			[]any{looseGateCheck(900, 201, "success")},
+		)
+		if report.Gate.Status != "unknown" || report.Gate.Authoritative {
+			t.Fatalf("different-attempt check must not be authoritative: %+v", report.Gate)
+		}
+		if !hasDiagnosticCode(report, "gate-check-attribution-unavailable") {
+			t.Fatalf("missing attribution diagnostic: %+v", report.Diagnostics)
+		}
+	})
+
+	t.Run("missing job in exact attempt is rejected", func(t *testing.T) {
+		report := generateLooseGateReport(t, 2, "success",
+			[]any{looseGateJob(203, 2, "current-attempt", "success")},
+			[]any{looseGateCheck(900, 201, "success")},
+		)
+		if report.Gate.Status != "unknown" || report.Gate.Authoritative {
+			t.Fatalf("unattributed check must not be authoritative: %+v", report.Gate)
+		}
+	})
+
+	t.Run("historical replay uses exact attempt check not successful rerun", func(t *testing.T) {
+		report := generateLooseGateReport(t, 1, "success",
+			[]any{looseGateJob(101, 1, "renamed-gate", "failure")},
+			[]any{
+				looseGateCheck(901, 101, "failure"),
+				looseGateCheck(902, 202, "success"),
+			},
+		)
+		if report.Gate.Status != "failure" || !report.Gate.Authoritative {
+			t.Fatalf("historical replay should use attempt 1 failure: %+v", report.Gate)
+		}
+	})
+
+	t.Run("historical replay never falls back to later successful check", func(t *testing.T) {
+		report := generateLooseGateReport(t, 1, "success",
+			[]any{looseGateJob(101, 1, "renamed-gate", "success")},
+			[]any{looseGateCheck(902, 202, "success")},
+		)
+		if report.Gate.Status != "unknown" || report.Gate.Authoritative {
+			t.Fatalf("later attempt success must not be used: %+v", report.Gate)
+		}
+		if !hasDiagnosticCode(report, "gate-check-attribution-unavailable") {
+			t.Fatalf("missing attribution diagnostic: %+v", report.Diagnostics)
+		}
+	})
+
+	t.Run("missing or invalid check identity rejected", func(t *testing.T) {
+		for name, check := range map[string]map[string]any{
+			"missing check id": func() map[string]any {
+				value := looseGateCheck(0, 200, "success")
+				delete(value, "id")
+				return value
+			}(),
+			"missing details url": func() map[string]any {
+				value := looseGateCheck(900, 200, "success")
+				delete(value, "details_url")
+				return value
+			}(),
+			"wrong run details": func() map[string]any {
+				value := looseGateCheck(900, 200, "success")
+				value["details_url"] = "https://github.com/peterjokumsen/ci-reporting/actions/runs/999/job/200"
+				return value
+			}(),
+			"missing commit": func() map[string]any {
+				value := looseGateCheck(900, 200, "success")
+				value["head_sha"] = ""
+				return value
+			}(),
+			"incomplete check": func() map[string]any {
+				value := looseGateCheck(900, 200, "success")
+				value["status"] = "in_progress"
+				return value
+			}(),
+		} {
+			t.Run(name, func(t *testing.T) {
+				report := generateLooseGateReport(t, 2, "success",
+					[]any{looseGateJob(200, 2, "renamed-gate", "success")},
+					[]any{check},
+				)
+				if report.Gate.Status != "unknown" || report.Gate.Authoritative {
+					t.Fatalf("invalid check identity should not be authoritative: %+v", report.Gate)
+				}
+				if !hasDiagnosticCode(report, "gate-check-attribution-unavailable") {
+					t.Fatalf("missing attribution diagnostic: %+v", report.Diagnostics)
+				}
+			})
+		}
+	})
+
+	t.Run("missing attempt job evidence rejected", func(t *testing.T) {
+		report := generateLooseGateReport(t, 2, "success",
+			[]any{},
+			[]any{looseGateCheck(900, 200, "success")},
+		)
+		if report.Gate.Status != "unknown" || report.Gate.Authoritative {
+			t.Fatalf("missing jobs evidence must not authenticate check: %+v", report.Gate)
+		}
+		if !hasDiagnosticCode(report, "gate-check-attribution-unavailable") {
+			t.Fatalf("missing attribution diagnostic: %+v", report.Diagnostics)
+		}
+	})
+
+	t.Run("ambiguous check attribution rejected", func(t *testing.T) {
+		report := generateLooseGateReport(t, 2, "success",
+			[]any{looseGateJob(200, 2, "renamed-gate", "failure")},
+			[]any{
+				looseGateCheck(901, 200, "success"),
+				looseGateCheck(902, 200, "failure"),
+			},
+		)
+		if report.Gate.Status != "unknown" || report.Gate.Authoritative {
+			t.Fatalf("ambiguous check attribution must not be authoritative: %+v", report.Gate)
+		}
+		if !hasDiagnosticCode(report, "gate-check-attribution-unavailable") {
+			t.Fatalf("missing attribution diagnostic: %+v", report.Diagnostics)
+		}
+	})
+
+	t.Run("conflicting check and job outcomes report mismatch", func(t *testing.T) {
+		checkSuccessJobFailure := generateLooseGateReport(t, 2, "success",
+			[]any{looseGateJob(200, 2, "renamed-gate", "failure")},
+			[]any{looseGateCheck(900, 200, "success")},
+		)
+		if checkSuccessJobFailure.Gate.Status != "success" || !checkSuccessJobFailure.Gate.Authoritative {
+			t.Fatalf("check outcome should remain authoritative with mismatch diagnostic: %+v", checkSuccessJobFailure.Gate)
+		}
+		if !hasDiagnosticCode(checkSuccessJobFailure, "gate-check-mismatch") {
+			t.Fatalf("missing gate-check-mismatch diagnostic: %+v", checkSuccessJobFailure.Diagnostics)
+		}
+
+		checkFailureJobSuccess := generateLooseGateReport(t, 2, "success",
+			[]any{looseGateJob(200, 2, "renamed-gate", "success")},
+			[]any{looseGateCheck(900, 200, "failure")},
+		)
+		if checkFailureJobSuccess.Gate.Status != "failure" || !checkFailureJobSuccess.Gate.Authoritative {
+			t.Fatalf("failing check should remain authoritative: %+v", checkFailureJobSuccess.Gate)
+		}
+		if !hasDiagnosticCode(checkFailureJobSuccess, "gate-check-mismatch") {
+			t.Fatalf("missing gate-check-mismatch diagnostic: %+v", checkFailureJobSuccess.Diagnostics)
+		}
+	})
 }
