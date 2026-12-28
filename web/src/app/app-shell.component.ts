@@ -1,16 +1,13 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import {
+  DASHBOARD_SECTIONS,
+  sectionLabel,
+  type DashboardSection,
+} from './report-navigation';
 import type { ReportThemePreference } from './report-theme';
 import { ReportThemeSelectorComponent } from './report-theme-selector.component';
 
-export const DASHBOARD_SECTIONS = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'affected', label: 'Affected projects' },
-  { id: 'nx', label: 'Nx execution' },
-  { id: 'quality', label: 'Tests & quality' },
-  { id: 'screenshots', label: 'Screenshots' },
-] as const;
-
-export type DashboardSection = (typeof DASHBOARD_SECTIONS)[number]['id'];
+export { DASHBOARD_SECTIONS, type DashboardSection };
 
 export const APP_FALLBACK_TITLE = 'CI Report Dashboard';
 
@@ -27,6 +24,7 @@ export class AppShellComponent {
   readonly dashboardAvailable = input(false);
   readonly screenshotsAvailable = input(false);
   readonly repository = input<string | null>(null);
+  readonly indexHref = input<string | null>(null);
   readonly themePreference = input.required<ReportThemePreference>();
 
   readonly sectionChange = output<DashboardSection>();
@@ -38,6 +36,10 @@ export class AppShellComponent {
 
   sectionAvailable(section: DashboardSection): boolean {
     return section === 'screenshots' ? this.screenshotsAvailable() : this.dashboardAvailable();
+  }
+
+  label(section: DashboardSection): string {
+    return sectionLabel(section);
   }
 
   selectSection(section: DashboardSection): void {

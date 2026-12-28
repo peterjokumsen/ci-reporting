@@ -8,7 +8,7 @@ import {
   inject,
   signal,
 } from '@angular/core';
-import { AppShellComponent, type DashboardSection } from './app-shell.component';
+import { AppShellComponent } from './app-shell.component';
 import { ComparisonViewerComponent } from './comparison-viewer.component';
 import { DashboardAffectedComponent } from './dashboard/dashboard-affected.component';
 import { DashboardDataService } from './dashboard/dashboard-data.service';
@@ -23,18 +23,18 @@ import { ReportHeaderComponent } from './report-header.component';
 import { ReportMatrixComponent } from './report-matrix.component';
 import { ReportOverviewComponent } from './report-overview.component';
 import type { DashboardReport } from './dashboard/dashboard-report';
+import {
+  indexHrefForPathname,
+  parseSectionSearch,
+  sectionLabel,
+  updateSectionSearch,
+  type DashboardSection,
+  type ParsedSection,
+} from './report-navigation';
 import { ReportStateService } from './report-state.service';
 import type { ReportThemePreference } from './report-theme';
 import { ReportThemeService } from './report-theme.service';
 import type { ViewerMode } from './report-url';
-
-const SECTION_TITLES: Record<DashboardSection, string> = {
-  overview: 'Overview',
-  affected: 'Affected projects',
-  nx: 'Nx execution',
-  quality: 'Tests & quality',
-  screenshots: 'Screenshots',
-};
 
 @Component({
   selector: 'ci-ci-dashboard-root',
@@ -67,6 +67,8 @@ export class AppComponent implements OnInit, OnDestroy {
   readonly dashboardError = signal<string | null>(null);
 
   readonly selectedSection = signal<DashboardSection | null>(null);
+  readonly indexHref = signal<string | null>(null);
+  readonly navigationNotices = signal<readonly string[]>([]);
   readonly activeSection = computed<DashboardSection>(() => {
     const selected = this.selectedSection();
     if (selected) return selected;
@@ -77,7 +79,7 @@ export class AppComponent implements OnInit, OnDestroy {
   });
   readonly repository = computed(() => this.dashboardReport()?.repository?.trim() || null);
   readonly documentTitle = computed(() => {
-    const section = SECTION_TITLES[this.activeSection()];
+    const section = sectionLabel(this.activeSection());
     const repository = this.repository();
     return repository
       ? `${section} · ${repository} — CI Report`
@@ -113,22 +115,48 @@ export class AppComponent implements OnInit, OnDestroy {
       ).length,
   );
 
+  private destroyed = false;
+
+  private readonly handleSectionPopState = (): void => {
+    if (typeof window === 'undefined') return;
+    this.restoreSectionFromLocation(parseSectionSearch(window.location.search));
+  };
+
   constructor() {
     effect(() => {
       if (typeof document !== 'undefined') {
         document.title = this.documentTitle();
       }
     });
+    if (typeof window !== 'undefined') {
+      window.addEventListener('popstate', this.handleSectionPopState);
+    }
   }
 
   ngOnInit(): void {
+    if (typeof window !== 'undefined') {
+      this.indexHref.set(indexHrefForPathname(window.location.pathname));
+    }
+    let requested: ParsedSection =
+      typeof window !== 'undefined'
+        ? parseSectionSearch(window.location.search)
+        : { section: null, invalid: null };
     if (
       typeof window !== 'undefined' &&
+      requested.section === null &&
+      requested.invalid === null &&
       new URLSearchParams(window.location.search).has('shot')
     ) {
-      this.selectedSection.set('screenshots');
+      requested = { section: 'screenshots', invalid: null };
     }
-    void Promise.all([this.state.loadOptional(), this.loadDashboard()]);
+    if (requested.section !== null) {
+      this.selectedSection.set(requested.section);
+    }
+    void Promise.all([this.state.loadOptional(), this.loadDashboard()]).then(() => {
+      if (!this.destroyed) {
+        this.restoreSectionFromLocation(requested);
+      }
+    });
   }
 
   private async loadDashboard(): Promise<void> {
@@ -149,11 +177,72 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.destroyed = true;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('popstate', this.handleSectionPopState);
+    }
     this.state.destroy();
   }
 
   selectSection(section: DashboardSection): void {
     this.selectedSection.set(section);
+    this.navigationNotices.set([]);
+    this.setSectionUrl(section, 'push');
+  }
+
+  sectionAvailable(section: DashboardSection): boolean {
+    return section === 'screenshots' ? Boolean(this.manifest()) : this.dashboardState() === 'loaded';
+  }
+
+  private fallbackSection(): DashboardSection {
+    if (this.dashboardState() === 'loaded') return 'overview';
+    if (this.manifest()) return 'screenshots';
+    if (this.dashboardState() === 'error') return 'overview';
+    if (this.state.error()) return 'screenshots';
+    return 'overview';
+  }
+
+  private restoreSectionFromLocation(requested: ParsedSection): void {
+    const notices: string[] = [];
+    let target = requested.section;
+    if (requested.invalid !== null) {
+      const fallback = this.fallbackSection();
+      notices.push(
+        `Unknown section "${requested.invalid}" was ignored; showing ${sectionLabel(fallback)}.`,
+      );
+      target = fallback;
+    } else if (target !== null && !this.sectionAvailable(target)) {
+      const fallback = this.fallbackSection();
+      if (fallback !== target) {
+        notices.push(
+          `${sectionLabel(target)} is unavailable in this report; showing ${sectionLabel(fallback)}.`,
+        );
+        target = fallback;
+      }
+    }
+    const shouldRewrite =
+      requested.invalid !== null ||
+      (requested.section !== null && target !== requested.section);
+    this.selectedSection.set(target);
+    this.navigationNotices.set(notices);
+    if (shouldRewrite && target !== null) {
+      this.setSectionUrl(target, 'replace');
+    }
+  }
+
+  private setSectionUrl(section: DashboardSection | null, mode: 'push' | 'replace'): void {
+    if (typeof window === 'undefined' || typeof window.history?.pushState !== 'function') return;
+    const search = updateSectionSearch(window.location.search, section);
+    if (window.location.search === search) return;
+    const url = new URL(window.location.href);
+    url.search = search;
+    url.hash = '';
+    const target = `${url.pathname}${url.search}`;
+    if (mode === 'push') {
+      window.history.pushState(null, '', target);
+    } else {
+      window.history.replaceState(null, '', target);
+    }
   }
 
   setThemePreference(preference: ReportThemePreference): void {

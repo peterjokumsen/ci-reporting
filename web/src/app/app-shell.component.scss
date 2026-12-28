@@ -18,6 +18,22 @@
   min-width: 0;
 }
 
+.shell-index-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-bottom: var(--report-space-2);
+  color: var(--report-primary);
+  font-size: var(--report-font-size-sm);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.shell-index-link:hover,
+.shell-index-link:focus-visible {
+  text-decoration: underline;
+}
+
 .eyebrow {
   margin: 0;
   color: var(--report-primary);

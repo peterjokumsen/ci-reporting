@@ -10,6 +10,7 @@ describe('AppShellComponent', () => {
     fixture.componentRef.setInput('dashboardAvailable', true);
     fixture.componentRef.setInput('screenshotsAvailable', false);
     fixture.componentRef.setInput('repository', 'example-org/example-app');
+    fixture.componentRef.setInput('indexHref', '/ci-reporting/');
     fixture.componentRef.setInput('themePreference', 'system');
     const selected: string[] = [];
     fixture.componentInstance.sectionChange.subscribe((value) => selected.push(value));
@@ -27,6 +28,9 @@ describe('AppShellComponent', () => {
       'unavailable',
     );
     expect(element.querySelectorAll('[data-testid^="report-theme-"]')).toHaveLength(3);
+    expect(element.querySelector('[data-testid="report-index-link"]')?.getAttribute('href')).toBe(
+      '/ci-reporting/',
+    );
 
     element.querySelector<HTMLButtonElement>('[data-testid="nav-nx"]')!.click();
     expect(selected).toEqual(['nx']);
@@ -61,5 +65,6 @@ describe('AppShellComponent', () => {
       'repository metadata unavailable',
     );
     expect(element.textContent).not.toContain('ci-reporting');
+    expect(element.querySelector('[data-testid="report-index-link"]')).toBeNull();
   });
 });

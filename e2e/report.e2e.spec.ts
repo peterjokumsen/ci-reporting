@@ -42,10 +42,17 @@ function run(command: string, args: string[]): string {
   });
 }
 
-function startStaticServer(root: string): Promise<string> {
+function startStaticServer(root: string, prefix = '/ci-reporting'): Promise<string> {
   server = createServer((request, response) => {
     try {
-      const pathname = decodeURIComponent(new URL(request.url ?? '/', 'http://127.0.0.1').pathname);
+      const requestPath = decodeURIComponent(
+        new URL(request.url ?? '/', 'http://127.0.0.1').pathname,
+      );
+      if (requestPath !== prefix && !requestPath.startsWith(`${prefix}/`)) {
+        response.writeHead(404, { 'content-type': 'text/plain' }).end('not found');
+        return;
+      }
+      const pathname = requestPath.slice(prefix.length) || '/';
       const relative = normalize(pathname).replace(/^([/\\])+/, '');
       if (relative.startsWith('..')) {
         response.writeHead(400).end('bad path');
@@ -73,7 +80,7 @@ function startStaticServer(root: string): Promise<string> {
       if (!address || typeof address === 'string') {
         throw new Error('Could not bind static test server');
       }
-      resolveUrl(`http://127.0.0.1:${address.port}`);
+      resolveUrl(`http://127.0.0.1:${address.port}${prefix}`);
     });
   });
 }
@@ -359,6 +366,7 @@ test.beforeAll(async () => {
     '2026-12-28T00:02:00Z',
   ]);
   siteDir = legacySiteDir;
+  cpSync(reportDir, join(siteDir, 'standalone'), { recursive: true });
 
   baseUrl = await startStaticServer(siteDir);
   browser = await chromium.launch();
@@ -600,6 +608,66 @@ test('keeps mobile header spacing compact between title, theme, navigation and c
     expect(spacing.navToContent).toBeLessThanOrEqual(32);
   }
   await context.close();
+});
+
+test('supports report index links, section deep links, history and safe fallbacks under a base path', async () => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+
+  await page.goto(`${baseUrl}/pr/42/?section=quality&view=changes&status=changed`);
+  await page.waitForSelector('#dashboard-quality-title');
+  await expect(page.locator('[data-testid="nav-quality"]')).toHaveAttribute('aria-current', 'page');
+  await expect(page).toHaveTitle(/Tests & quality · example-org\/example-app/);
+  expect(new URL(page.url()).pathname).toBe('/ci-reporting/pr/42/');
+  expect(new URL(page.url()).searchParams.get('view')).toBe('changes');
+  expect(new URL(page.url()).searchParams.get('status')).toBe('changed');
+
+  await page.locator('[data-testid="nav-screenshots"]').click();
+  await page.waitForSelector('[data-testid="filter-toolbar"]');
+  await expect(page.locator('[data-testid="nav-screenshots"]')).toHaveAttribute('aria-current', 'page');
+  await expect(page).toHaveTitle(/Screenshots · example-org\/example-app/);
+  await expect(page.locator('[data-testid="view-changes"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-testid="active-filters"]')).toContainText('Status: changed');
+  expect(new URL(page.url()).searchParams.get('section')).toBe('screenshots');
+
+  await page.goBack();
+  await page.waitForSelector('#dashboard-quality-title');
+  await expect(page.locator('[data-testid="nav-quality"]')).toHaveAttribute('aria-current', 'page');
+  await page.goForward();
+  await page.waitForSelector('[data-testid="filter-toolbar"]');
+  await expect(page.locator('[data-testid="nav-screenshots"]')).toHaveAttribute('aria-current', 'page');
+
+  await page.goto(`${baseUrl}/pr/42/?section=not-a-section&view=changes&status=changed`);
+  await page.waitForSelector('#dashboard-overview-title');
+  await expect(page.locator('[data-testid="navigation-notices"]')).toContainText(
+    'Unknown section "not-a-section" was ignored; showing Overview.',
+  );
+  const fallbackUrl = new URL(page.url());
+  expect(fallbackUrl.searchParams.get('section')).toBe('overview');
+  expect(fallbackUrl.searchParams.get('view')).toBe('changes');
+  expect(fallbackUrl.searchParams.get('status')).toBe('changed');
+  await page.locator('[data-testid="nav-screenshots"]').click();
+  await page.waitForSelector('[data-testid="filter-toolbar"]');
+  await expect(page.locator('[data-testid="view-changes"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-testid="active-filters"]')).toContainText('Status: changed');
+
+  await page.locator('[data-testid="report-index-link"]').click();
+  await page.waitForSelector('h1');
+  await expect(page).toHaveURL(`${baseUrl}/`);
+  await expect(page.locator('h1')).toContainText('acme/widgets');
+
+  await page.goto(`${baseUrl}/nightly/`);
+  await page.waitForSelector('#dashboard-overview-title');
+  await expect(page.locator('[data-testid="report-index-link"]')).toHaveAttribute(
+    'href',
+    '/ci-reporting/',
+  );
+
+  await page.goto(`${baseUrl}/standalone/`);
+  await page.waitForSelector('#dashboard-overview-title');
+  await expect(page.locator('h1')).toContainText('example-org/example-app');
+  await expect(page.locator('[data-testid="report-index-link"]')).toHaveCount(0);
+  expect(errors).toEqual([]);
 });
 
 test('renders minimal generic dashboard from arbitrary evidence without optional integrations', async () => {

@@ -164,6 +164,17 @@ screenshot links). Reports without repository metadata show a truthful generic
 identity from assembly `meta.json` (populated from `dashboard.json` and
 preserved for older snapshots during root-index regeneration).
 
+## Navigation, section links and report index
+
+Dashboard sections use the shareable `section` query parameter (`overview`,
+`affected`, `nx`, `quality`, `screenshots`) and restore on reload and
+browser back/forward navigation while preserving screenshot filter, sort,
+view, `shot` and `mode` parameters. Invalid or unavailable section links fall
+back to an available section with an announced notice without discarding valid
+screenshot URL state. Assembled `nightly/` and `pr/<number>/` reports link back
+to the generated report index at the site root (including repository subpath
+hosting); standalone reports do not render a fabricated index link.
+
 ## Shared theme and compatibility
 
 - Theme preference is stored under

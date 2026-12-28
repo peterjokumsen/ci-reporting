@@ -4,10 +4,19 @@
     [dashboardAvailable]="dashboardState() === 'loaded'"
     [screenshotsAvailable]="!!manifest()"
     [repository]="repository()"
+    [indexHref]="indexHref()"
     [themePreference]="themePreference()"
     (sectionChange)="selectSection($event)"
     (themePreferenceChange)="setThemePreference($event)"
   />
+
+  @if (navigationNotices().length > 0) {
+    <output class="navigation-notices" data-testid="navigation-notices" aria-live="polite">
+      @for (notice of navigationNotices(); track notice) {
+        <span class="navigation-notice">{{ notice }}</span>
+      }
+    </output>
+  }
 
   @if (activeSection() === 'screenshots') {
     <ci-report-header
