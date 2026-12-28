@@ -37,6 +37,8 @@ func TestCIWorkflowEvidenceAndGateContracts(t *testing.T) {
 	}
 }
 
+var topLevelPermissions = regexp.MustCompile(`(?m)^permissions:`)
+
 func TestDogfoodReportWorkflowContracts(t *testing.T) {
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, ".github/workflows/dogfood-report.yml")
@@ -46,7 +48,8 @@ func TestDogfoodReportWorkflowContracts(t *testing.T) {
 		"workflows: [ci]",
 		"types: [completed]",
 		"workflow_dispatch:",
-		"permissions:\n  contents: read\n  actions: read\n  checks: read\n  pull-requests: read",
+		"permissions:\n      contents: read\n      actions: read",
+		"permissions:\n      contents: read\n      actions: read\n      checks: read\n      pull-requests: read",
 		"persist-credentials: false",
 		"scripts/resolve-dogfood-source.sh",
 		"scripts/fetch-ci-artifacts.sh",
@@ -98,6 +101,9 @@ func TestDogfoodReportWorkflowContracts(t *testing.T) {
 	retentions := strings.Count(workflow, "retention-days:")
 	if uploads == 0 || uploads != retentions {
 		t.Fatalf("every dogfood-report upload must have explicit retention-days: uploads=%d retentions=%d", uploads, retentions)
+	}
+	if topLevelPermissions.MatchString(workflow) {
+		t.Fatal("workflow-level permissions must be moved to individual jobs")
 	}
 	checkoutBlocks := strings.Count(workflow, "uses: actions/checkout@")
 	if checkoutBlocks != 2 {
@@ -176,6 +182,9 @@ func TestDogfoodReleasedWorkflowContracts(t *testing.T) {
 	}
 	if strings.Count(workflow, "permissions:\n      contents: read\n      actions: read") < 1 {
 		t.Fatal("released jobs must use read-only permissions")
+	}
+	if topLevelPermissions.MatchString(workflow) {
+		t.Fatal("workflow-level permissions must be moved to individual jobs")
 	}
 }
 

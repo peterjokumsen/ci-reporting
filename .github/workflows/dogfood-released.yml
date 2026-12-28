@@ -16,12 +16,6 @@ name: dogfood-released
         default: ''
         type: string
 
-permissions:
-  contents: read
-  actions: read
-  checks: read
-  pull-requests: read
-
 concurrency:
   group: dogfood-released-${{ github.event.workflow_run.id || inputs.run_id || github.run_id }}
   cancel-in-progress: false
@@ -38,6 +32,9 @@ jobs:
        github.event.workflow_run.conclusion == 'success') ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       run_id: ${{ steps.context.outputs.run_id }}
       run_attempt: ${{ steps.context.outputs.run_attempt }}
