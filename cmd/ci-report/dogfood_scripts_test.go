@@ -356,14 +356,20 @@ out=""
 while [[ $# -gt 0 ]]; do
   if [[ "$1" == "-o" ]]; then out="$2"; shift 2; else shift; fi
 done
-if [[ "$out" == *"sonar-gate.json"* ]]; then echo '{"projectStatus":{"status":"OK"}}' > "$out"; else echo '{"analyses":[{"key":"a1"}]}' > "$out"; fi
+if [[ "$out" == *"sonar-gate.json"* ]]; then
+  echo '{"projectStatus":{"status":"OK"}}' > "$out"
+elif [[ "$out" == *"sonar-pull-requests.json"* ]]; then
+  echo '{"pullRequests":[{"key":"61","status":{"qualityGateStatus":"OK"},"commit":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]}' > "$out"
+else
+  echo '{"analyses":[{"key":"a1"}]}' > "$out"
+fi
 `)
 	sonarOut := filepath.Join(dir, "sonar")
 	output, err = runScript(t, root, "fetch-sonar-evidence.sh", []string{"PATH=" + mockDir + ":" + os.Getenv("PATH"), "MOCK_CURL_LOG=" + curlLog}, sonarOut, "project_key", "feat/x", "61")
 	if err != nil {
 		t.Fatalf("sonar fetch failed: %v\n%s", err, output)
 	}
-	for _, file := range []string{"sonar-gate.json", "sonar-analyses.json"} {
+	for _, file := range []string{"sonar-gate.json", "sonar-analyses.json", "sonar-pull-requests.json"} {
 		if _, err := os.Stat(filepath.Join(sonarOut, file)); err != nil {
 			t.Errorf("missing sonar evidence %s", file)
 		}
@@ -372,8 +378,8 @@ if [[ "$out" == *"sonar-gate.json"* ]]; then echo '{"projectStatus":{"status":"O
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(calls), "pullRequest=61") || strings.Contains(string(calls), "branch=") {
-		t.Fatalf("PR sonar call did not use pullRequest context: %s", calls)
+	if !strings.Contains(string(calls), "pullRequest=61") || strings.Contains(string(calls), "branch=") || !strings.Contains(string(calls), "project_pull_requests/list") {
+		t.Fatalf("PR sonar call did not use pullRequest/PR-list context: %s", calls)
 	}
 	if err := os.WriteFile(curlLog, nil, 0o644); err != nil {
 		t.Fatal(err)
@@ -387,8 +393,11 @@ if [[ "$out" == *"sonar-gate.json"* ]]; then echo '{"projectStatus":{"status":"O
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(calls), "branch=main") || strings.Contains(string(calls), "pullRequest=") {
-		t.Fatalf("branch sonar call did not use branch context: %s", calls)
+	if !strings.Contains(string(calls), "branch=main") || strings.Contains(string(calls), "pullRequest=") || strings.Contains(string(calls), "project_pull_requests/list") {
+		t.Fatalf("branch sonar call did not use branch context only: %s", calls)
+	}
+	if _, err := os.Stat(filepath.Join(branchOut, "sonar-pull-requests.json")); !os.IsNotExist(err) {
+		t.Fatal("branch sonar fetch must not write pull request evidence")
 	}
 	failOut := filepath.Join(dir, "sonar-fail")
 	output, err = runScript(t, root, "fetch-sonar-evidence.sh", []string{"PATH=" + mockDir + ":" + os.Getenv("PATH"), "MOCK_CURL_LOG=" + curlLog, "MOCK_CURL_FAIL=1"}, failOut, "project_key", "main", "")

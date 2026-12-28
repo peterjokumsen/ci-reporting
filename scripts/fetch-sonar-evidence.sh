@@ -56,3 +56,8 @@ fi
 
 fetch "${out_dir}/sonar-gate.json" "${gate_args[@]}"
 fetch "${out_dir}/sonar-analyses.json" "${analyses_args[@]}"
+if [[ -n "$pr_number" ]]; then
+  fetch "${out_dir}/sonar-pull-requests.json" \
+    --get "https://sonarcloud.io/api/project_pull_requests/list" \
+    --data-urlencode "project=${project_key}"
+fi

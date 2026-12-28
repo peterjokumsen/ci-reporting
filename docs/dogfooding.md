@@ -38,8 +38,12 @@ counts.
 - `context.json` for base-ref/base-SHA and lane provenance when available.
 - `go-test.json`, `web-test.json`, `e2e-results.json` for test totals.
 - `coverage.out` and `lcov.info` for coverage groups.
-- `sonar-gate.json` and `sonar-analyses.json` from the public SonarCloud API
-  for quality-gate and analysis provenance.
+- `sonar-gate.json`, `sonar-analyses.json` and (for PRs)
+  `sonar-pull-requests.json` from the public SonarCloud API for quality-gate
+  and analysis provenance. Sonar evidence is only accepted when the source
+  run's `sonar` job succeeded and the PR/analysis revision matches the source
+  commit; skipped/failed jobs or mismatched revisions are reported as
+  unavailable instead of borrowing another commit's result.
 - `manifest.json` and optional `visual-evidence.json` for visual evidence.
 
 Retries are represented by the source run attempt and current-attempt job
