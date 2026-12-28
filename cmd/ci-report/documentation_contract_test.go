@@ -1,0 +1,157 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func TestDocumentationCoversCLIAndWorkflowBehavior(t *testing.T) {
+	root := repoRoot(t)
+
+	mainGo := readContractFile(t, root, "cmd/ci-report/main.go")
+	flagPattern := regexp.MustCompile(`fs\.(?:String|Int|Int64)\("([^"]+)"`)
+	cliDoc := readContractFile(t, root, "docs/cli.md")
+	for _, match := range flagPattern.FindAllStringSubmatch(mainGo, -1) {
+		flag := "--" + match[1]
+		if !strings.Contains(cliDoc, flag) {
+			t.Errorf("docs/cli.md is missing CLI flag %s", flag)
+		}
+	}
+	requireText(t, "docs/cli.md", cliDoc,
+		"ci-report version",
+		"ci-report build",
+		"ci-report assemble",
+		"ci-report baseline",
+		"Exit codes",
+		"Failure behaviour",
+	)
+
+	workflow := readContractFile(t, root, ".github/workflows/reusable-publish.yml")
+	workflowDoc := readContractFile(t, root, "docs/workflows.md")
+	inInputs := false
+	inputLine := regexp.MustCompile(`^      ([a-z0-9_]+):$`)
+	for _, line := range strings.Split(workflow, "\n") {
+		if line == "    outputs:" || line == "jobs:" {
+			inInputs = false
+		}
+		if line == "    inputs:" {
+			inInputs = true
+			continue
+		}
+		if inInputs {
+			if match := inputLine.FindStringSubmatch(line); match != nil {
+				if !strings.Contains(workflowDoc, "`"+match[1]+"`") {
+					t.Errorf("docs/workflows.md is missing reusable workflow input %s", match[1])
+				}
+			}
+		}
+	}
+	if !strings.Contains(workflowDoc, "`site_artifact_name`") {
+		t.Error("docs/workflows.md is missing reusable workflow output site_artifact_name")
+	}
+
+	action := readContractFile(t, root, ".github/actions/publish-report/action.yml")
+	inActionInputs := false
+	actionInput := regexp.MustCompile(`^  ([a-z0-9-]+):$`)
+	for _, line := range strings.Split(action, "\n") {
+		if line == "runs:" {
+			inActionInputs = false
+		}
+		if line == "inputs:" {
+			inActionInputs = true
+			continue
+		}
+		if inActionInputs {
+			if match := actionInput.FindStringSubmatch(line); match != nil {
+				if !strings.Contains(workflowDoc, "`"+match[1]+"`") {
+					t.Errorf("docs/workflows.md is missing composite action input %s", match[1])
+				}
+			}
+		}
+	}
+
+	releaseDoc := readContractFile(t, root, "docs/release.md")
+	requireText(t, "docs/release.md", releaseDoc,
+		"ci-report-viewer-<tag>.tar.gz",
+		"ci-report-viewer-<tag>.tar.gz.sha256",
+		"ci-report-cli-<tag>-linux-amd64.tar.gz",
+		"ci-report-cli-<tag>-linux-amd64.tar.gz.sha256",
+		"version.json",
+		"manifestSchemaVersion",
+		"sha256sum -c",
+	)
+
+	readme := readContractFile(t, root, "README.md")
+	for _, heading := range []string{"## Architecture", "## Prerequisites", "## Installation", "## Quick start", "## Documentation"} {
+		if !strings.Contains(readme, heading) {
+			t.Errorf("README.md is missing %q", heading)
+		}
+	}
+	requireText(t, "README.md", readme, "consumer-managed deployment", "reusable-publish.yml")
+
+	webReadme := readContractFile(t, root, "web/README.md")
+	requireText(t, "web/README.md", webReadme,
+		"Dashboard contract",
+		"Expected screenshot coverage",
+		"manifest.json",
+		"dashboard.json",
+		"version.json",
+		"ci-screenshot-report-theme",
+	)
+
+	migration := readContractFile(t, root, "docs/migration.md")
+	requireText(t, "docs/migration.md", migration,
+		"examples/consumer-repo",
+		"reusable-publish.yml",
+		"existing_site_artifact_name",
+		"ci_report_version",
+		"max_prs",
+	)
+
+	exampleReadme := readContractFile(t, root, "examples/consumer-repo/README.md")
+	requireText(t, "examples/consumer-repo/README.md", exampleReadme,
+		"CI_REPORT_VERSION",
+		"reusable-publish.yml",
+		"pages: write",
+		"expected-coverage.json",
+	)
+
+	for relative, content := range map[string]string{
+		"README.md":                        readme,
+		"docs/cli.md":                      cliDoc,
+		"docs/workflows.md":                workflowDoc,
+		"docs/release.md":                  releaseDoc,
+		"docs/migration.md":                migration,
+		"web/README.md":                    webReadme,
+		"AGENTS.md":                        readContractFile(t, root, "AGENTS.md"),
+		"CONTRIBUTING.md":                  readContractFile(t, root, "CONTRIBUTING.md"),
+		"examples/consumer-repo/README.md": exampleReadme,
+	} {
+		if strings.Contains(strings.ToLower(content), "memorywell") ||
+			strings.Contains(strings.ToLower(content), "memwell") ||
+			strings.Contains(content, "apps/ci-dashboard") {
+			t.Errorf("%s contains removed repository-specific assumptions", relative)
+		}
+		if strings.Contains(content, "@latest") {
+			t.Errorf("%s contains a floating latest reference", relative)
+		}
+	}
+}
+
+func TestExampleConsumerFilesArePresentAndIndependent(t *testing.T) {
+	root := repoRoot(t)
+	for _, relative := range []string{
+		"examples/consumer-repo/.github/workflows/ci-report.yml",
+		"examples/consumer-repo/.github/ci-report/expected-coverage.json",
+		"examples/consumer-repo/.github/ci-report/dashboard.json",
+		"examples/consumer-repo/scripts/generate-example-screenshots.sh",
+		"examples/consumer-repo/README.md",
+	} {
+		if _, err := os.Stat(filepath.Join(root, relative)); err != nil {
+			t.Errorf("example consumer file missing: %s: %v", relative, err)
+		}
+	}
+}
