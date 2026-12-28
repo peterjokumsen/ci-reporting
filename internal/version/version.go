@@ -7,7 +7,7 @@ import (
 )
 
 // FallbackVersion is used for source builds that have no build metadata.
-const FallbackVersion = "v0.1.0"
+const FallbackVersion = "v0.0.0" // x-release-please-version
 
 // Version can be injected at build time with:
 //

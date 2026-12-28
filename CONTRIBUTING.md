@@ -88,6 +88,15 @@ Keep `README.md`, `docs/cli.md`, `docs/workflows.md`, `docs/release.md`,
 behavior. Documentation contract tests check option/input names and release
 asset references.
 
+## Releases
+
+Releases are automated with release-please. Use Conventional Commits (`fix:`,
+`feat:`, `!`/`BREAKING CHANGE:`) so the release PR contains the expected
+version bump and changelog entry, then merge the release PR when ready. Do not
+push `v*` tags manually; pre-releases and asset republishing use the
+`publish-release` workflow's manual dispatch. See [docs/release.md](docs/release.md)
+for details and required GitHub App secrets.
+
 ## Stacked PRs
 
 - Use `gh stack` for dependent changes; identify dependencies and target branches.

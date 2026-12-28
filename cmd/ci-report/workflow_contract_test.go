@@ -80,9 +80,9 @@ func TestPublishingWorkflowContracts(t *testing.T) {
 		"--max-prs",
 	)
 
-	release := readContractFile(t, root, ".github/workflows/release.yml")
-	rejectText(t, "release.yml", release, "@"+"latest")
-	requireText(t, "release.yml", release,
+	release := readContractFile(t, root, ".github/workflows/publish-release.yml")
+	rejectText(t, "publish-release.yml", release, "@"+"latest")
+	requireText(t, "publish-release.yml", release,
 		"scripts/package-viewer.sh",
 		"scripts/verify-release-assets.sh",
 		"internal/version.Version",
@@ -93,6 +93,66 @@ func TestPublishingWorkflowContracts(t *testing.T) {
 		"go test ./...",
 		"pnpm test --watch=false",
 	)
+}
+
+func TestReleaseAutomationContracts(t *testing.T) {
+	root := repoRoot(t)
+	release := readContractFile(t, root, ".github/workflows/release.yml")
+	requireText(t, "release.yml", release,
+		"workflow_run:",
+		"googleapis/release-please-action@",
+		"actions/create-github-app-token@",
+		"secrets.RELEASE_APP_ID",
+		"secrets.RELEASE_APP_PRIVATE_KEY",
+		"release-please-config.json",
+		".release-please-manifest.json",
+		"dispatches",
+		"client_payload",
+		"publish-release",
+	)
+	rejectText(t, "release.yml", release,
+		"actions/checkout",
+		"workflow_dispatch:",
+		"softprops/action-gh-release",
+		"tags:\n      - 'v*'",
+	)
+
+	publish := readContractFile(t, root, ".github/workflows/publish-release.yml")
+	requireText(t, "publish-release.yml", publish,
+		"repository_dispatch:",
+		"workflow_dispatch:",
+		"actions/checkout@",
+		"ci-success",
+		"gh release upload",
+		"gh release edit",
+		"--draft=false",
+		"steps.target.outputs.mode",
+	)
+	rejectText(t, "publish-release.yml", publish,
+		"workflow_run:",
+		"softprops/action-gh-release",
+		"tags:\n      - 'v*'",
+	)
+
+	config := readContractFile(t, root, "release-please-config.json")
+	requireText(t, "release-please-config.json", config,
+		`"release-type": "go"`,
+		`"include-component-in-tag": false`,
+		`"bump-minor-pre-major": true`,
+		`"draft": true`,
+		`"force-tag-creation": true`,
+		`"initial-version": "0.1.0"`,
+		`"web/package.json"`,
+		`"jsonpath": "$.version"`,
+		`"internal/version/version.go"`,
+		`"type": "generic"`,
+	)
+	manifest := readContractFile(t, root, ".release-please-manifest.json")
+	requireText(t, ".release-please-manifest.json", manifest, `".": "0.0.0"`)
+	versionFile := readContractFile(t, root, "internal/version/version.go")
+	requireText(t, "internal/version/version.go", versionFile, "x-release-please-version")
+	packageJSON := readContractFile(t, root, "web/package.json")
+	requireText(t, "web/package.json", packageJSON, `"version": "0.0.0"`)
 }
 
 func TestConsumerExampleContracts(t *testing.T) {
@@ -139,6 +199,7 @@ func TestWorkflowActionsArePinnedToCommitSHAs(t *testing.T) {
 	paths := []string{
 		".github/workflows/ci.yml",
 		".github/workflows/release.yml",
+		".github/workflows/publish-release.yml",
 		".github/workflows/reusable-publish.yml",
 		".github/actions/publish-report/action.yml",
 		"examples/consumer-repo/.github/workflows/ci-report.yml",
