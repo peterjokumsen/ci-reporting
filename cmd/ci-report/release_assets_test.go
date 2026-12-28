@@ -111,6 +111,21 @@ func TestPackageViewerRejectsInvalidTagAndMissingBuild(t *testing.T) {
 	}
 }
 
+func TestReleaseScriptsRejectNonSemanticTags(t *testing.T) {
+	root := repoRoot(t)
+	for _, script := range []string{"package-viewer.sh", "verify-release-assets.sh"} {
+		for _, tag := range []string{"latest", "v1.2", "v1.2.3.4", "v1.2.3-", "v1.2.3-rc..1"} {
+			args := []string{filepath.Join(root, "scripts", script), tag}
+			if script == "package-viewer.sh" {
+				args = append(args, t.TempDir(), t.TempDir())
+			}
+			if err := exec.Command("bash", args...).Run(); err == nil {
+				t.Errorf("%s accepted invalid tag %q", script, tag)
+			}
+		}
+	}
+}
+
 func TestVerifyReleaseAssetsValidatesViewerAndCli(t *testing.T) {
 	root := repoRoot(t)
 	releaseDir := t.TempDir()

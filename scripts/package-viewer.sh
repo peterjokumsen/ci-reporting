@@ -10,7 +10,7 @@ tag="$1"
 dist_dir="${2:-web/dist/browser}"
 output_dir="${3:-dist/release}"
 
-if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]]; then
+if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
   echo "Release tag must be a semantic version such as v0.1.0: $tag" >&2
   exit 1
 fi
