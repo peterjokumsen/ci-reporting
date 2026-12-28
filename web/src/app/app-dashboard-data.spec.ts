@@ -55,6 +55,15 @@ describe('AppComponent dashboard data loading', () => {
     nx.click();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('ci-dashboard-nx')).not.toBeNull();
+
+    const quality = fixture.nativeElement.querySelector(
+      '[data-testid="nav-quality"]',
+    ) as HTMLButtonElement;
+    quality.click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain(
+      'Tests, coverage, Sonar and visual evidence',
+    );
   });
 
   it('reports invalid dashboard data without breaking the screenshot report', async () => {
