@@ -1,0 +1,340 @@
+name: dogfood-report
+
+'on':
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: CI workflow run ID to report on
+        required: true
+        type: string
+      run_attempt:
+        description: CI run attempt number (defaults to the latest attempt)
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  pull-requests: read
+
+concurrency:
+  group: dogfood-report-${{ github.event.workflow_run.id || inputs.run_id || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      run_id: ${{ steps.context.outputs.run_id }}
+      run_attempt: ${{ steps.context.outputs.run_attempt }}
+      head_sha: ${{ steps.context.outputs.head_sha }}
+      head_ref: ${{ steps.context.outputs.head_ref }}
+      event: ${{ steps.context.outputs.event }}
+      pr_number: ${{ steps.context.outputs.pr_number }}
+      trusted: ${{ steps.context.outputs.trusted }}
+      conclusion: ${{ steps.context.outputs.conclusion }}
+      run_url: ${{ steps.context.outputs.run_url }}
+      base_ref: ${{ steps.context.outputs.base_ref }}
+      base_sha: ${{ steps.context.outputs.base_sha }}
+    steps:
+      - name: Checkout trusted workflow tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve source CI run
+        id: context
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_RUN_ID: ${{ inputs.run_id }}
+          INPUT_RUN_ATTEMPT: ${{ inputs.run_attempt }}
+          WORKFLOW_RUN_JSON: ${{ toJSON(github.event.workflow_run) }}
+        run: |
+          set -euo pipefail
+          bash scripts/resolve-dogfood-source.sh \
+            "$EVENT_NAME" "$INPUT_RUN_ID" "$INPUT_RUN_ATTEMPT" "$GITHUB_REPOSITORY" \
+            >> "$GITHUB_OUTPUT"
+
+  source-report:
+    needs: resolve
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+    timeout-minutes: 20
+    steps:
+      - name: Checkout trusted workflow tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27'
+      - name: Fetch CI evidence artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ needs.resolve.outputs.run_id }}
+          RUN_ATTEMPT: ${{ needs.resolve.outputs.run_attempt }}
+          OUTPUT_DIR: evidence
+        run: bash scripts/fetch-ci-artifacts.sh "$RUN_ID" "$RUN_ATTEMPT" "$GITHUB_REPOSITORY" "$OUTPUT_DIR"
+      - name: Fetch SonarCloud evidence
+        shell: bash
+        env:
+          PR_NUMBER: ${{ needs.resolve.outputs.pr_number }}
+          HEAD_REF: ${{ needs.resolve.outputs.head_ref }}
+        run: bash scripts/fetch-sonar-evidence.sh evidence peterjokumsen_ci-reporting "$HEAD_REF" "$PR_NUMBER"
+      - name: Write provenance context
+        shell: bash
+        env:
+          EVENT: ${{ needs.resolve.outputs.event }}
+          HEAD_REF: ${{ needs.resolve.outputs.head_ref }}
+          HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
+          BASE_REF: ${{ needs.resolve.outputs.base_ref }}
+          BASE_SHA: ${{ needs.resolve.outputs.base_sha }}
+          PR_NUMBER: ${{ needs.resolve.outputs.pr_number }}
+          RUN_ID: ${{ needs.resolve.outputs.run_id }}
+          RUN_ATTEMPT: ${{ needs.resolve.outputs.run_attempt }}
+          RUN_URL: ${{ needs.resolve.outputs.run_url }}
+          CONCLUSION: ${{ needs.resolve.outputs.conclusion }}
+          LANE: source
+        run: |
+          set -euo pipefail
+          bash scripts/write-dogfood-context.sh evidence/context.json "$GITHUB_REPOSITORY"
+      - name: Build trusted report helper tooling
+        run: |
+          set -euo pipefail
+          mkdir -p dist/tools
+          go build -o dist/tools/ci-dogfood ./cmd/ci-dogfood
+      - name: Select baseline, compare and build source report
+        id: report
+        shell: bash
+        env:
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ needs.resolve.outputs.run_id }}
+          RUN_URL: ${{ needs.resolve.outputs.run_url }}
+          PR_NUMBER: ${{ needs.resolve.outputs.pr_number }}
+        run: |
+          set -euo pipefail
+          candidate_cli="$PWD/evidence/candidate-tools/ci-report"
+          candidate_viewer="$PWD/evidence/candidate-viewer"
+          dogfood="$PWD/dist/tools/ci-dogfood"
+          report_state="unavailable"
+          compare_result="skipped"
+          baseline_status="not-run"
+          baseline_reason="baseline selection was not run"
+          capture_result="unknown"
+          if [[ -f evidence/jobs.json ]]; then
+            capture_result="$(jq -r --arg name e2e '(.jobs // [])[] | select(.name == $name) | (.conclusion // .status // "unknown")' evidence/jobs.json 2>/dev/null | head -n1 || true)"
+            capture_result="${capture_result:-unknown}"
+          fi
+          if [[ -x "$candidate_cli" ]]; then
+            if [[ -d evidence/viewer-screenshots ]]; then
+              if "$candidate_cli" baseline \
+                --workflows ci.yml \
+                --repository "$REPO" \
+                --branch main \
+                --artifact-name viewer-screenshots \
+                --destination evidence/baseline-screenshots \
+                --exclude-run-id "$RUN_ID" \
+                --max-runs 30 \
+                --output evidence/baseline.json; then
+                baseline_status="$(jq -r '.status // "unknown"' evidence/baseline.json)"
+                baseline_reason="$(jq -r '.reason // ""' evidence/baseline.json)"
+              else
+                baseline_status="unavailable"
+                baseline_reason="baseline selection failed"
+                echo "::warning::Baseline selection command failed."
+              fi
+            fi
+            if [[ -d evidence/viewer-screenshots ]]; then
+              baseline_label="none (no baseline found)"
+              baseline_dir="evidence/missing-baseline"
+              if [[ -f evidence/baseline.json ]]; then
+                baseline_label="$(jq -r '.label // "none (no baseline found)"' evidence/baseline.json)"
+              fi
+              if [[ "$baseline_status" == "available" ]]; then
+                baseline_dir="evidence/baseline-screenshots"
+              fi
+              if "$candidate_cli" compare \
+                --current evidence/viewer-screenshots \
+                --baseline "$baseline_dir" \
+                --output evidence/visual-diff \
+                --results evidence/visual-results.json \
+                --baseline-label "$baseline_label"; then
+                compare_result="success"
+              else
+                compare_result="failure"
+                echo "::warning::Visual comparison failed."
+              fi
+            fi
+            "$dogfood" visual \
+              --baseline-selection evidence/baseline.json \
+              --expected-coverage evidence/expected-coverage.json \
+              --screenshots evidence/viewer-screenshots \
+              --context evidence/context.json \
+              --jobs evidence/jobs.json \
+              --capture-result "$capture_result" \
+              --compare-result "$compare_result" \
+              --metadata-output evidence/visual-metadata.json \
+              --evidence-output evidence/visual-evidence.json
+          fi
+          if [[ -x "$candidate_cli" && -f "$candidate_viewer/index.html" ]]; then
+            args=(build --current evidence/viewer-screenshots --app-dir "$candidate_viewer" --output dist/report)
+            if [[ -f evidence/expected-coverage.json ]]; then
+              args+=(--expected-coverage evidence/expected-coverage.json)
+            fi
+            if [[ -f evidence/visual-metadata.json ]]; then
+              args+=(--metadata evidence/visual-metadata.json)
+            fi
+            if [[ -f evidence/visual-results.json ]]; then
+              args+=(--results evidence/visual-results.json --diff-dir evidence/visual-diff)
+            fi
+            if "$candidate_cli" "${args[@]}"; then
+              report_state="built"
+            else
+              report_state="failed"
+              echo "::warning::Candidate CLI report build failed."
+            fi
+          fi
+          {
+            echo "report_state=${report_state}"
+            echo "capture_result=${capture_result}"
+            echo "compare_result=${compare_result}"
+            echo "baseline_status=${baseline_status}"
+            echo "baseline_reason=${baseline_reason}"
+          } >> "$GITHUB_OUTPUT"
+      - name: Generate dashboard
+        shell: bash
+        env:
+          REPORT_STATE: ${{ steps.report.outputs.report_state }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/dashboard
+          args=(dashboard --evidence evidence --output dist/dashboard/dashboard.json --repository "$GITHUB_REPOSITORY" --lane source)
+          if [[ -f dist/report/manifest.json ]]; then
+            args+=(--manifest dist/report/manifest.json)
+          fi
+          "$PWD/dist/tools/ci-dogfood" "${args[@]}"
+          if [[ "$REPORT_STATE" == "built" ]]; then
+            cp dist/dashboard/dashboard.json dist/report/dashboard.json
+          fi
+      - name: Assemble source report site
+        if: steps.report.outputs.report_state == 'built'
+        shell: bash
+        env:
+          PR_NUMBER: ${{ needs.resolve.outputs.pr_number }}
+          RUN_URL: ${{ needs.resolve.outputs.run_url }}
+        run: |
+          set -euo pipefail
+          candidate_cli="$PWD/evidence/candidate-tools/ci-report"
+          if [[ -n "$PR_NUMBER" ]]; then
+            "$candidate_cli" assemble \
+              --report dist/report --output dist/site \
+              --kind pr --pr-number "$PR_NUMBER" --max-prs 5 --run-url "$RUN_URL"
+          else
+            "$candidate_cli" assemble \
+              --report dist/report --output dist/site \
+              --kind nightly --max-prs 5 --run-url "$RUN_URL"
+          fi
+      - name: Upload PR source dashboard
+        if: always() && needs.resolve.outputs.pr_number != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-source-dashboard-pr-${{ needs.resolve.outputs.pr_number }}
+          path: dist/dashboard/dashboard.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Upload main source dashboard
+        if: always() && needs.resolve.outputs.pr_number == ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-source-dashboard
+          path: dist/dashboard/dashboard.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Upload PR source report artifacts
+        if: steps.report.outputs.report_state == 'built' && needs.resolve.outputs.pr_number != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-source-pr-${{ needs.resolve.outputs.pr_number }}
+          path: dist/report/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload PR source site artifact
+        if: steps.report.outputs.report_state == 'built' && needs.resolve.outputs.pr_number != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-source-site-pr-${{ needs.resolve.outputs.pr_number }}
+          path: dist/site/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload main source report artifacts
+        if: steps.report.outputs.report_state == 'built' && needs.resolve.outputs.pr_number == ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-source-report
+          path: dist/report/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload main source site artifact
+        if: steps.report.outputs.report_state == 'built' && needs.resolve.outputs.pr_number == ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-source-site
+          path: dist/site/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Append source lane summary
+        if: always()
+        shell: bash
+        env:
+          RUN_ID: ${{ needs.resolve.outputs.run_id }}
+          RUN_ATTEMPT: ${{ needs.resolve.outputs.run_attempt }}
+          RUN_URL: ${{ needs.resolve.outputs.run_url }}
+          HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
+          HEAD_REF: ${{ needs.resolve.outputs.head_ref }}
+          EVENT: ${{ needs.resolve.outputs.event }}
+          CONCLUSION: ${{ needs.resolve.outputs.conclusion }}
+          PR_NUMBER: ${{ needs.resolve.outputs.pr_number }}
+          TRUSTED: ${{ needs.resolve.outputs.trusted }}
+          REPORT_STATE: ${{ steps.report.outputs.report_state }}
+          CAPTURE_RESULT: ${{ steps.report.outputs.capture_result }}
+          COMPARE_RESULT: ${{ steps.report.outputs.compare_result }}
+          BASELINE_STATUS: ${{ steps.report.outputs.baseline_status }}
+          BASELINE_REASON: ${{ steps.report.outputs.baseline_reason }}
+          ARTIFACT_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}#artifacts
+        run: |
+          set -euo pipefail
+          report_state="${REPORT_STATE:-not-run}"
+          report_artifact="ci-report-source-report"
+          site_artifact="ci-report-source-site"
+          dashboard_artifact="ci-report-source-dashboard"
+          if [[ -n "$PR_NUMBER" ]]; then
+            report_artifact="ci-report-source-pr-${PR_NUMBER}"
+            site_artifact="ci-report-source-site-pr-${PR_NUMBER}"
+            dashboard_artifact="ci-report-source-dashboard-pr-${PR_NUMBER}"
+          fi
+          {
+            echo "## CI report dogfooding — source lane"
+            echo ""
+            echo "- Source CI run: [ci #${RUN_ID} attempt ${RUN_ATTEMPT}](${RUN_URL}) — event \`${EVENT}\`, conclusion \`${CONCLUSION}\`"
+            echo "- Candidate commit: \`${HEAD_SHA}\` (\`${HEAD_REF}\`)"
+            echo "- Trusted main/scheduled provenance: \`${TRUSTED}\`"
+            echo "- Candidate source report: \`${report_state}\` (candidate CLI and viewer artifacts from the tested commit)"
+            echo "- Visual evidence: capture \`${CAPTURE_RESULT:-unknown}\`, baseline \`${BASELINE_STATUS:-not-run}\` (\`${BASELINE_REASON:-unavailable}\`), comparison \`${COMPARE_RESULT:-skipped}\`"
+            echo "- Artifacts: dashboard \`${dashboard_artifact}\`; report \`${report_artifact}\`; site \`${site_artifact}\` — [run artifacts](${ARTIFACT_URL})"
+            if [[ -n "$PR_NUMBER" ]]; then
+              echo "- Pull request #${PR_NUMBER}: artifact-only, least privilege, no deployment credentials or Pages write."
+            else
+              echo "- Main/source lane: nightly-kind site artifact; trusted publish job (when present) consumes only trusted main/scheduled artifacts."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

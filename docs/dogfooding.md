@@ -76,6 +76,56 @@ pnpm test
 # screenshots are written to ../dist/.playwright/screenshots
 ```
 
+## Source and released consumer lanes
+
+Two isolated downstream workflows consume the authoritative `ci` run without
+changing `ci-success`, the release workflow or release eligibility:
+
+### Source lane (`dogfood-report.yml`)
+
+- Triggered by `workflow_run` for `ci` completion (all conclusions) and by
+  `workflow_dispatch` for an explicit run ID.
+- Resolves run ID, attempt, event, commit, PR and base context, then downloads
+  existing CI evidence/artifacts from that run via `scripts/fetch-ci-artifacts.sh`.
+  Failed/skipped jobs and missing artifacts are recorded honestly rather than
+  blocking report generation.
+- Uses the candidate CLI (`candidate-tools` artifact) and candidate production
+  viewer (`candidate-viewer` artifact) built by CI from the same tested commit.
+- Selects a trusted `main` screenshot baseline with `ci-report baseline`,
+  compares with the candidate CLI, builds visual metadata with `ci-dogfood`,
+  builds the report with `ci-report build`, generates `dashboard.json` with
+  `ci-dogfood dashboard --lane source`, and assembles the site with the
+  candidate CLI.
+- PR reports are artifact-only (`ci-report-source-pr-<n>` /
+  `ci-report-source-site-pr-<n>`, 7-day retention) with read-only permissions,
+  no secrets and no Pages credentials. Main reports are uploaded as
+  `ci-report-source-report` / `ci-report-source-site` (14-day retention) for
+  trusted publishing; `dashboard.json` is also uploaded separately.
+- Appends a concise Actions summary with source run, attempt, commit, visual
+  evidence state, artifact names and run artifact links.
+
+### Released lane (`dogfood-released.yml`)
+
+- Runs only for successful trusted `main` CI runs (manual dispatch is also
+  restricted to `main`).
+- Pins one exact release tag in `CI_REPORT_VERSION` (`v0.1.0`) and uses that
+  same exact tag for the checksum-verified CLI, viewer and reusable publishing
+  workflow reference. There is no fallback to candidate source, floating latest
+  or partial assets.
+- Verifies release availability through the GitHub API, failing closed into an
+  explicit blocked summary when the release is missing, draft, published but
+  incomplete or otherwise unusable. Release recovery (#55) is therefore never
+  bypassed silently.
+- Downloads the four release assets, verifies SHA-256 checksums and archive
+  contents/versions with `scripts/verify-release-assets.sh`, extracts the
+  released CLI/viewer, builds the report with those exact released assets and
+  assembles the site via
+  `reusable-publish.yml@v0.1.0` / `ci_report_version: v0.1.0`.
+- Uploads clearly distinguishable artifacts
+  (`ci-report-released-<tag>-report` and `ci-report-released-<tag>-site`) and
+  never deploys to Pages. It is isolated from source report failures, release
+  automation and release writes.
+
 Local reproduction (requires a directory containing the evidence files):
 
 ```sh

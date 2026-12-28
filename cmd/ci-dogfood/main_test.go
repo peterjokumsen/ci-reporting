@@ -86,3 +86,18 @@ func TestRunVisualCLI(t *testing.T) {
 		t.Fatalf("visual evidence output missing: %v", err)
 	}
 }
+
+func TestRunCompareCLI(t *testing.T) {
+	dir := t.TempDir()
+	results := filepath.Join(dir, "results.json")
+	runCompare([]string{
+		"--current", filepath.Join(dir, "missing-current"),
+		"--baseline", filepath.Join(dir, "missing-baseline"),
+		"--output", filepath.Join(dir, "diff"),
+		"--results", results,
+		"--baseline-label", "test baseline",
+	})
+	if _, err := os.Stat(results); err != nil {
+		t.Fatalf("comparison results missing: %v", err)
+	}
+}

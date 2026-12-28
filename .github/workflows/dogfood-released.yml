@@ -1,0 +1,338 @@
+name: dogfood-released
+
+'on':
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: CI workflow run ID to report on
+        required: true
+        type: string
+      run_attempt:
+        description: CI run attempt number (defaults to the latest attempt)
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  pull-requests: read
+
+concurrency:
+  group: dogfood-released-${{ github.event.workflow_run.id || inputs.run_id || github.run_id }}
+  cancel-in-progress: false
+
+env:
+  CI_REPORT_VERSION: v0.1.0
+
+jobs:
+  prepare:
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.conclusion == 'success') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    outputs:
+      run_id: ${{ steps.context.outputs.run_id }}
+      run_attempt: ${{ steps.context.outputs.run_attempt }}
+      head_sha: ${{ steps.context.outputs.head_sha }}
+      head_ref: ${{ steps.context.outputs.head_ref }}
+      event: ${{ steps.context.outputs.event }}
+      pr_number: ${{ steps.context.outputs.pr_number }}
+      conclusion: ${{ steps.context.outputs.conclusion }}
+      run_url: ${{ steps.context.outputs.run_url }}
+      base_ref: ${{ steps.context.outputs.base_ref }}
+      base_sha: ${{ steps.context.outputs.base_sha }}
+      available: ${{ steps.release.outputs.available }}
+      reason: ${{ steps.release.outputs.reason }}
+      release_id: ${{ steps.release.outputs.release_id }}
+      release_url: ${{ steps.release.outputs.release_url }}
+      release_tag: ${{ steps.release.outputs.release_tag }}
+    steps:
+      - name: Checkout trusted workflow tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve source CI run
+        id: context
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_RUN_ID: ${{ inputs.run_id }}
+          INPUT_RUN_ATTEMPT: ${{ inputs.run_attempt }}
+          WORKFLOW_RUN_JSON: ${{ toJSON(github.event.workflow_run) }}
+        run: |
+          set -euo pipefail
+          bash scripts/resolve-dogfood-source.sh \
+            "$EVENT_NAME" "$INPUT_RUN_ID" "$INPUT_RUN_ATTEMPT" "$GITHUB_REPOSITORY" \
+            >> "$GITHUB_OUTPUT"
+      - name: Require successful trusted main source
+        shell: bash
+        env:
+          SOURCE_EVENT: ${{ steps.context.outputs.event }}
+          SOURCE_REF: ${{ steps.context.outputs.head_ref }}
+          SOURCE_CONCLUSION: ${{ steps.context.outputs.conclusion }}
+          SOURCE_TRUSTED: ${{ steps.context.outputs.trusted }}
+        run: |
+          set -euo pipefail
+          if [[ "$SOURCE_TRUSTED" != "true" || "$SOURCE_EVENT" != "push" || "$SOURCE_REF" != "main" || "$SOURCE_CONCLUSION" != "success" ]]; then
+            echo "Released consumer lane requires a successful trusted main CI run." >&2
+            exit 1
+          fi
+      - name: Check pinned release availability
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash scripts/check-release-availability.sh \
+            "$GITHUB_REPOSITORY" "$CI_REPORT_VERSION" "$GITHUB_OUTPUT"
+      - name: Annotate release blocker
+        if: steps.release.outputs.available != 'true'
+        shell: bash
+        env:
+          REASON: ${{ steps.release.outputs.reason }}
+        run: |
+          echo "::warning title=Released consumer lane blocked::Pinned release ${CI_REPORT_VERSION} is unavailable (${REASON}); no source or floating latest fallback was used."
+
+  released-report:
+    needs: prepare
+    if: needs.prepare.outputs.available == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+    timeout-minutes: 20
+    steps:
+      - name: Checkout trusted consumer tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27'
+      - name: Download and verify pinned release assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$CI_REPORT_VERSION"
+          rm -rf dist/release
+          mkdir -p dist/release/viewer dist/release/cli
+          gh release download "$tag" \
+            --repo peterjokumsen/ci-reporting \
+            --dir dist/release \
+            --pattern "ci-report-viewer-${tag}.tar.gz" \
+            --pattern "ci-report-viewer-${tag}.tar.gz.sha256" \
+            --pattern "ci-report-cli-${tag}-linux-amd64.tar.gz" \
+            --pattern "ci-report-cli-${tag}-linux-amd64.tar.gz.sha256"
+          bash scripts/verify-release-assets.sh "$tag" dist/release
+          tar -xzf "dist/release/ci-report-viewer-${tag}.tar.gz" -C dist/release/viewer
+          tar -xzf "dist/release/ci-report-cli-${tag}-linux-amd64.tar.gz" -C dist/release/cli
+          test "$("dist/release/cli/ci-report" version)" = "ci-report ${tag}"
+          jq -e --arg tag "$tag" '.version == $tag and .manifestSchemaVersion == 1' \
+            dist/release/viewer/version.json >/dev/null
+      - name: Fetch CI evidence artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ needs.prepare.outputs.run_id }}
+          RUN_ATTEMPT: ${{ needs.prepare.outputs.run_attempt }}
+          OUTPUT_DIR: evidence
+          SKIP_CANDIDATE_ARTIFACTS: 'true'
+        run: bash scripts/fetch-ci-artifacts.sh "$RUN_ID" "$RUN_ATTEMPT" "$GITHUB_REPOSITORY" "$OUTPUT_DIR"
+      - name: Fetch SonarCloud evidence
+        shell: bash
+        env:
+          PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
+          HEAD_REF: ${{ needs.prepare.outputs.head_ref }}
+        run: bash scripts/fetch-sonar-evidence.sh evidence peterjokumsen_ci-reporting "$HEAD_REF" "$PR_NUMBER"
+      - name: Write provenance context
+        shell: bash
+        env:
+          EVENT: ${{ needs.prepare.outputs.event }}
+          HEAD_REF: ${{ needs.prepare.outputs.head_ref }}
+          HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
+          BASE_REF: ${{ needs.prepare.outputs.base_ref }}
+          BASE_SHA: ${{ needs.prepare.outputs.base_sha }}
+          PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
+          RUN_ID: ${{ needs.prepare.outputs.run_id }}
+          RUN_ATTEMPT: ${{ needs.prepare.outputs.run_attempt }}
+          RUN_URL: ${{ needs.prepare.outputs.run_url }}
+          CONCLUSION: ${{ needs.prepare.outputs.conclusion }}
+          LANE: released
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          bash scripts/write-dogfood-context.sh evidence/context.json "$GITHUB_REPOSITORY"
+      - name: Build trusted report helper tooling
+        run: |
+          set -euo pipefail
+          mkdir -p dist/tools
+          go build -o dist/tools/ci-dogfood ./cmd/ci-dogfood
+      - name: Build released-version report
+        shell: bash
+        env:
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ needs.prepare.outputs.run_id }}
+          RUN_URL: ${{ needs.prepare.outputs.run_url }}
+        run: |
+          set -euo pipefail
+          cli="$PWD/dist/release/cli/ci-report"
+          viewer="$PWD/dist/release/viewer"
+          dogfood="$PWD/dist/tools/ci-dogfood"
+          tag="$CI_REPORT_VERSION"
+          baseline_status="not-run"
+          baseline_reason="baseline selection was not run"
+          compare_result="skipped"
+          capture_result="unknown"
+          if [[ -f evidence/jobs.json ]]; then
+            capture_result="$(jq -r --arg name e2e '(.jobs // [])[] | select(.name == $name) | (.conclusion // .status // "unknown")' evidence/jobs.json 2>/dev/null | head -n1 || true)"
+            capture_result="${capture_result:-unknown}"
+          fi
+          if [[ -d evidence/viewer-screenshots ]]; then
+            if "$cli" baseline \
+              --workflows ci.yml \
+              --repository "$REPO" \
+              --branch main \
+              --artifact-name viewer-screenshots \
+              --destination evidence/baseline-screenshots \
+              --exclude-run-id "$RUN_ID" \
+              --max-runs 30 \
+              --output evidence/baseline.json; then
+              baseline_status="$(jq -r '.status // "unknown"' evidence/baseline.json)"
+              baseline_reason="$(jq -r '.reason // ""' evidence/baseline.json)"
+            else
+              baseline_status="unavailable"
+              baseline_reason="baseline selection failed"
+              echo "::warning::Baseline selection command failed."
+            fi
+            baseline_label="none (no baseline found)"
+            baseline_dir="evidence/missing-baseline"
+            if [[ -f evidence/baseline.json ]]; then
+              baseline_label="$(jq -r '.label // "none (no baseline found)"' evidence/baseline.json)"
+            fi
+            if [[ "$baseline_status" == "available" ]]; then
+              baseline_dir="evidence/baseline-screenshots"
+            fi
+            if "$dogfood" compare \
+              --current evidence/viewer-screenshots \
+              --baseline "$baseline_dir" \
+              --output evidence/visual-diff \
+              --results evidence/visual-results.json \
+              --baseline-label "$baseline_label"; then
+              compare_result="success"
+            else
+              compare_result="failure"
+              echo "::warning::Visual comparison failed."
+            fi
+          fi
+          "$dogfood" visual \
+            --baseline-selection evidence/baseline.json \
+            --expected-coverage evidence/expected-coverage.json \
+            --screenshots evidence/viewer-screenshots \
+            --context evidence/context.json \
+            --jobs evidence/jobs.json \
+            --capture-result "$capture_result" \
+            --compare-result "$compare_result" \
+            --metadata-output evidence/visual-metadata.json \
+            --evidence-output evidence/visual-evidence.json
+          args=(build --current evidence/viewer-screenshots --app-dir "$viewer" --output dist/report)
+          if [[ -f evidence/expected-coverage.json ]]; then
+            args+=(--expected-coverage evidence/expected-coverage.json)
+          fi
+          if [[ -f evidence/visual-metadata.json ]]; then
+            args+=(--metadata evidence/visual-metadata.json)
+          fi
+          if [[ -f evidence/visual-results.json ]]; then
+            args+=(--results evidence/visual-results.json --diff-dir evidence/visual-diff)
+          fi
+          "$cli" "${args[@]}"
+          mkdir -p dist/dashboard
+          "$dogfood" dashboard \
+            --evidence evidence \
+            --manifest dist/report/manifest.json \
+            --output dist/dashboard/dashboard.json \
+            --repository "$GITHUB_REPOSITORY" \
+            --lane released \
+            --release-tag "$tag"
+          cp dist/dashboard/dashboard.json dist/report/dashboard.json
+          test -f dist/report/index.html
+          test -f dist/report/manifest.json
+          test -f dist/report/dashboard.json
+          jq -e --arg tag "$tag" '.version == $tag and .manifestSchemaVersion == 1' \
+            dist/report/version.json >/dev/null
+          echo "Released report built with verified CLI and viewer ${tag} (baseline=${baseline_status}, compare=${compare_result})."
+      - name: Upload released report artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-released-${{ needs.prepare.outputs.release_tag }}-report
+          path: dist/report/
+          if-no-files-found: error
+          retention-days: 14
+
+  released-publish:
+    needs: [prepare, released-report]
+    if: needs.prepare.outputs.available == 'true'
+    permissions:
+      contents: read
+      actions: read
+    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-publish.yml@v0.1.0
+    with:
+      report_artifact_name: ci-report-released-${{ needs.prepare.outputs.release_tag }}-report
+      output_dir: dist/ci-report/released-site
+      site_artifact_name: ci-report-released-${{ needs.prepare.outputs.release_tag }}-site
+      kind: nightly
+      max_prs: '5'
+      run_url: ${{ needs.prepare.outputs.run_url }}
+      ci_report_version: v0.1.0
+
+  released-summary:
+    needs: [prepare, released-report, released-publish]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Append released lane summary
+        shell: bash
+        env:
+          AVAILABLE: ${{ needs.prepare.outputs.available }}
+          REASON: ${{ needs.prepare.outputs.reason }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+          RELEASE_URL: ${{ needs.prepare.outputs.release_url }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          RUN_URL: ${{ needs.prepare.outputs.run_url }}
+          RUN_ID: ${{ needs.prepare.outputs.run_id }}
+          RUN_ATTEMPT: ${{ needs.prepare.outputs.run_attempt }}
+          REPORT_RESULT: ${{ needs.released-report.result }}
+          PUBLISH_RESULT: ${{ needs.released-publish.result }}
+          PUBLISHED_ARTIFACT: ${{ needs.released-publish.outputs.site_artifact_name }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## CI report dogfooding — released lane"
+            echo ""
+            if [[ "$AVAILABLE" != "true" ]]; then
+              echo "- **BLOCKED:** pinned release \`${CI_REPORT_VERSION}\` is not consumable (\`${REASON:-unavailable}\`)."
+              echo "- Release evidence: ID \`${RELEASE_ID:-unknown}\`, URL \`${RELEASE_URL:-unavailable}\`."
+              echo "- Released lane was skipped; no fallback to candidate source or floating latest was used."
+            else
+              echo "- Pinned release: [${RELEASE_TAG:-$CI_REPORT_VERSION}](${RELEASE_URL:-unavailable}) (ID \`${RELEASE_ID:-unknown}\`)."
+              echo "- Source CI run: [ci #${RUN_ID:-unknown} attempt ${RUN_ATTEMPT:-unknown}](${RUN_URL:-unavailable})."
+              echo "- Verified CLI/viewer assets from \`${CI_REPORT_VERSION}\` checksums and versions; report build: \`${REPORT_RESULT:-unknown}\`."
+              echo "- Reusable publish workflow \`@v0.1.0\` result: \`${PUBLISH_RESULT:-unknown}\`; artifact \`${PUBLISHED_ARTIFACT:-unavailable}\`."
+              echo "- Released report artifact: \`ci-report-released-${RELEASE_TAG:-$CI_REPORT_VERSION}-report\` (artifact-only; no Pages deployment)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
