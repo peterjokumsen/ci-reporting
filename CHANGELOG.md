@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.0](https://github.com/peterjokumsen/ci-reporting/compare/v0.2.0...v0.3.0) (2026-12-28)
+
+
+### Features
+
+* **dogfood:** add minimal reusable-report lane and opt-in rich lane ([#77](https://github.com/peterjokumsen/ci-reporting/issues/77)) ([a82e97e](https://github.com/peterjokumsen/ci-reporting/commit/a82e97e18122021d27a8db59ec1e1da3807680bf))
+* **reporting:** extract generic evidence collection and dashboard generation ([#75](https://github.com/peterjokumsen/ci-reporting/issues/75)) ([40ca663](https://github.com/peterjokumsen/ci-reporting/commit/40ca6634a6e7d8f77fb0c0bf5204bff2499d44bc))
+* **workflow:** add end-to-end reusable report workflow ([#76](https://github.com/peterjokumsen/ci-reporting/issues/76)) ([1a8f02e](https://github.com/peterjokumsen/ci-reporting/commit/1a8f02e0f64582b3e7c2e569a90eec17b3a68ed5))
+
 ## [0.2.0](https://github.com/peterjokumsen/ci-reporting/compare/v0.1.0...v0.2.0) (2026-12-28)
 
 
