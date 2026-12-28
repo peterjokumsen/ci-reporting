@@ -50,6 +50,11 @@ describe('AppComponent dashboard data loading', () => {
     affected.click();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('#dashboard-affected-title')).not.toBeNull();
+
+    const nx = fixture.nativeElement.querySelector('[data-testid="nav-nx"]') as HTMLButtonElement;
+    nx.click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('ci-dashboard-nx')).not.toBeNull();
   });
 
   it('reports invalid dashboard data without breaking the screenshot report', async () => {
