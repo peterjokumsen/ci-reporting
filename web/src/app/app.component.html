@@ -159,6 +159,9 @@
         @case ('overview') {
           <ci-dashboard-overview [report]="report" />
         }
+        @case ('affected') {
+          <ci-dashboard-affected [report]="report" />
+        }
         @default {
           <section class="state-message">
             <h2>{{ activeSection() }}</h2>

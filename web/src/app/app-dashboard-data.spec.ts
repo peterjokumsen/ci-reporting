@@ -43,6 +43,13 @@ describe('AppComponent dashboard data loading', () => {
       '[data-testid="nav-overview"]',
     ) as HTMLButtonElement;
     expect(overview.textContent).not.toContain('unavailable');
+
+    const affected = fixture.nativeElement.querySelector(
+      '[data-testid="nav-affected"]',
+    ) as HTMLButtonElement;
+    affected.click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#dashboard-affected-title')).not.toBeNull();
   });
 
   it('reports invalid dashboard data without breaking the screenshot report', async () => {

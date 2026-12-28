@@ -9,6 +9,7 @@ import {
 } from '@angular/core';
 import { AppShellComponent, type DashboardSection } from './app-shell.component';
 import { ComparisonViewerComponent } from './comparison-viewer.component';
+import { DashboardAffectedComponent } from './dashboard/dashboard-affected.component';
 import { DashboardDataService } from './dashboard/dashboard-data.service';
 import { DashboardOverviewComponent } from './dashboard/dashboard-overview.component';
 import { resolveExpectedCoverage } from './expected-coverage';
@@ -30,6 +31,7 @@ import type { ViewerMode } from './report-url';
   imports: [
     AppShellComponent,
     ComparisonViewerComponent,
+    DashboardAffectedComponent,
     DashboardOverviewComponent,
     ReportFilterToolbarComponent,
     ReportGalleryComponent,
