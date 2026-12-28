@@ -50,34 +50,28 @@ export function isMatrixSuitable(manifest: ScreenshotManifest | null): boolean {
   return Boolean(manifest?.expected && manifest.expected.length > 0);
 }
 
+export const MATRIX_OUTCOME_DISPLAY: Record<
+  MatrixOutcome,
+  { label: string; cssClass: string }
+> = {
+  changed: { label: 'Changed', cssClass: 'status-changed' },
+  new: { label: 'New', cssClass: 'status-new' },
+  removed: { label: 'Removed', cssClass: 'status-removed' },
+  unchanged: { label: 'Unchanged', cssClass: 'status-unchanged' },
+  'expected-missing': { label: 'Missing', cssClass: 'matrix-status-missing' },
+  failed: { label: 'Failed capture', cssClass: 'matrix-status-failed' },
+  'not-run': { label: 'Not run', cssClass: 'matrix-status-not-run' },
+  'not-applicable': { label: 'Not applicable', cssClass: 'matrix-status-not-applicable' },
+  unsupported: { label: 'Unsupported', cssClass: 'matrix-status-unsupported' },
+  unknown: { label: 'Unknown', cssClass: 'matrix-status-unknown' },
+  'not-present': { label: 'Not present', cssClass: 'matrix-status-not-present' },
+};
+
 export function matrixOutcomeDisplay(outcome: MatrixOutcome): {
   label: string;
   cssClass: string;
 } {
-  switch (outcome) {
-    case 'changed':
-      return { label: 'Changed', cssClass: 'status-changed' };
-    case 'new':
-      return { label: 'New', cssClass: 'status-new' };
-    case 'removed':
-      return { label: 'Removed', cssClass: 'status-removed' };
-    case 'unchanged':
-      return { label: 'Unchanged', cssClass: 'status-unchanged' };
-    case 'expected-missing':
-      return { label: 'Missing', cssClass: 'matrix-status-missing' };
-    case 'failed':
-      return { label: 'Failed capture', cssClass: 'matrix-status-failed' };
-    case 'not-run':
-      return { label: 'Not run', cssClass: 'matrix-status-not-run' };
-    case 'not-applicable':
-      return { label: 'Not applicable', cssClass: 'matrix-status-not-applicable' };
-    case 'unsupported':
-      return { label: 'Unsupported', cssClass: 'matrix-status-unsupported' };
-    case 'unknown':
-      return { label: 'Unknown', cssClass: 'matrix-status-unknown' };
-    case 'not-present':
-      return { label: 'Not present', cssClass: 'matrix-status-not-present' };
-  }
+  return MATRIX_OUTCOME_DISPLAY[outcome];
 }
 
 /**
