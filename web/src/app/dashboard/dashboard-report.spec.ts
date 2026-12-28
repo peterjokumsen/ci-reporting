@@ -144,3 +144,253 @@ describe('dashboard report contract', () => {
     expect(GREEN_DASHBOARD_FIXTURE.tests.map((item) => item.status)).toContain('not-collected');
   });
 });
+
+
+describe('dashboard report validation coverage', () => {
+  function doc(): Record<string, any> {
+    return structuredClone(GREEN_DASHBOARD_FIXTURE) as unknown as Record<string, any>;
+  }
+
+  function expectInvalid(value: unknown, fragment?: string): void {
+    const result = validateDashboardReport(value);
+    expect(result.valid).toBe(false);
+    expect(result.report).toBeNull();
+    expect(result.errors.length).toBeGreaterThan(0);
+    if (fragment) {
+      expect(result.errors.join(' ')).toContain(fragment);
+    }
+  }
+
+  it('rejects malformed headers, runs and candidates', () => {
+    const missingSchema = doc();
+    delete missingSchema['schemaVersion'];
+    expectInvalid(missingSchema, 'schemaVersion');
+    const badKind = doc();
+    badKind['kind'] = 'other';
+    expectInvalid(badKind, 'kind');
+    const badGenerated = doc();
+    badGenerated['generatedAt'] = 'not-a-date';
+    expectInvalid(badGenerated, 'generatedAt');
+    const badRepository = doc();
+    badRepository['repository'] = '';
+    expectInvalid(badRepository, 'repository');
+    const badNoAffected = doc();
+    badNoAffected['noAffected'] = 'yes';
+    expectInvalid(badNoAffected, 'noAffected');
+
+    expectInvalid({ ...doc(), run: null }, 'run');
+    const missingRunKey = doc();
+    delete missingRunKey['run']['title'];
+    expectInvalid(missingRunKey, 'run.title');
+    const badRun = doc();
+    badRun['run']['attempt'] = 0;
+    badRun['run']['url'] = 'javascript:alert(1)';
+    badRun['run']['elapsedSeconds'] = -1;
+    expectInvalid(badRun, 'run.attempt');
+
+    expectInvalid({ ...doc(), candidate: [] }, 'candidate');
+    const missingCandidateKey = doc();
+    delete missingCandidateKey['candidate']['sha'];
+    expectInvalid(missingCandidateKey, 'candidate.sha');
+    const badCandidate = doc();
+    badCandidate['candidate']['pullRequest'] = -1;
+    expectInvalid(badCandidate, 'candidate.pullRequest');
+  });
+
+  it('rejects malformed scopes, gates and checks', () => {
+    expectInvalid({ ...doc(), scope: 'nope' }, 'scope');
+    const missingScope = doc();
+    delete missingScope['scope']['reason'];
+    expectInvalid(missingScope, 'scope.reason');
+    const badScopeSide = doc();
+    badScopeSide['scope']['incremental']['mode'] = '';
+    badScopeSide['scope']['incremental']['targets'] = 'not-array';
+    badScopeSide['scope']['incremental']['taskCount'] = -1;
+    badScopeSide['scope']['incremental']['affectedProjectsKnown'] = 'yes';
+    expectInvalid(badScopeSide, 'scope.incremental');
+    const badOverlap = doc();
+    badOverlap['scope']['overlap'] = null;
+    expectInvalid(badOverlap, 'scope.overlap');
+
+    expectInvalid({ ...doc(), gate: null }, 'gate');
+    const missingGate = doc();
+    delete missingGate['gate']['results'];
+    expectInvalid(missingGate, 'gate.results');
+    const badGate = doc();
+    badGate['gate']['authoritative'] = 'yes';
+    badGate['gate']['failedJobs'] = 'oops';
+    badGate['gate']['results'] = [
+      null,
+      { job: '', result: '', status: '', required: 'yes', reason: 4 },
+    ];
+    expectInvalid(badGate, 'gate.authoritative');
+
+    expectInvalid({ ...doc(), checks: 'nope' }, 'checks');
+    expectInvalid(makeDashboardFixture({ checks: [null] }), 'checks[0]');
+    const missingCheck = doc();
+    delete missingCheck['checks'][0]['status'];
+    expectInvalid(missingCheck, 'checks[0].status');
+    const badCheck = doc();
+    badCheck['checks'][0]['required'] = 'yes';
+    badCheck['checks'][0]['status'] = 'invalid';
+    badCheck['checks'][0]['durationSeconds'] = -1;
+    expectInvalid(badCheck, 'checks[0].status');
+  });
+
+  it('rejects malformed nx, test and coverage data', () => {
+    expectInvalid({ ...doc(), nx: null }, 'nx');
+    const missingNx = doc();
+    delete missingNx['nx']['cloud'];
+    expectInvalid(missingNx, 'nx.cloud');
+    const badNx = doc();
+    badNx['nx']['cloud']['runUrl'] = 'ftp://example.test';
+    badNx['nx']['aggregate']['total'] = -1;
+    badNx['nx']['aggregate']['tasksAvailable'] = 'yes';
+    badNx['nx']['invocations'] = 'no';
+    expectInvalid(badNx, 'nx.cloud');
+
+    const badInvocation = doc();
+    badInvocation['nx']['invocations'] = [
+      {
+        id: 'x',
+        mode: 'local',
+        scope: 'full',
+        durationSeconds: -1,
+        exitCode: -1,
+        available: 'yes',
+        metadataComplete: 'yes',
+        unavailableReason: 4,
+        summary: {},
+        tasks: [{ id: 't' }],
+      },
+    ];
+    expectInvalid(badInvocation, 'nx.invocations[0]');
+
+    const badNxLists = doc();
+    badNxLists['nx']['slowestTasks'] = [{ id: 1 }];
+    badNxLists['nx']['failedTasks'] = [{ id: 1 }];
+    badNxLists['nx']['byProject'] = [{ name: 'p', tasks: -1 }];
+    badNxLists['nx']['byTarget'] = 'no';
+    expectInvalid(badNxLists, 'nx.slowestTasks');
+
+    const badNxSections = doc();
+    badNxSections['nx']['timeline'] = { status: 'x', reason: 4, spanSeconds: -1 };
+    badNxSections['nx']['criticalPath'] = { status: 'x', reason: 4, durationSeconds: -1 };
+    badNxSections['nx']['resourceUsage'] = { status: '', mode: '', reason: 4, source: '', sampleCount: -1 };
+    badNxSections['nx']['workers'] = { requested: -1, started: -1, stopReason: 4 };
+    badNxSections['nx']['credits'] = { measured: -1, estimateCredits: -1, estimateKind: 4, reason: 4 };
+    expectInvalid(badNxSections, 'nx.timeline');
+
+    expectInvalid({ ...doc(), tests: 'no' }, 'tests');
+    expectInvalid(makeDashboardFixture({ tests: [null] }), 'tests[0]');
+    const badTest = doc();
+    badTest['tests'] = [
+      {
+        id: 't',
+        label: 'T',
+        platform: 'p',
+        producer: 'x',
+        status: 'passed',
+        total: -1,
+        passed: null,
+        failed: null,
+        skipped: null,
+        reason: 4,
+        projects: 'bad',
+      },
+    ];
+    expectInvalid(badTest, 'tests[0]');
+    expectInvalid(makeDashboardFixture({ tests: [{ ...GREEN_DASHBOARD_FIXTURE.tests[0], projects: [null] }] }), 'tests[0].projects[0]');
+
+    expectInvalid({ ...doc(), coverage: null }, 'coverage');
+    const badCoverage = doc();
+    badCoverage['coverage']['status'] = '';
+    badCoverage['coverage']['groups'] = [
+      {
+        id: 'c',
+        label: 'C',
+        status: 'available',
+        source: '',
+        totals: { linePercent: -1, branchPercent: null, linesCovered: -1, linesTotal: null, branchesCovered: null, branchesTotal: null },
+        reports: [null],
+        reason: 4,
+      },
+    ];
+    expectInvalid(badCoverage, 'coverage');
+    const badCoverageList = doc();
+    badCoverageList['coverage']['groups'] = 'no';
+    expectInvalid(badCoverageList, 'coverage.groups');
+  });
+
+  it('rejects malformed sonar, visual, timings, diagnostics, links and producers', () => {
+    expectInvalid({ ...doc(), sonar: null }, 'sonar');
+    const badSonar = doc();
+    badSonar['sonar']['dashboardUrl'] = 'javascript:alert(1)';
+    badSonar['sonar']['status'] = '';
+    expectInvalid(badSonar, 'sonar.dashboardUrl');
+    const missingSonar = doc();
+    delete missingSonar['sonar']['projectKey'];
+    expectInvalid(missingSonar, 'sonar.projectKey');
+
+    expectInvalid({ ...doc(), visual: null }, 'visual');
+    const badVisual = doc();
+    badVisual['visual']['baseline'] = { status: '', label: '', reason: 4, provenance: null };
+    badVisual['visual']['capture'] = { status: '', scope: '', complete: 'yes' };
+    badVisual['visual']['comparison'] = { status: '', complete: 'yes', comparable: 'yes', reason: 4, counts: null };
+    badVisual['visual']['counts'] = { changed: -1, new: null, removed: null, unchanged: null };
+    expectInvalid(badVisual, 'visual');
+    const badVisualProvenance = doc();
+    badVisualProvenance['visual']['baseline']['provenance'] = {
+      runId: -1,
+      runUrl: 'ftp://x',
+      commit: 2,
+      branch: 2,
+      pullRequest: -1,
+      capturedAt: 'bad',
+      status: 2,
+      scope: 2,
+    };
+    expectInvalid(badVisualProvenance, 'visual.baseline.provenance');
+
+    expectInvalid({ ...doc(), timings: null }, 'timings');
+    const badTimings = doc();
+    badTimings['timings']['status'] = '';
+    badTimings['timings']['elapsedSeconds'] = -1;
+    badTimings['timings']['completedJobSeconds'] = -1;
+    badTimings['timings']['jobs'] = [null, { id: -1, name: '', conclusion: 2, durationSeconds: -1, url: 'ftp://x' }];
+    expectInvalid(badTimings, 'timings');
+
+    expectInvalid({ ...doc(), diagnostics: 'no' }, 'diagnostics');
+    expectInvalid(makeDashboardFixture({ diagnostics: [null] }), 'diagnostics[0]');
+    const badDiagnostic = doc();
+    badDiagnostic['diagnostics'] = [
+      { severity: 'fatal', code: '', message: '', checkId: 2, url: 'ftp://x' },
+    ];
+    expectInvalid(badDiagnostic, 'diagnostics[0]');
+
+    expectInvalid({ ...doc(), links: 'no' }, 'links');
+    expectInvalid(makeDashboardFixture({ links: [null] }), 'links[0]');
+    const badLink = doc();
+    badLink['links'] = [{ label: '', url: 'javascript:1', kind: 'other' }];
+    expectInvalid(badLink, 'links[0]');
+
+    expectInvalid({ ...doc(), producers: 'no' }, 'producers');
+    expectInvalid(makeDashboardFixture({ producers: [null] }), 'producers[0]');
+    const badProducer = doc();
+    badProducer['producers'] = [{ producer: '', label: '', status: '' }];
+    expectInvalid(badProducer, 'producers[0]');
+  });
+
+  it('exercises synthetic fixture merge helpers', () => {
+    const custom = makeDashboardFixture({
+      run: { title: 'custom title' },
+      extra: { nested: true },
+    }) as unknown as Record<string, any>;
+    expect(custom['run']['title']).toBe('custom title');
+    expect(custom['extra']).toEqual({ nested: true });
+    const replaced = makeDashboardFixture({ run: 'not-an-object' } as unknown as Record<string, unknown>) as unknown as Record<string, any>;
+    expect(replaced['run']).toBe('not-an-object');
+    const nonRecordBase = makeDashboardFixture({ tests: 'replaced' } as unknown as Record<string, unknown>) as unknown as Record<string, any>;
+    expect(nonRecordBase['tests']).toBe('replaced');
+  });
+});
