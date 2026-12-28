@@ -39,18 +39,82 @@ jobs:
           token: ${{ steps.app-token.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
-      - name: Trigger release publishing
-        if: steps.release.outputs.release_created == 'true'
+      - name: Dispatch pending release drafts
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          RELEASE_TAG: ${{ steps.release.outputs.tag_name }}
-          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
-          if [[ -z "$RELEASE_TAG" || -z "$RELEASE_SHA" ]]; then
-            echo "release-please did not report a release tag and commit." >&2
+          repo="${GITHUB_REPOSITORY:?}"
+          if [[ ! "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "Invalid GITHUB_REPOSITORY: ${repo}" >&2
             exit 1
           fi
-          jq -n --arg tag "$RELEASE_TAG" --arg sha "$RELEASE_SHA" \
-            '{event_type: "publish-release", client_payload: {tag: $tag, sha: $sha}}' |
-            gh api -X POST "repos/${GITHUB_REPOSITORY}/dispatches" --input -
+
+          resolve_tag_sha() {
+            local tag="$1"
+            local ref object_type object_sha tag_json depth=0
+            if ! ref="$(gh api "repos/${repo}/git/ref/tags/${tag}")"; then
+              echo "Failed to resolve tag ${tag} for release dispatch." >&2
+              return 1
+            fi
+            object_type="$(jq -r '.object.type // empty' <<<"$ref")"
+            object_sha="$(jq -r '.object.sha // empty' <<<"$ref")"
+            while [[ "$object_type" == "tag" ]]; do
+              depth=$((depth + 1))
+              if (( depth > 10 )); then
+                echo "Tag ${tag} has too many nested annotated tag objects." >&2
+                return 1
+              fi
+              if [[ ! "$object_sha" =~ ^[0-9a-f]{40}$ ]]; then
+                echo "Tag ${tag} references invalid tag object SHA ${object_sha}." >&2
+                return 1
+              fi
+              if ! tag_json="$(gh api "repos/${repo}/git/tags/${object_sha}")"; then
+                echo "Failed to peel annotated tag ${tag} (${object_sha})." >&2
+                return 1
+              fi
+              object_type="$(jq -r '.object.type // empty' <<<"$tag_json")"
+              object_sha="$(jq -r '.object.sha // empty' <<<"$tag_json")"
+            done
+            if [[ "$object_type" != "commit" || ! "$object_sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "Tag ${tag} does not resolve to a commit SHA." >&2
+              return 1
+            fi
+            printf '%s\n' "$object_sha"
+          }
+
+          stable_tag_re='^v[0-9]+\.[0-9]+\.[0-9]+$'
+          page=1
+          dispatched=0
+          while :; do
+            if ! page_json="$(gh api "repos/${repo}/releases?per_page=100&page=${page}")"; then
+              echo "Failed to list releases page ${page} for dispatch." >&2
+              exit 1
+            fi
+            count="$(jq 'length' <<<"$page_json")"
+            while IFS=$'\t' read -r id tag; do
+              [[ -n "${id:-}" && -n "${tag:-}" ]] || continue
+              if [[ ! "$id" =~ ^[1-9][0-9]*$ ]]; then
+                echo "Release listing returned invalid release ID: ${id}" >&2
+                exit 1
+              fi
+              if [[ ! "$tag" =~ $stable_tag_re ]]; then
+                echo "Skipping draft release ID ${id} with unsupported tag ${tag}." >&2
+                continue
+              fi
+              sha="$(resolve_tag_sha "$tag")"
+              payload="$(jq -n --argjson release_id "$id" --arg tag "$tag" --arg sha "$sha" \
+                '{event_type: "publish-release", client_payload: {release_id: $release_id, tag: $tag, sha: $sha}}')"
+              if ! gh api -X POST "repos/${repo}/dispatches" --input - <<<"$payload"; then
+                echo "Failed to dispatch publish-release for release ID ${id} (${tag} @ ${sha})." >&2
+                exit 1
+              fi
+              echo "Dispatched publish-release for release ID ${id} (${tag} @ ${sha})."
+              dispatched=$((dispatched + 1))
+            done < <(jq -r '.[] | select(.draft == true and .prerelease == false) | [(.id | tostring), .tag_name] | @tsv' <<<"$page_json")
+            if (( count < 100 )); then
+              break
+            fi
+            page=$((page + 1))
+          done
+          echo "Pending stable draft releases dispatched: ${dispatched}"

@@ -38,12 +38,15 @@ Each release PR also updates `CHANGELOG.md` (release-please default sections),
 
 ## Release automation
 
-Release automation uses two workflows:
+Release automation uses two workflows and a release lifecycle tool:
 
-- `.github/workflows/release.yml` runs release-please and never checks out
-  repository code.
-- `.github/workflows/publish-release.yml` validates a release target, checks
-  out the release commit, builds/verifies assets, and publishes the release.
+- `.github/workflows/release.yml` runs release-please and reconciliation
+  dispatch. It never checks out repository code.
+- `.github/workflows/publish-release.yml` validates a release target, builds
+  assets from the exact release commit, verifies them, and publishes them.
+- `cmd/ci-release` / `internal/release` implement release resolution,
+  validation, resumable asset reconciliation, remote verification and
+  idempotent publishing.
 
 ### Stable releases (push to `main` after CI success)
 
@@ -60,22 +63,99 @@ Release automation uses two workflows:
    on that PR. A maintainer merges the release PR manually.
 4. After the release PR merge is followed by a successful `ci` run on `main`,
    release-please creates a **draft** GitHub release and tag (`draft: true`,
-   `force-tag-creation: true`), then `release.yml` dispatches
-   `publish-release.yml` with the tag and release commit.
-5. `publish-release.yml` validates that the tag points at the release commit on
-   `main`, the commit has a successful `ci-success` check run, and the release
-   is a draft. It then checks out the release commit and:
-   - runs Go build/tests and Angular install/test/build;
-   - builds the CLI with `-X internal/version.Version=<tag>` and verifies
-     `ci-report version` prints `ci-report <tag>`;
-   - packages the production viewer with `scripts/package-viewer.sh`;
-   - packages the Linux AMD64 CLI archive and SHA-256 checksums;
-   - runs `scripts/verify-release-assets.sh` to verify checksums, archive
-     extraction, `version.json`, `index.html`, CLI executable and CLI version;
-   - uploads all assets to the draft release and publishes the draft.
+   `force-tag-creation: true`).
+5. On every successful `main` CI run (not only when release-please reports
+   `release_created`), `release.yml` lists releases with pagination and
+   dispatches `publish-release` for each pending stable draft
+   (`draft == true`, `prerelease == false`, stable `vX.Y.Z` tag). It peels
+   annotated tags to the commit SHA and sends the immutable `release_id`, exact
+   `tag` and resolved commit `sha` in the dispatch payload. It never uses the
+   triggering workflow SHA.
+6. `publish-release.yml` resolves the release by immutable `release_id`
+   (including drafts, for which the release-by-tag endpoint may return HTTP
+   404). It validates:
+   - the release metadata (`id`, `tag_name`, draft/prerelease flags and target
+     commitish when it is an immutable SHA);
+   - the tag resolves to the exact commit SHA, including annotated tag objects;
+   - that commit is contained on `main` (`compare` status `ahead` or
+     `identical`, so a newer `main` does not invalidate an older release);
+   - a real completed, successful `ci-success` check run from GitHub Actions for
+     the exact commit SHA.
+   Any missing release, metadata mismatch, moved tag, off-`main` commit or
+   missing/failed CI evidence fails closed before any mutation.
+7. Trusted orchestration is checked out from the dispatch/`main` commit into a
+   separate `orchestration/` directory. The release commit is then checked out
+   into `source/`, its `HEAD` is verified to equal the resolved commit SHA, and
+   Go/Web builds and tests run from that commit. Packaging and verification use
+   the trusted scripts from `orchestration/`.
+8. The CLI is built with
+   `-X github.com/peterjokumsen/ci-reporting/internal/version.Version=<tag>` and
+   its `version` output must be exactly `ci-report <tag>`. The viewer is
+   packaged with `scripts/package-viewer.sh`, the CLI archive and both SHA-256
+   checksum files are created, and `scripts/verify-release-assets.sh` verifies
+   the staged four-file set before any remote mutation.
+9. `cmd/ci-release publish` publishes resumably and idempotently:
+   - verifies the staged four assets locally first;
+   - re-reads the release by immutable ID and reconciles draft assets:
+     byte-identical existing assets are reused, incomplete/mismatched draft
+     assets are removed and replaced, duplicate draft asset names are cleaned,
+     and unexpected assets fail closed;
+   - revalidates release metadata, tag commit, `main` membership and CI evidence
+     before publishing;
+   - keeps the release a draft until all four remote assets have been downloaded
+     and verified: checksum files match their archives, viewer `version.json`
+     matches the tag with `manifestSchemaVersion: 1`, and the CLI archive
+     contains an executable whose `version` prints `ci-report <tag>`;
+   - publishes by changing only draft/prerelease flags, preserving name, tag,
+     target and release notes, then verifies the final published flags and all
+     four remote assets.
+10. Failures leave a recoverable draft with actionable logs. Transient
+    GitHub API errors (network, HTTP 5xx, rate-limited 429/403) use bounded
+    retries with backoff; missing resources (404), permission errors (401/403)
+    and permanent API validation errors (4xx) fail immediately and are reported
+    distinctly. Tokens and credentials are never printed.
 
-No public GitHub release is created until asset verification succeeds. Pushing
-a `v*` tag directly no longer triggers a release.
+No public GitHub release is created until all four assets pass remote
+verification. Pushing a `v*` tag directly does not trigger a release.
+
+### Idempotency, concurrency and already-published releases
+
+- Workflow concurrency group `publish-release` (with
+  `cancel-in-progress: false`) serializes publication runs.
+- Duplicate dispatches and retries are safe: an already published release with
+  all four valid assets is verified and returned successfully without any
+  mutation.
+- A published release with missing, partial, duplicate or mismatched assets
+  fails closed. Published assets are never silently overwritten with `--clobber`
+  and no duplicate release/version is created; remediation requires maintainer
+  investigation.
+- Re-reading the release by ID and revalidating the tag/commit/CI evidence
+  immediately before publishing prevents stale plans or moved tags from
+  publishing inconsistent content.
+
+### Automatic recovery of pending stable drafts
+
+Because `release.yml` dispatches every pending stable draft on each successful
+`main` CI run, a stranded draft is reconciled automatically after the fix or
+next change merges to `main`. Recovery targets the existing release ID, tag and
+original release commit; it does not bump the version, retag, delete/recreate
+the release, or change release notes.
+
+If automatic reconciliation cannot proceed, a maintainer can retry manually
+from `main` with `workflow_dispatch`:
+
+```sh
+gh workflow run publish-release.yml \
+  --repo peterjokumsen/ci-reporting \
+  --ref main \
+  -f version=v0.1.0 \
+  -f release_id=500898224
+```
+
+`version` is the exact tag. `release_id` is optional but recommended for draft
+recovery; when omitted, the workflow performs paginated exact-tag discovery
+across published and draft releases and fails if no release or multiple
+releases match. Manual dispatch from any ref other than `main` is rejected.
 
 ### One-time GitHub App setup
 
@@ -93,21 +173,31 @@ Required App permissions: **Contents** read/write, **Issues** read/write,
 release PRs and refuses to add labels that do not exist. The default
 `GITHUB_TOKEN` is used only by the publish job (`contents: write`,
 `checks: read`) and is not used to create the release PR, because
-`GITHUB_TOKEN`-created PRs do not trigger required checks.
+`GITHUB_TOKEN`-created PRs do not trigger required checks. The App token is also
+used by `release.yml` for release-please and deployment `repository_dispatch`.
 
-### Pre-releases and republishing (manual dispatch)
+### Manual pre-releases and republishing
 
 Run the `publish-release` workflow manually from `main` with the `version` input
-set to an exact tag:
+set to an exact tag (and optionally `release_id`):
 
-- **Existing tag with a release (republish)**: verifies the tag/release commit
-  is on `main` and has a successful `ci-success` check, then rebuilds, verifies
-  and re-uploads the assets with `--clobber`; a draft release is published.
+- **Existing draft release** (stable or pre-release): resolves the immutable
+  release ID, validates metadata/tag/commit/`main`/CI evidence, resumes or
+  reconciles the draft assets, verifies them remotely, and publishes the draft
+  with its matching `prerelease` flag. Stable drafts are recovered this way
+  without creating a new version.
+- **Existing published release** (republish/verification): verifies the release
+  and all four assets are complete and valid; returns success without
+  overwriting anything. Missing or invalid published assets fail closed.
 - **New pre-release tag** (for example `v0.2.0-rc.1`): the tag must include a
-  pre-release suffix and must not already exist. Verifies the dispatch commit is
-  on `main` with a successful `ci-success` check, creates a draft pre-release
-  with generated notes, builds and verifies assets, uploads them and publishes
-  the release marked as a GitHub pre-release.
+  pre-release suffix, must not already exist, and must not have a release. The
+  dispatch commit on `main` must have a successful `ci-success` check run. The
+  workflow creates a draft pre-release with generated notes targeting the exact
+  dispatch commit, builds/verifies assets from that commit, uploads them and
+  publishes the release marked as a GitHub pre-release.
+- **New stable tag**: manual dispatch cannot create a stable release or adopt an
+  existing tag that has no release. Stable versions must come from the
+  release-please release PR and its draft release.
 
 Pre-releases are tag + assets + notes only: they do not change
 `.release-please-manifest.json` or `CHANGELOG.md`, so the next stable release PR
@@ -152,6 +242,42 @@ dist/release/ci-report version
 Expected `version.json` version equals `<tag>`, `manifestSchemaVersion` is `1`,
 and `ci-report version` prints `ci-report <tag>`.
 
+### Proving a release is consumable
+
+A release is consumable only when all of the following are independently
+verified from remote state:
+
+1. **Final release state and asset completeness** — published, non-draft, with
+   the expected `prerelease` flag and exactly the four versioned assets:
+
+   ```sh
+   gh release view "$VERSION" --repo peterjokumsen/ci-reporting \
+     --json tagName,isDraft,isPrerelease,assets \
+     --jq '{tag:.tagName,draft:.isDraft,prerelease:.isPrerelease,assets:[.assets[].name]}'
+   ```
+
+   For a stable release expect `draft: false`, `prerelease: false` and the four
+   asset names from the table above (a pre-release has `prerelease: true`).
+2. **Provenance** — the tag resolves (including annotated tags) to the expected
+   original commit, which is contained on `main` with a successful
+   `ci-success` check run:
+
+   ```sh
+   gh api "repos/peterjokumsen/ci-reporting/git/ref/tags/${VERSION}"
+   gh api "repos/peterjokumsen/ci-reporting/commits/<commit-sha>/check-runs" \
+     --jq '.check_runs[] | select(.name=="ci-success" and .status=="completed" and .conclusion=="success") | .head_sha'
+   ```
+
+3. **Clean consumer download** — download, checksum, extract and check CLI
+   version and viewer metadata as in the commands above. Confirm the CLI
+   version is `ci-report <tag>` and `version.json` has the same tag and
+   `manifestSchemaVersion: 1`.
+4. **Consumer integration** — use that exact tag in `ci_report_version` and in
+   the pinned reusable workflow reference (`reusable-publish.yml@<tag>`), and
+   verify a consumer build (for example `examples/consumer-repo`) completes with
+   the downloaded CLI and viewer. CLI and viewer must have the same major
+   version and manifest schema; never use floating `latest` references.
+
 The release can be validated locally without publishing:
 
 ```sh
@@ -164,6 +290,27 @@ tar -C /tmp/ci-release -czf /tmp/ci-release/ci-report-cli-v0.1.0-linux-amd64.tar
 (cd /tmp/ci-release && sha256sum ci-report-cli-v0.1.0-linux-amd64.tar.gz > ci-report-cli-v0.1.0-linux-amd64.tar.gz.sha256)
 ./scripts/verify-release-assets.sh v0.1.0 /tmp/ci-release
 ```
+
+## Diagnostics
+
+Release validation and publishing errors are classified so failures are
+actionable:
+
+- **Missing release/tag/asset** (`404`): the immutable release ID or tag does
+  not exist, or remote assets are incomplete/duplicate/unexpected.
+- **Permission/authentication** (`401`/non-rate-limited `403`): credentials lack
+  release, check-run or repository access; not retried.
+- **Transient/rate-limited**: network errors, `5xx`, `429` or rate-limited
+  `403` are retried with bounded backoff for reads/uploads/final publish, then
+  fail with attempt counts.
+- **Permanent validation** (`4xx` other than the above): invalid release
+  metadata, moved tag, off-`main` commit, missing/failed `ci-success`, invalid
+  local asset set, or unexpected remote asset state; not retried and fails
+  closed before mutation.
+
+Failures before publishing keep the release as a recoverable draft; logs
+include release ID, tag, commit SHA and the failed invariant without printing
+tokens or credentials.
 
 ## Compatibility and upgrade rules
 

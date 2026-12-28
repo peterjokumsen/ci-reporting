@@ -224,9 +224,13 @@ func WriteGitHubOutputs(path string, plan Plan) error {
 		return fmt.Errorf("opening GitHub output file: %w", err)
 	}
 	defer file.Close()
+	releaseID := ""
+	if plan.ReleaseID > 0 {
+		releaseID = strconv.FormatInt(plan.ReleaseID, 10)
+	}
 	lines := []string{
 		"mode=" + plan.Mode,
-		"release_id=" + strconv.FormatInt(plan.ReleaseID, 10),
+		"release_id=" + releaseID,
 		"tag=" + plan.Tag,
 		"sha=" + plan.SHA,
 		"prerelease=" + strconv.FormatBool(plan.Prerelease),
