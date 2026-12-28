@@ -33,6 +33,8 @@ import {
   sortOptionLabel,
   type ReportSortKey,
 } from './report-metrics';
+import { shortCommitSha } from './report-format';
+import { mergeScreenshotSearchParams } from './report-navigation';
 import { resolveReportOverview } from './report-provenance';
 import {
   REPORT_VIEWS,
@@ -161,7 +163,7 @@ export class ReportStateService {
     const returnValue = this.manifest()?.current ?? this.manifest()?.capture?.run ?? null;
     const parts: string[] = [];
     if (returnValue?.runId !== undefined) parts.push(`run ${returnValue.runId}`);
-    if (returnValue?.commit) parts.push(`commit ${returnValue.commit}`);
+    if (returnValue?.commit) parts.push(`commit ${shortCommitSha(returnValue.commit)}`);
     if (returnValue?.branch) parts.push(`ref ${returnValue.branch}`);
     if (returnValue?.pullRequest) parts.push(`PR #${returnValue.pullRequest}`);
     return parts.length > 0 ? parts.join(' · ') : 'run/commit context unavailable';
@@ -333,10 +335,10 @@ export class ReportStateService {
     }
   }
 
-  updateView(value: string): void {
+  updateView(value: string, mode: 'push' | 'replace' = 'push'): void {
     if (!(REPORT_VIEWS as readonly string[]).includes(value)) return;
     this.reportView.set(value as ReportView);
-    this.syncUrl('push');
+    this.syncUrl(mode);
   }
 
   viewLabel(view: ReportView): string {
@@ -533,14 +535,19 @@ export class ReportStateService {
   private buildShareableUrl(includeScreenshot: boolean): string {
     if (typeof window === 'undefined') return '';
     const url = new URL(window.location.href);
-    url.search = serializeReportUrlState(this.urlSnapshot(includeScreenshot), this.defaultView());
+    const serialized = serializeReportUrlState(
+      this.urlSnapshot(includeScreenshot),
+      this.defaultView(),
+    );
+    url.search = mergeScreenshotSearchParams(window.location.search, serialized);
     url.hash = '';
     return url.toString();
   }
 
   private syncUrl(mode: 'push' | 'replace'): void {
     if (typeof window === 'undefined' || typeof window.history?.pushState !== 'function') return;
-    const search = serializeReportUrlState(this.urlSnapshot(true), this.defaultView());
+    const serialized = serializeReportUrlState(this.urlSnapshot(true), this.defaultView());
+    const search = mergeScreenshotSearchParams(window.location.search, serialized);
     if (window.location.search === search) return;
     const url = new URL(window.location.href);
     url.search = search;

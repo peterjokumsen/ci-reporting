@@ -31,10 +31,11 @@
   z-index: 1;
   display: flex;
   flex-direction: column;
-  gap: var(--report-space-3);
-  width: min(96vw, 1400px);
-  max-width: 96vw;
-  max-height: 94vh;
+  gap: var(--report-space-2);
+  width: min(98vw, 1600px);
+  max-width: 98vw;
+  height: min(94vh, 94dvh);
+  max-height: 96vh;
   padding: var(--report-space-3);
   border: var(--report-border-width) solid var(--report-border);
   border-radius: var(--report-radius-lg);
@@ -57,22 +58,12 @@
 
 .lightbox-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--report-space-3);
+  gap: var(--report-space-2);
   font-size: var(--report-font-size-sm);
   font-weight: 600;
-}
-
-.lightbox-content img {
-  max-width: 100%;
-  max-height: calc(94vh - 5rem);
-  object-fit: contain;
-}
-
-.lightbox-content img.viewer-image--actual {
-  max-width: none;
-  max-height: none;
 }
 
 .viewer-title {
@@ -106,6 +97,10 @@
   gap: 0.35rem;
 }
 
+.viewer-toolbar .reset-button {
+  padding: 0.3rem 0.55rem;
+}
+
 .viewer-toolbar .reset-button.is-active,
 .viewer-toolbar .reset-button[aria-pressed='true'] {
   border-color: var(--report-primary);
@@ -133,10 +128,10 @@
 .viewer-stage {
   display: flex;
   flex: 1 1 auto;
+  align-items: stretch;
   justify-content: center;
-  align-items: flex-start;
-  min-height: min(8rem, 20vh);
-  max-height: 68vh;
+  min-height: 0;
+  max-height: none;
   padding: var(--report-space-2);
   overflow: auto;
   border: var(--report-border-width) solid var(--report-border);
@@ -157,19 +152,30 @@
 
 .viewer-compare-grid {
   display: grid;
+  flex: 1 1 auto;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--report-space-4);
+  gap: var(--report-space-3);
   width: 100%;
-  align-items: start;
+  min-height: 0;
+  align-items: stretch;
 }
 
 .viewer-figure {
+  display: flex;
+  flex-direction: column;
   margin: 0;
   min-width: 0;
+  min-height: 0;
+  height: 100%;
   text-align: center;
 }
 
+.viewer-figure--single {
+  width: 100%;
+}
+
 .viewer-figure figcaption {
+  flex: 0 0 auto;
   margin-bottom: 0.35rem;
   color: var(--report-text-muted);
   font-size: var(--report-font-size-xs);
@@ -177,12 +183,26 @@
   text-transform: uppercase;
 }
 
+.viewer-figure-body {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+}
+
+.viewer-figure-body--overlay {
+  align-items: flex-start;
+}
+
 .viewer-image {
-  display: inline-block;
+  display: block;
   width: auto;
   height: auto;
   max-width: 100%;
-  max-height: 58vh;
+  max-height: 100%;
   object-fit: contain;
   transform-origin: center center;
   user-select: none;
@@ -191,6 +211,12 @@
 .viewer-image--actual {
   max-width: none;
   max-height: none;
+}
+
+.viewer-stage--actual .viewer-figure,
+.viewer-stage--actual .viewer-figure-body {
+  height: auto;
+  overflow: visible;
 }
 
 .image-fallback {
@@ -226,18 +252,21 @@
   align-items: center;
   width: 100%;
   min-width: 0;
+  max-height: 100%;
 }
 
 .overlay-layer {
   display: flex;
+  align-items: center;
   justify-content: center;
   width: 100%;
+  max-height: 100%;
   overflow: hidden;
 }
 
 .overlay-layer--current {
   position: absolute;
-  inset: 0 0 auto;
+  inset: 0;
   pointer-events: none;
 }
 
@@ -282,16 +311,21 @@
   font-weight: 600;
 }
 
-@media (max-width: 760px) {
-  .viewer-compare-grid {
-    grid-template-columns: 1fr;
-  }
+.copy-status,
+.copy-fallback,
+.url-mutability-note {
+  margin-top: 0;
+}
 
+@media (max-width: 760px) {
   .lightbox {
     padding: var(--report-space-2);
   }
 
   .lightbox-content {
+    width: 99vw;
+    max-width: 99vw;
+    height: min(97vh, 97dvh);
     max-height: 97vh;
     padding: var(--report-space-2);
   }
@@ -305,8 +339,29 @@
     justify-content: flex-start;
   }
 
+  .viewer-compare-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .viewer-figure {
+    height: auto;
+  }
+
+  .viewer-figure-body {
+    min-height: 12rem;
+  }
+
   .viewer-stage {
-    max-height: 52vh;
+    min-height: 12rem;
+  }
+
+  .viewer-toolbar .reset-button {
+    padding: 0.25rem 0.45rem;
+    font-size: 0.78rem;
+  }
+
+  .viewer-downloads {
+    gap: var(--report-space-2);
   }
 }
 
@@ -317,6 +372,7 @@
 
   .lightbox-content {
     gap: var(--report-space-1);
+    height: 98vh;
     max-height: 98vh;
     padding: var(--report-space-2);
   }
@@ -332,10 +388,6 @@
   .lightbox-content .reset-button {
     padding: 0.2rem 0.45rem;
     font-size: 0.75rem;
-  }
-
-  .viewer-downloads {
-    gap: var(--report-space-2);
   }
 
   .viewer-stage {

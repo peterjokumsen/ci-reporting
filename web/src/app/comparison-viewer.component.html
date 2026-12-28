@@ -155,152 +155,115 @@
       (pointerup)="endPan($event)"
       (pointercancel)="endPan($event)"
     >
-      @switch (effectiveViewerMode(current)) {
-        @case ('side-by-side') {
-          <div class="viewer-compare-grid">
-            <figure class="viewer-figure">
-              <figcaption>Previous</figcaption>
-              @if (current.images.previous && !isImageFailed(current, 'previous')) {
-                <img
-                  class="viewer-image"
-                  [class.viewer-image--actual]="actualSize()"
-                  [style.transform]="viewerTransform()"
-                  [src]="current.images.previous"
-                  [alt]="'Previous screenshot of ' + current.app + ' ' + current.state"
-                  draggable="false"
-                  (load)="onImageLoad(current, 'previous', $event)"
-                  (error)="onImageError(current, 'previous')"
-                />
-              } @else {
-                <p class="image-fallback">Previous image unavailable</p>
-              }
-            </figure>
-            <figure class="viewer-figure">
-              <figcaption>Current</figcaption>
-              @if (current.images.current && !isImageFailed(current, 'current')) {
-                <img
-                  class="viewer-image"
-                  [class.viewer-image--actual]="actualSize()"
-                  [style.transform]="viewerTransform()"
-                  [src]="current.images.current"
-                  [alt]="'Current screenshot of ' + current.app + ' ' + current.state"
-                  draggable="false"
-                  (load)="onImageLoad(current, 'current', $event)"
-                  (error)="onImageError(current, 'current')"
-                />
-              } @else {
-                <p class="image-fallback">Current image unavailable</p>
-              }
-            </figure>
-          </div>
+      <ng-template
+        #imageView
+        let-kind="kind"
+        let-src="src"
+        let-alt="alt"
+        let-fallback="fallback"
+        let-entry="entry"
+      >
+        @if (src && !isImageFailed(entry, kind)) {
+          <img
+            class="viewer-image"
+            [class.viewer-image--actual]="actualSize()"
+            [style.transform]="viewerTransform()"
+            [src]="src"
+            [alt]="alt"
+            draggable="false"
+            (load)="onImageLoad(entry, kind, $event)"
+            (error)="onImageError(entry, kind)"
+          />
+        } @else {
+          <p class="image-fallback">{{ fallback }}</p>
         }
-        @case ('overlay') {
-          <div class="overlay-stage" [class.overlay-stage--actual]="actualSize()">
-            <div class="overlay-layer">
-              @if (current.images.previous && !isImageFailed(current, 'previous')) {
-                <img
-                  class="viewer-image"
-                  [class.viewer-image--actual]="actualSize()"
-                  [style.transform]="viewerTransform()"
-                  [src]="current.images.previous"
-                  [alt]="'Baseline overlay screenshot of ' + current.app + ' ' + current.state"
-                  draggable="false"
-                  (load)="onImageLoad(current, 'previous', $event)"
-                  (error)="onImageError(current, 'previous')"
-                />
-              } @else {
-                <p class="image-fallback">Baseline image unavailable</p>
-              }
+      </ng-template>
+
+      @if (effectiveViewerMode(current) === 'side-by-side') {
+        <div class="viewer-compare-grid">
+          <figure class="viewer-figure">
+            <figcaption>Baseline</figcaption>
+            <div class="viewer-figure-body">
+              <ng-container
+                [ngTemplateOutlet]="imageView"
+                [ngTemplateOutletContext]="{
+                  kind: 'previous',
+                  src: current.images.previous,
+                  alt: 'Baseline screenshot of ' + current.app + ' ' + current.state,
+                  fallback: 'Baseline image unavailable',
+                  entry: current
+                }"
+              />
             </div>
-            <div class="overlay-layer overlay-layer--current" [style.clip-path]="overlayClipPath()">
-              @if (current.images.current && !isImageFailed(current, 'current')) {
-                <img
-                  class="viewer-image"
-                  [class.viewer-image--actual]="actualSize()"
-                  [style.transform]="viewerTransform()"
-                  [src]="current.images.current"
-                  [alt]="'Current overlay screenshot of ' + current.app + ' ' + current.state"
-                  draggable="false"
-                  (load)="onImageLoad(current, 'current', $event)"
-                  (error)="onImageError(current, 'current')"
+          </figure>
+          <figure class="viewer-figure">
+            <figcaption>Current</figcaption>
+            <div class="viewer-figure-body">
+              <ng-container
+                [ngTemplateOutlet]="imageView"
+                [ngTemplateOutletContext]="{
+                  kind: 'current',
+                  src: current.images.current,
+                  alt: 'Current screenshot of ' + current.app + ' ' + current.state,
+                  fallback: 'Current image unavailable',
+                  entry: current
+                }"
+              />
+            </div>
+          </figure>
+        </div>
+      } @else if (effectiveViewerMode(current) === 'overlay') {
+        <figure class="viewer-figure viewer-figure--single">
+          <figcaption>Overlay — Baseline / Current</figcaption>
+          <div class="viewer-figure-body viewer-figure-body--overlay">
+            <div class="overlay-stage" [class.overlay-stage--actual]="actualSize()">
+              <div class="overlay-layer">
+                <ng-container
+                  [ngTemplateOutlet]="imageView"
+                  [ngTemplateOutletContext]="{
+                    kind: 'previous',
+                    src: current.images.previous,
+                    alt: 'Baseline overlay screenshot of ' + current.app + ' ' + current.state,
+                    fallback: 'Baseline image unavailable',
+                    entry: current
+                  }"
                 />
-              } @else {
-                <p class="image-fallback">Current image unavailable</p>
-              }
+              </div>
+              <div
+                class="overlay-layer overlay-layer--current"
+                [style.clip-path]="overlayClipPath()"
+              >
+                <ng-container
+                  [ngTemplateOutlet]="imageView"
+                  [ngTemplateOutletContext]="{
+                    kind: 'current',
+                    src: current.images.current,
+                    alt: 'Current overlay screenshot of ' + current.app + ' ' + current.state,
+                    fallback: 'Current image unavailable',
+                    entry: current
+                  }"
+                />
+              </div>
             </div>
           </div>
-        }
-        @case ('diff') {
-          @if (current.images.diff && !isImageFailed(current, 'diff')) {
-            <img
-              class="viewer-image"
-              [class.viewer-image--actual]="actualSize()"
-              [style.transform]="viewerTransform()"
-              [src]="current.images.diff"
-              [alt]="'Pixel diff of ' + current.app + ' ' + current.state"
-              draggable="false"
-              (load)="onImageLoad(current, 'diff', $event)"
-              (error)="onImageError(current, 'diff')"
-            />
-          } @else {
-            <p class="image-fallback">Pixel-diff image unavailable</p>
-          }
-        }
-        @case ('blink') {
-          @let blinkSource = blinkShowCurrent() ? current.images.current : current.images.previous;
-          @let blinkKind = blinkShowCurrent() ? 'current' : 'previous';
-          @if (blinkSource && !isImageFailed(current, blinkKind)) {
-            <img
-              class="viewer-image"
-              [class.viewer-image--actual]="actualSize()"
-              [style.transform]="viewerTransform()"
-              [src]="blinkSource"
-              [alt]="
-                (blinkShowCurrent() ? 'Current' : 'Baseline') +
-                ' blink screenshot of ' +
-                current.app +
-                ' ' +
-                current.state
-              "
-              draggable="false"
-              (load)="onImageLoad(current, blinkKind, $event)"
-              (error)="onImageError(current, blinkKind)"
-            />
-          } @else {
-            <p class="image-fallback">Blink image unavailable</p>
-          }
-        }
-        @case ('current') {
-          @if (current.images.current && !isImageFailed(current, 'current')) {
-            <img
-              class="viewer-image"
-              [class.viewer-image--actual]="actualSize()"
-              [style.transform]="viewerTransform()"
-              [src]="current.images.current"
-              [alt]="'Current screenshot of ' + current.app + ' ' + current.state"
-              draggable="false"
-              (load)="onImageLoad(current, 'current', $event)"
-              (error)="onImageError(current, 'current')"
-            />
-          } @else {
-            <p class="image-fallback">Current image unavailable</p>
-          }
-        }
-        @case ('baseline') {
-          @if (current.images.previous && !isImageFailed(current, 'previous')) {
-            <img
-              class="viewer-image"
-              [class.viewer-image--actual]="actualSize()"
-              [style.transform]="viewerTransform()"
-              [src]="current.images.previous"
-              [alt]="'Baseline screenshot of ' + current.app + ' ' + current.state"
-              draggable="false"
-              (load)="onImageLoad(current, 'previous', $event)"
-              (error)="onImageError(current, 'previous')"
-            />
-          } @else {
-            <p class="image-fallback">Baseline image unavailable</p>
-          }
+        </figure>
+      } @else {
+        @if (singleImageMode(current); as single) {
+          <figure class="viewer-figure viewer-figure--single">
+            <figcaption>{{ single.caption }}</figcaption>
+            <div class="viewer-figure-body">
+              <ng-container
+                [ngTemplateOutlet]="imageView"
+                [ngTemplateOutletContext]="{
+                  kind: single.kind,
+                  src: single.src,
+                  alt: single.alt,
+                  fallback: single.fallback,
+                  entry: current
+                }"
+              />
+            </div>
+          </figure>
         }
       }
     </div>
@@ -330,9 +293,6 @@
         Copy manually: <code>{{ fallbackUrl }}</code>
       </p>
     }
-    <p class="url-mutability-note">
-      <strong>Latest report link — mutable:</strong> this link tracks the latest published report
-      and is not an immutable historical snapshot. Current run context: {{ runContextLabel() }}.
-    </p>
+    <ci-mutable-link-notice [runContextLabel]="runContextLabel()" />
   </div>
 </dialog>

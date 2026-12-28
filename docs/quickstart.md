@@ -46,9 +46,16 @@ The callback job automatically:
 - collects attempt-scoped run, job, check and artifact metadata;
 - generates `dashboard.json`, builds the viewer report and assembles the site
   snapshot;
+- renders the Angular viewer with repository identity, URL-backed section
+  navigation, overview summary/coverage meters, capability-aware sections,
+  readable metadata disclosures and responsive gallery/comparison layouts;
 - uploads bounded-retention report and site artifacts, returning their names,
   IDs and URLs plus dashboard/gate/visual/baseline states as outputs and in the
   run summary.
+
+Before/after UX/UI captures are in
+[UX evidence](ux-evidence/README.md); viewer behavior lives in
+[web/README.md](../web/README.md).
 
 It does not check out consumer code, run scripts, request write/OIDC
 permissions, access secrets or deploy. See [workflows.md](workflows.md) for all

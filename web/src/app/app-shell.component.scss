@@ -14,7 +14,24 @@
 }
 
 .app-shell__intro {
+  flex: 1 1 22rem;
   min-width: 0;
+}
+
+.shell-index-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-bottom: var(--report-space-2);
+  color: var(--report-primary);
+  font-size: var(--report-font-size-sm);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.shell-index-link:hover,
+.shell-index-link:focus-visible {
+  text-decoration: underline;
 }
 
 .eyebrow {
@@ -28,10 +45,12 @@
 
 .shell-title {
   margin: var(--report-space-1) 0;
+  max-width: 100%;
   font-size: var(--report-font-size-xl);
   font-weight: 800;
   line-height: 1.15;
   letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
 }
 
 .shell-subtitle {
@@ -78,7 +97,14 @@
 @media (max-width: 760px) {
   .app-shell {
     flex-direction: column;
-    margin-bottom: var(--report-space-4);
+    gap: var(--report-space-3);
+    margin-bottom: var(--report-space-3);
+    padding-bottom: var(--report-space-3);
+  }
+
+  .app-shell__intro {
+    flex: 0 0 auto;
+    width: 100%;
   }
 
   .shell-nav {

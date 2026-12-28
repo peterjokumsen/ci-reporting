@@ -159,6 +159,78 @@ Supported viewer metrics:
 URLs are validated as HTTP(S), bounded strings are length-limited, control
 characters are rejected and unsafe links are not rendered as clickable actions.
 
+## Repository identity and headers
+
+The viewer displays the consuming repository from `dashboard.json`'s
+authoritative `repository` field in the shared application header and in
+document titles across dashboard and screenshot sections (including direct
+screenshot links). Reports without repository metadata show a truthful generic
+`CI Report Dashboard` fallback. The generated root index reads repository
+identity from assembly `meta.json` (populated from `dashboard.json` and
+preserved for older snapshots during root-index regeneration).
+
+## Navigation, section links and report index
+
+Dashboard sections use the shareable `section` query parameter (`overview`,
+`affected`, `nx`, `quality`, `screenshots`) and restore on reload and
+browser back/forward navigation while preserving screenshot filter, sort,
+view, `shot` and `mode` parameters. Invalid or unavailable section links fall
+back to an available section with an announced notice without discarding valid
+screenshot URL state. Assembled `nightly/` and `pr/<number>/` reports link back
+to the generated report index at the site root (including repository subpath
+hosting); standalone reports do not render a fabricated index link.
+
+## Capability-aware dashboard sections
+
+Nx execution and affected-project sections are hidden only when structured
+report evidence explicitly marks the corresponding capability `not-applicable`
+(for affected projects, both scope sides must be explicitly not applicable and
+no project/task evidence may be retained). Partial, unknown, unavailable or
+legacy data keeps sections visible with truthful warnings/states. Deep links to
+non-applicable or unavailable sections fall back to an available section with
+an announced notice and preserve other URL state. Measured zero-task reports
+remain visible and clearly separated from unknown/not-applicable states.
+
+## Overview results summary
+
+The Overview opens with a compact summary of required gate outcomes (with
+explicit required-check denominators), reporting completeness (kept distinct
+from CI success), measured duration, test outcomes, visual change counts and
+line/branch coverage by reported group. Coverage bars include text and
+accessible progressbar semantics; original counts and report-level details
+remain in Tests & quality, and Sonar new-code coverage is never conflated with
+overall group coverage. Missing, partial or non-applicable evidence renders
+neutral unavailable/N/A states instead of inferred zero or success values.
+Actions link to the check matrix, Tests & quality and screenshot changes.
+
+## Metadata readability and progressive disclosure
+
+Candidate and baseline commits render as shortened IDs with an accessible
+`Full SHA` disclosure containing the exact, selectable commit ID. Timestamps
+display readable UTC text (`Dec 28, 2026, 17:47 UTC`) with the exact original
+ISO value preserved in `<time datetime>`, `title` and an `Exact UTC` disclosure.
+Baseline/current provenance layouts stay compact; secondary technical detail
+(run state, scope bases and report status details) lives behind native
+`<details>` disclosures while gate/baseline warnings remain visible. Report
+links are grouped into workflow/checks, reports/artifacts and
+analysis/documentation groups. Comparison views consistently use Baseline and
+Current labels, and copied-link mutability warnings use one concise shared
+notice component.
+
+## Screenshot gallery and comparison layout
+
+Gallery and Changes views consume available width with responsive cards and
+natural-aspect previews: desktop captures render landscape previews side by
+side, mobile/portrait captures use narrower cards and preserved full-image
+aspect ratios (no stretch or misleading crop). Changed entries span the
+available width and show Baseline, Current and Pixel diff previews with
+change counts/percentages; new/removed entries are prioritized in Changes with
+unchanged entries behind an explicit toggle. Matrix, Gallery and Changes views
+remain available, the Changes view exposes visible and hidden result counts,
+and the comparison viewer preserves a flex-filling image stage, responsive
+toolbars, clear Baseline/Current/Diff captions, zoom/pan/download/deep links
+and the existing overlay reveal slider behavior.
+
 ## Shared theme and compatibility
 
 - Theme preference is stored under

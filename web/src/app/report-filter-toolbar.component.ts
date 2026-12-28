@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, input, output } from '@an
 import { SCREENSHOT_STATUSES } from './manifest';
 import { formatInteger, statusIcon } from './report-display';
 import type { ReportFilterMenuOption } from './report-filter-menu.component';
+import { MutableLinkNoticeComponent } from './mutable-link-notice.component';
 import { ReportFilterMenuComponent as FilterMenuComponent } from './report-filter-menu.component';
 import {
   ALL_FILTER,
@@ -29,7 +30,7 @@ interface FilterMenuConfig {
 @Component({
   selector: 'ci-report-filter-toolbar',
   standalone: true,
-  imports: [FilterMenuComponent],
+  imports: [FilterMenuComponent, MutableLinkNoticeComponent],
   templateUrl: './report-filter-toolbar.component.html',
   styleUrl: './report-filter-toolbar.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -37,6 +38,9 @@ interface FilterMenuConfig {
 export class ReportFilterToolbarComponent {
   readonly entriesCount = input.required<number>();
   readonly displayedCount = input.required<number>();
+  readonly visibleCount = input<number | null>(null);
+  readonly hiddenUnchangedCount = input(0);
+  readonly changeCount = input<number | null>(null);
   readonly options = input.required<FilterOptions>();
   readonly filters = input.required<ReportFilters>();
   readonly appCounts = input.required<readonly AppCount[]>();
@@ -146,6 +150,10 @@ export class ReportFilterToolbarComponent {
       },
     ];
   });
+
+  visibleLabel(): number {
+    return this.visibleCount() ?? this.displayedCount();
+  }
 
   selectionLabel(values: readonly string[]): string {
     if (values.length === 0) return 'All';
