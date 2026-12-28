@@ -8,15 +8,15 @@ publish static CI dashboards and screenshot reports from existing CI evidence.
 
 [Live demo](https://peterjokumsen.github.io/ci-reporting/) · [Quickstart](docs/quickstart.md) · [Architecture](docs/architecture.md) · [Workflow reference](docs/workflows.md)
 
-![CI report dashboard showing repository identity, section navigation, overview summary and coverage meters](docs/assets/dashboard.jpg)
+![Preview of the upcoming v0.4.0 CI report dashboard showing repository identity, section navigation, overview summary and coverage meters](docs/assets/dashboard.jpg)
 
 ## Architecture
 
 `ci-report` owns evidence collection, dashboard/report generation, publication
-layout, retention, landing pages and the Angular viewer, which adds repository
-identity, URL-backed section navigation, summary/coverage meters, capability-aware
-sections, readable metadata and responsive gallery/comparison layouts. Consumers
-own CI and optional deployment; see [docs/architecture.md](docs/architecture.md).
+layout, retention, landing pages and the Angular viewer. The upcoming `v0.4.0`
+viewer adds repository identity, URL navigation, summary/coverage meters,
+capability-aware sections, readable metadata and responsive gallery/comparison
+layouts; published `v0.3.0` predates them. Consumers own CI/deployment; see [docs/architecture.md](docs/architecture.md).
 
 ## Prerequisites
 
