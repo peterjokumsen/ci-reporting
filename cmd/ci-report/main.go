@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/peterjokumsen/ci-reporting/internal/screenshotreport"
 )
@@ -41,11 +42,21 @@ func runBuild(args []string) {
 	output := fs.String("output", "dist/ci-report/report", "report output dir")
 	baselineLabel := fs.String("baseline-label", "", "baseline label")
 	expectedCoverage := fs.String("expected-coverage", "", "expected coverage scenarios JSON file")
+	metadataPath := fs.String("metadata", "", "report provenance metadata JSON file")
 	fs.Parse(args)
 	var expected []screenshotreport.ExpectedScenario
 	if *expectedCoverage != "" {
 		var err error
 		expected, err = screenshotreport.LoadExpectedCoverage(*expectedCoverage)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
+	var metadata *screenshotreport.ReportMetadata
+	if *metadataPath != "" {
+		var err error
+		metadata, err = screenshotreport.LoadReportMetadata(*metadataPath)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -59,6 +70,7 @@ func runBuild(args []string) {
 		Output:        *output,
 		BaselineLabel: *baselineLabel,
 		Expected:      expected,
+		Metadata:      metadata,
 		Out:           os.Stdout,
 	})
 	if err != nil {
@@ -71,14 +83,32 @@ func runAssemble(args []string) {
 	fs := flag.NewFlagSet("assemble", flag.ExitOnError)
 	report := fs.String("report", "", "report dir")
 	output := fs.String("output", "dist/ci-report/site", "site output dir")
+	site := fs.String("site", "", "existing site snapshot dir")
 	kind := fs.String("kind", "pr", "report kind")
 	prNumber := fs.Int("pr-number", 0, "pull request number (required for pr kind)")
+	maxPRs := fs.Int("max-prs", 0, "max PR reports to retain (0 uses default)")
+	runURL := fs.String("run-url", "", "source workflow run URL")
+	updatedAt := fs.String("updated-at", "", "report update timestamp (RFC3339)")
 	fs.Parse(args)
+	var updated time.Time
+	if *updatedAt != "" {
+		parsed, err := time.Parse(time.RFC3339, *updatedAt)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "invalid --updated-at: %v\n", err)
+			os.Exit(1)
+		}
+		updated = parsed
+	}
 	err := screenshotreport.AssembleSite(screenshotreport.AssembleOptions{
-		Report:   *report,
-		Output:   *output,
-		Kind:     *kind,
-		PRNumber: *prNumber,
+		Site:      *site,
+		Report:    *report,
+		Output:    *output,
+		Kind:      *kind,
+		PRNumber:  *prNumber,
+		MaxPRs:    *maxPRs,
+		UpdatedAt: updated,
+		RunURL:    *runURL,
+		Out:       os.Stdout,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

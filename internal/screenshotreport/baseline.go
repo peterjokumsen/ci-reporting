@@ -207,7 +207,7 @@ func tryBaselineRun(
 	if artifact.Expired {
 		return nil, baselineOutcomeExpired, nil
 	}
-	tempDir, err := os.MkdirTemp("", "memwell-screenshot-baseline-*")
+	tempDir, err := os.MkdirTemp("", "ci-report-baseline-*")
 	if err != nil {
 		return nil, "", err
 	}

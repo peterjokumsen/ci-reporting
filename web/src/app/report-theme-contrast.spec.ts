@@ -1,21 +1,14 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const sharedThemePath = [
-  resolve(process.cwd(), 'src/report-theme.css'),
-  resolve(process.cwd(), 'apps/ci-dashboard/src/report-theme.css'),
-  resolve(
-    process.cwd(),
-    '../../tools/memwell-cli/internal/screenshotreport/assets/report-theme.css',
-  ),
-].find(existsSync);
-const globalStylesPath = [
-  resolve(process.cwd(), 'src/styles.scss'),
-  resolve(process.cwd(), 'apps/ci-dashboard/src/styles.scss'),
-].find(existsSync);
-if (!sharedThemePath) throw new Error('Could not locate shared report theme stylesheet');
-if (!globalStylesPath) throw new Error('Could not locate screenshot-report styles.scss');
+const sharedThemePath = resolve(process.cwd(), 'src/report-theme.css');
+const globalStylesPath = resolve(process.cwd(), 'src/styles.scss');
+const webThemeRuntime = readFileSync(resolve(process.cwd(), 'src/report-theme.js'), 'utf8');
+const goThemeRuntime = readFileSync(
+  resolve(process.cwd(), '../internal/screenshotreport/assets/report-theme.js'),
+  'utf8',
+);
 const stylesheet = readFileSync(sharedThemePath, 'utf8');
 const globalStyles = readFileSync(globalStylesPath, 'utf8');
 
@@ -121,5 +114,10 @@ describe('report theme tokens', () => {
     expect(stylesheet).not.toMatch(/img[^}]*filter\s*:/i);
     expect(stylesheet).not.toMatch(/filter\s*:\s*(invert|hue-rotate|sepia|grayscale)/i);
     expect(globalStyles).not.toMatch(/filter\s*:\s*(invert|hue-rotate|sepia|grayscale)/i);
+  });
+
+  it('keeps the shared theme runtime and storage key in sync with the Go landing page', () => {
+    expect(webThemeRuntime).toBe(goThemeRuntime);
+    expect(webThemeRuntime).toContain("const STORAGE_KEY = 'ci-screenshot-report-theme';");
   });
 });

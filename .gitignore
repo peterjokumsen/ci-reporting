@@ -16,6 +16,8 @@ web/dist/
 web/.angular/
 web/coverage/
 coverage/
+e2e/test-results/
+e2e/playwright-report/
 *.log
 
 # OS

@@ -9,9 +9,22 @@ inputs:
   kind:
     required: false
     default: pr
+  pr-number:
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
     - name: Assemble site
       shell: bash
-      run: ci-report assemble --report "${{ inputs.report-dir }}" --output "${{ inputs.site-dir }}" --kind "${{ inputs.kind }}"
+      env:
+        REPORT_DIR: ${{ inputs.report-dir }}
+        SITE_DIR: ${{ inputs.site-dir }}
+        KIND: ${{ inputs.kind }}
+        PR_NUMBER: ${{ inputs.pr-number }}
+      run: |
+        args=(assemble --report "$REPORT_DIR" --output "$SITE_DIR" --kind "$KIND")
+        if [ -n "$PR_NUMBER" ]; then
+          args+=(--pr-number "$PR_NUMBER")
+        fi
+        ci-report "${args[@]}"

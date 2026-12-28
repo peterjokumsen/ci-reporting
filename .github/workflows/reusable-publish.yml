@@ -13,6 +13,10 @@ on:
         required: false
         type: string
         default: pr
+      pr_number:
+        required: false
+        type: string
+        default: ''
       publish_pages:
         required: false
         type: boolean
@@ -23,9 +27,19 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Assemble site
+        env:
+          REPORT_DIR: ${{ inputs.report_dir }}
+          OUTPUT_DIR: ${{ inputs.output_dir }}
+          KIND: ${{ inputs.kind }}
+          PR_NUMBER: ${{ inputs.pr_number }}
         run: |
+          set -euo pipefail
           go install github.com/peterjokumsen/ci-reporting/cmd/ci-report@latest
-          ci-report assemble --report "${{ inputs.report_dir }}" --output "${{ inputs.output_dir }}" --kind "${{ inputs.kind }}"
+          args=(assemble --report "$REPORT_DIR" --output "$OUTPUT_DIR" --kind "$KIND")
+          if [ -n "$PR_NUMBER" ]; then
+            args+=(--pr-number "$PR_NUMBER")
+          fi
+          ci-report "${args[@]}"
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
