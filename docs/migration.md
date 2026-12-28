@@ -48,8 +48,9 @@ workflow and configuration files.
 1. Choose and pin one release tag for both CLI and viewer (`CI_REPORT_VERSION`,
    for example `v0.1.0`). Do not use a floating latest reference.
 2. In a build job:
-   - install the pinned CLI with
-     `go install github.com/peterjokumsen/ci-reporting/cmd/ci-report@${CI_REPORT_VERSION}`;
+   - download the pinned CLI asset `ci-report-cli-${CI_REPORT_VERSION}-linux-amd64.tar.gz`
+     and its `.sha256`, verify with `sha256sum -c`, extract and put it on `PATH`
+     (non-Linux platforms may use `go install ...@${CI_REPORT_VERSION}`);
    - download `ci-report-viewer-${CI_REPORT_VERSION}.tar.gz` and its `.sha256`,
      verify with `sha256sum -c`, extract to `dist/viewer`;
    - generate screenshots and expected coverage/dashboard data;
@@ -66,6 +67,8 @@ workflow and configuration files.
 
 The full file is
 [`examples/consumer-repo/.github/workflows/ci-report.yml`](../examples/consumer-repo/.github/workflows/ci-report.yml).
+It downloads and verifies both the CLI and viewer release assets at the same
+pinned tag.
 Key pieces:
 
 ```yaml
@@ -77,14 +80,18 @@ Build job (artifact producer):
 
 ```yaml
 - run: |
-    go install "github.com/peterjokumsen/ci-reporting/cmd/ci-report@${CI_REPORT_VERSION}"
-    test "$(ci-report version)" = "ci-report ${CI_REPORT_VERSION}"
+    mkdir -p dist/release dist/viewer dist/cli
     gh release download "$CI_REPORT_VERSION" --repo peterjokumsen/ci-reporting \
       --dir dist/release \
       --pattern "ci-report-viewer-${CI_REPORT_VERSION}.tar.gz" \
-      --pattern "ci-report-viewer-${CI_REPORT_VERSION}.tar.gz.sha256"
-    (cd dist/release && sha256sum -c "ci-report-viewer-${CI_REPORT_VERSION}.tar.gz.sha256")
+      --pattern "ci-report-viewer-${CI_REPORT_VERSION}.tar.gz.sha256" \
+      --pattern "ci-report-cli-${CI_REPORT_VERSION}-linux-amd64.tar.gz" \
+      --pattern "ci-report-cli-${CI_REPORT_VERSION}-linux-amd64.tar.gz.sha256"
+    (cd dist/release && sha256sum -c "ci-report-viewer-${CI_REPORT_VERSION}.tar.gz.sha256" "ci-report-cli-${CI_REPORT_VERSION}-linux-amd64.tar.gz.sha256")
     tar -xzf "dist/release/ci-report-viewer-${CI_REPORT_VERSION}.tar.gz" -C dist/viewer
+    tar -xzf "dist/release/ci-report-cli-${CI_REPORT_VERSION}-linux-amd64.tar.gz" -C dist/cli
+    echo "$PWD/dist/cli" >> "$GITHUB_PATH"
+    test "$(dist/cli/ci-report version)" = "ci-report ${CI_REPORT_VERSION}"
 - run: |
     ci-report build \
       --current dist/.playwright/screenshots \

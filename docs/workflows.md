@@ -59,7 +59,7 @@ jobs:
 | `max_prs` | no | `5` | Number of recent PR reports retained. |
 | `run_url` | no | `''` | Optional workflow run URL recorded in metadata. |
 | `updated_at` | no | `''` | Optional RFC3339 timestamp; CLI defaults to current UTC. |
-| `ci_report_version` | no | `v0.1.0` | Exact release tag installed with `go install ...@<tag>` and verified via `ci-report version`. |
+| `ci_report_version` | no | `v0.1.0` | Exact release tag for the checksum-verified CLI and viewer release assets; CLI version is verified against this tag. |
 
 ### Outputs
 
@@ -76,7 +76,8 @@ jobs:
    - current run when `existing_site_run_id` is empty;
    - another run when `existing_site_run_id` is provided (requires
      `actions: read` and `github.token` can read that artifact).
-4. It installs the exact `ci_report_version` with `go install` and verifies
+4. It downloads the versioned Linux AMD64 CLI release asset and checksum for
+   `ci_report_version`, verifies SHA-256, extracts it and verifies
    `ci-report version` matches.
 5. It runs `ci-report assemble` with `--site` (when restored), `--kind`,
    `--pr-number`, `--max-prs`, `--run-url` and `--updated-at`.
@@ -93,10 +94,14 @@ extracted directly into the configured directory.
   another workflow run.
 - The workflow does not check out consumer code and does not invoke consumer
   scripts.
-- Inputs are validated before installing or running the CLI: exact semver
+- Inputs are validated before downloading or running the CLI: exact semver
   `ci_report_version`, valid `kind`, positive `pr_number` for PR reports,
   positive `max_prs`, non-empty/different report/output paths, non-conflicting
   existing-site paths, and positive `existing_site_run_id` when present.
+- The released CLI and viewer assets are fetched from GitHub Releases at the
+  exact `ci_report_version` tag; `go install` is not used in workflows because
+  the checksum-verified release archive is deterministic and compatible with
+  the viewer asset.
 - Invalid inputs fail with a clear message before mutation. CLI/assembly errors
   fail the job.
 

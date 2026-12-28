@@ -98,9 +98,10 @@ pnpm build
 
 1. Copy/adapt the worked example in
    [`examples/consumer-repo`](examples/consumer-repo/README.md).
-2. In a build job, install the pinned CLI, download/extract the matching viewer
-   asset, capture screenshots, run `ci-report build --app-dir <viewer> ...`
-   and upload the report directory as an artifact.
+2. In a build job, download/verify/extract the pinned CLI and matching viewer
+   release assets, capture screenshots, run
+   `ci-report build --app-dir <viewer> ...` and upload the report directory as
+   an artifact.
 3. Call `.github/workflows/reusable-publish.yml@<version>` from a publishing job
    with `report_artifact_name`, `kind`, `pr_number` (for PRs), `max_prs`,
    `existing_site_artifact_name`/`existing_site_run_id` (if restoring an

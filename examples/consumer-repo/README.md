@@ -14,10 +14,10 @@ This directory is a complete example of a consuming repository using a pinned
 
 ## What the workflow demonstrates
 
-1. Installing `ci-report` at the exact pinned tag `CI_REPORT_VERSION` and
-   verifying `ci-report version`.
-2. Downloading the matching viewer release asset and checksum, verifying
-   `sha256sum -c`, extracting it and passing `--app-dir dist/viewer`.
+1. Downloading both `ci-report` CLI and viewer release assets at the exact
+   pinned tag `CI_REPORT_VERSION`, verifying both SHA-256 checksums with
+   `sha256sum -c`, extracting them and verifying `ci-report version`.
+2. Passing the extracted compatible viewer with `--app-dir dist/viewer`.
 3. Generating screenshots, expected coverage, metadata and `dashboard.json`.
 4. Uploading the report directory as the `ci-report` artifact.
 5. Resolving the latest existing `ci-report-site` artifact and passing its run
