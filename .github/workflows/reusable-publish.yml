@@ -151,18 +151,27 @@ jobs:
           path: ${{ inputs.existing_site_dir }}
           run-id: ${{ inputs.existing_site_run_id }}
           github-token: ${{ github.token }}
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.27'
-          cache: false
-      - name: Install version-pinned ci-report CLI
+      - name: Download versioned ci-report CLI
         shell: bash
         env:
           CI_REPORT_VERSION: ${{ inputs.ci_report_version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          go install "github.com/peterjokumsen/ci-reporting/cmd/ci-report@${CI_REPORT_VERSION}"
-          installed_version="$(ci-report version)"
+          cli_dir="dist/ci-report/cli"
+          mkdir -p "$cli_dir"
+          gh release download "$CI_REPORT_VERSION" \
+            --repo peterjokumsen/ci-reporting \
+            --dir "$cli_dir" \
+            --pattern "ci-report-cli-${CI_REPORT_VERSION}-linux-amd64.tar.gz" \
+            --pattern "ci-report-cli-${CI_REPORT_VERSION}-linux-amd64.tar.gz.sha256"
+          (
+            cd "$cli_dir"
+            sha256sum -c "ci-report-cli-${CI_REPORT_VERSION}-linux-amd64.tar.gz.sha256"
+          )
+          tar -xzf "$cli_dir/ci-report-cli-${CI_REPORT_VERSION}-linux-amd64.tar.gz" -C "$cli_dir"
+          echo "$PWD/$cli_dir" >> "$GITHUB_PATH"
+          installed_version="$("$cli_dir/ci-report" version)"
           if [[ "$installed_version" != "ci-report ${CI_REPORT_VERSION}" ]]; then
             echo "Installed ci-report version '${installed_version}' does not match requested ${CI_REPORT_VERSION}." >&2
             exit 1
