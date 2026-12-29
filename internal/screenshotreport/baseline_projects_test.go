@@ -210,6 +210,141 @@ func TestSelectScopedBaselineSkipsCorruptExpiredAndMissingProjects(t *testing.T)
 	}
 }
 
+func TestSelectScopedBaselineRejectsNewerRunsForHistoricalReplay(t *testing.T) {
+	current := filepath.Join(t.TempDir(), "current")
+	writePNG(t, filepath.Join(current, "alpha", "desktop", "ready.png"), testWhite)
+
+	fake := projectBaselineFixture(t)
+	selection, _ := scopedBaselineWithOptions(t, fake, current, nil, BaselineOptions{
+		SourceRunID: 200,
+	})
+	if selection.Status != BaselineStatusAvailable || selection.Run == nil || selection.Run.RunID != int64(100) {
+		t.Fatalf("source run cutoff selection = %+v", selection)
+	}
+	for _, project := range selection.Projects {
+		if project.Run == nil || project.Run.RunID != int64(100) {
+			t.Fatalf("newer baseline selected for replay: %+v", project)
+		}
+	}
+
+	// Creation timestamp cutoff works even when listing includes newer IDs.
+	selection, _ = scopedBaselineWithOptions(t, projectBaselineFixture(t), current, nil, BaselineOptions{
+		SourceCreatedAt: "2026-12-28T09:00:00Z",
+	})
+	if selection.Status != BaselineStatusAvailable || selection.Run == nil || selection.Run.RunID != int64(100) {
+		t.Fatalf("source timestamp cutoff selection = %+v", selection)
+	}
+
+	// Source run itself is excluded, and newer-only history yields awaiting.
+	onlyNew := projectBaselineFixture(t)
+	onlyNew.runs["ci.yml"] = `[{"databaseId":300,"attempt":1,"conclusion":"success","createdAt":"2026-12-29T10:00:00Z","headSha":"` + strings.Repeat("c", 40) + `","url":"https://github.com/org/repo/actions/runs/300"}]`
+	selection, _ = scopedBaselineWithOptions(t, onlyNew, current, nil, BaselineOptions{SourceRunID: 200})
+	if selection.Status != BaselineStatusAwaiting || selection.Reason != BaselineReasonNoBaseline {
+		t.Fatalf("newer-only history should await baseline: %+v", selection)
+	}
+	if _, err := SelectBaseline(context.Background(), BaselineOptions{
+		Workflows: []string{"ci.yml"}, ArtifactName: "shots", Destination: filepath.Join(t.TempDir(), "baseline"),
+		Repository: "org/repo", SourceCreatedAt: "not-a-time", Runner: (&fakeGh{}).runner,
+	}); err == nil {
+		t.Fatal("invalid source timestamp should fail validation")
+	}
+}
+
+func scopedBaselineWithOptions(
+	t *testing.T,
+	fake *fakeGh,
+	current string,
+	projects []string,
+	overrides BaselineOptions,
+) (BaselineSelection, string) {
+	t.Helper()
+	destination := filepath.Join(t.TempDir(), "baseline")
+	opts := overrides
+	opts.Workflows = []string{"ci.yml"}
+	opts.ArtifactName = "shots"
+	opts.Destination = destination
+	opts.Repository = "org/repo"
+	opts.ExcludeRunID = 999
+	opts.MaxRuns = 10
+	opts.Current = current
+	opts.Projects = projects
+	opts.Runner = fake.runner
+	selection, err := SelectBaseline(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return selection, destination
+}
+
+func TestSelectScopedBaselineValidatesExpectedCoverageCompatibility(t *testing.T) {
+	current := filepath.Join(t.TempDir(), "current")
+	writePNG(t, filepath.Join(current, "alpha", "desktop", "ready.png"), testWhite)
+	expected := []ExpectedScenario{
+		{Platform: PlatformWeb, App: "alpha", Device: "desktop", State: "ready", Theme: "light"},
+		{Platform: PlatformWeb, App: "alpha", Device: "desktop", State: "secondary", Theme: "light"},
+		{Platform: PlatformWeb, App: "alpha", Device: "desktop", State: "ignored", Outcome: "not-applicable"},
+	}
+
+	// Newest artifact has only one of two expected scenarios; older artifact is complete.
+	fake := projectBaselineFixture(t)
+	fake.downloads["20"] = fakeDownload{files: map[string][]byte{
+		"alpha/desktop/ready.png": mustTinyPNG(t),
+	}}
+	fake.downloads["10"] = fakeDownload{files: map[string][]byte{
+		"alpha/desktop/ready.png":     mustTinyPNG(t),
+		"alpha/desktop/secondary.png": mustTinyPNG(t),
+	}}
+	selection, destination := scopedBaselineWithOptions(t, fake, current, nil, BaselineOptions{Expected: expected})
+	if selection.Status != BaselineStatusAvailable || selection.Run == nil || selection.Run.RunID != int64(100) {
+		t.Fatalf("incomplete newest baseline should fall back: %+v", selection)
+	}
+	if _, err := os.Stat(filepath.Join(destination, "alpha", "desktop", "secondary.png")); err != nil {
+		t.Fatalf("complete older baseline file missing: %v", err)
+	}
+
+	// Extra unexpected screenshot in historical artifact is incompatible.
+	extra := projectBaselineFixture(t)
+	extra.downloads["20"] = fakeDownload{files: map[string][]byte{
+		"alpha/desktop/ready.png":     mustTinyPNG(t),
+		"alpha/desktop/secondary.png": mustTinyPNG(t),
+		"alpha/desktop/legacy.png":    mustTinyPNG(t),
+	}}
+	extra.downloads["10"] = fakeDownload{files: map[string][]byte{
+		"alpha/desktop/ready.png":     mustTinyPNG(t),
+		"alpha/desktop/secondary.png": mustTinyPNG(t),
+	}}
+	selection, _ = scopedBaselineWithOptions(t, extra, current, nil, BaselineOptions{Expected: expected})
+	if selection.Status != BaselineStatusAvailable || selection.Run == nil || selection.Run.RunID != int64(100) {
+		t.Fatalf("unexpected extra screenshot should skip to compatible older run: %+v", selection)
+	}
+
+	// No complete compatible history fails closed as unavailable/artifact-incomplete with no copied files.
+	none := projectBaselineFixture(t)
+	none.downloads["20"] = fakeDownload{files: map[string][]byte{"alpha/desktop/ready.png": mustTinyPNG(t)}}
+	none.downloads["10"] = fakeDownload{files: map[string][]byte{"alpha/desktop/ready.png": mustTinyPNG(t)}}
+	selection, destination = scopedBaselineWithOptions(t, none, current, nil, BaselineOptions{Expected: expected})
+	if selection.Status != BaselineStatusUnavailable || selection.Reason != BaselineReasonIncomplete ||
+		selection.Projects[0].Reason != BaselineReasonIncomplete {
+		t.Fatalf("incomplete-only selection = %+v", selection)
+	}
+	if entries, _ := os.ReadDir(destination); len(entries) != 0 {
+		t.Fatalf("incomplete baseline should not copy files: %v", entries)
+	}
+
+	// Project absent from configured expected coverage cannot establish completeness.
+	selection, _ = scopedBaselineWithOptions(t, projectBaselineFixture(t), "", []string{"beta"}, BaselineOptions{Expected: expected})
+	if selection.Status != BaselineStatusUnavailable || selection.Reason != BaselineReasonIncomplete {
+		t.Fatalf("project missing expected coverage selection = %+v", selection)
+	}
+
+	// Non-capture expected outcomes do not require files.
+	nonCaptureOnly := []ExpectedScenario{{Platform: PlatformWeb, App: "alpha", Device: "desktop", State: "ignored", Outcome: "unsupported"}}
+	selection, _ = scopedBaselineWithOptions(t, projectBaselineFixture(t), current, nil, BaselineOptions{Expected: nonCaptureOnly})
+	if selection.Status != BaselineStatusUnavailable || selection.Reason != BaselineReasonIncomplete {
+		t.Fatalf("non-capture expected coverage selection = %+v", selection)
+	}
+}
+
 func TestSelectScopedBaselineHandlesPartialAndEmptyScope(t *testing.T) {
 	root := t.TempDir()
 	current := filepath.Join(root, "current")

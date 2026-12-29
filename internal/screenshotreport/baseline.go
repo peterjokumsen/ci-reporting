@@ -37,6 +37,7 @@ const (
 	BaselineReasonNoBaseline     = "no-prior-baseline"
 	BaselineReasonMissing        = "artifact-missing"
 	BaselineReasonExpired        = "artifact-expired"
+	BaselineReasonIncomplete     = "artifact-incomplete"
 	BaselineReasonIncompatible   = "artifact-incompatible"
 	BaselineReasonDownloadFailed = "artifact-download-failed"
 	BaselineReasonEmpty          = "artifact-empty"
@@ -46,6 +47,7 @@ const (
 	baselinePartialLabelSuffix   = " (partial)"
 	baselineAwaitingLabel        = "none (first run - no baseline yet)"
 	baselineUnavailableLabel     = "unavailable (baseline artifact missing or expired)"
+	baselineIncompleteLabel      = "unavailable (baseline artifact incomplete)"
 	baselineIncompatibleLabel    = "unavailable (baseline artifact incompatible)"
 	baselineDownloadFailedLabel  = "unavailable (baseline artifact download failed)"
 	baselineEmptyLabel           = "unavailable (baseline artifact empty)"
@@ -57,6 +59,7 @@ const (
 	baselineOutcomeSkipped        = "skipped"
 	baselineOutcomeMissing        = "missing"
 	baselineOutcomeExpired        = "expired"
+	baselineOutcomeIncomplete     = "incomplete"
 	baselineOutcomeIncompatible   = "incompatible"
 	baselineOutcomeDownloadFailed = "download-failed"
 	baselineOutcomeEmpty          = "empty"
@@ -69,16 +72,19 @@ type CommandRunner func(ctx context.Context, args ...string) ([]byte, error)
 
 // BaselineOptions configures selecting a screenshot baseline artifact.
 type BaselineOptions struct {
-	Workflows    []string
-	Branch       string
-	ArtifactName string
-	Destination  string
-	Repository   string
-	ExcludeRunID int64
-	MaxRuns      int
-	Current      string
-	Projects     []string
-	Runner       CommandRunner
+	Workflows       []string
+	Branch          string
+	ArtifactName    string
+	Destination     string
+	Repository      string
+	ExcludeRunID    int64
+	SourceRunID     int64
+	SourceCreatedAt string
+	MaxRuns         int
+	Current         string
+	Projects        []string
+	Expected        []ExpectedScenario
+	Runner          CommandRunner
 }
 
 // BaselineSelection describes the baseline choice and why it was made.
@@ -121,6 +127,7 @@ type ghArtifactResponse struct {
 type baselineOutcomes struct {
 	missing        bool
 	expired        bool
+	incomplete     bool
 	incompatible   bool
 	downloadFailed bool
 	empty          bool
@@ -175,6 +182,10 @@ func SelectBaseline(ctx context.Context, opts BaselineOptions) (BaselineSelectio
 	runs, queryFailed := listBaselineRuns(ctx, opts)
 	outcomes := baselineOutcomes{queryFailed: queryFailed}
 	for _, run := range runs {
+		if !baselineRunEligible(run, opts) {
+			outcomes.record(baselineOutcomeSkipped)
+			continue
+		}
 		selection, outcome, err := tryBaselineRun(ctx, opts, run, destination)
 		if err != nil {
 			return BaselineSelection{}, err
@@ -185,6 +196,29 @@ func SelectBaseline(ctx context.Context, opts BaselineOptions) (BaselineSelectio
 		outcomes.record(outcome)
 	}
 	return outcomes.selection(destination), nil
+}
+
+func baselineRunEligible(run ghRun, opts BaselineOptions) bool {
+	if run.DatabaseID == opts.ExcludeRunID {
+		return false
+	}
+	if opts.SourceRunID > 0 && run.DatabaseID >= opts.SourceRunID {
+		return false
+	}
+	if strings.TrimSpace(opts.SourceCreatedAt) != "" {
+		source, err := time.Parse(time.RFC3339, opts.SourceCreatedAt)
+		if err != nil {
+			return false
+		}
+		created, err := time.Parse(time.RFC3339, run.CreatedAt)
+		if err != nil {
+			return false
+		}
+		if created.After(source) {
+			return false
+		}
+	}
+	return true
 }
 
 func resolveBaselineScope(opts BaselineOptions) (bool, []string, error) {
@@ -280,11 +314,13 @@ func selectScopedBaseline(
 	selectedCounts := map[string]int{}
 	artifactMeta := map[int64]ghArtifact{}
 	runWorkflow := map[int64]string{}
+	expectedConfigured := len(opts.Expected) > 0
+	expectedByProject := expectedScenarioRequirements(opts.Expected)
 	for _, run := range runs {
 		if len(unresolved) == 0 {
 			break
 		}
-		if run.DatabaseID == opts.ExcludeRunID {
+		if !baselineRunEligible(run, opts) {
 			continue
 		}
 		snapshot, err := runattempt.Resolve(ctx, opts.Runner, runattempt.Request{
@@ -361,6 +397,10 @@ func selectScopedBaseline(
 			files := filesByApp[project]
 			if len(files) == 0 {
 				outcomes[project].record(baselineOutcomeProjectMissing)
+				continue
+			}
+			if outcome := validateProjectBaselineEvidence(project, files, expectedByProject, expectedConfigured); outcome != "" {
+				outcomes[project].record(outcome)
 				continue
 			}
 			if err := copyScreenshotFiles(tempDir, destination, files); err != nil {
@@ -456,6 +496,65 @@ func selectScopedBaseline(
 	return selection, nil
 }
 
+func expectedScenarioRequirements(expected []ExpectedScenario) map[string]map[string]bool {
+	requirements := map[string]map[string]bool{}
+	for _, scenario := range expected {
+		switch scenario.Outcome {
+		case "not-applicable", "unsupported", "not-run", "unknown":
+			continue
+		}
+		if requirements[scenario.App] == nil {
+			requirements[scenario.App] = map[string]bool{}
+		}
+		key := scenario.App + "/" + scenario.Device + "/" + scenario.State
+		requirements[scenario.App][key] = true
+	}
+	return requirements
+}
+
+func actualProjectScenarios(files []string) map[string]bool {
+	actual := map[string]bool{}
+	for _, rel := range files {
+		parts := strings.Split(filepath.ToSlash(rel), "/")
+		if len(parts) != 3 {
+			continue
+		}
+		state := strings.TrimSuffix(parts[2], filepath.Ext(parts[2]))
+		actual[parts[0]+"/"+parts[1]+"/"+state] = true
+	}
+	return actual
+}
+
+func validateProjectBaselineEvidence(
+	project string,
+	files []string,
+	expected map[string]map[string]bool,
+	expectedConfigured bool,
+) string {
+	if !expectedConfigured {
+		return ""
+	}
+	required := expected[project]
+	if len(required) == 0 {
+		return baselineOutcomeIncomplete
+	}
+	actual := actualProjectScenarios(files)
+	if len(actual) == 0 {
+		return baselineOutcomeIncomplete
+	}
+	for key := range required {
+		if !actual[key] {
+			return baselineOutcomeIncomplete
+		}
+	}
+	for key := range actual {
+		if !required[key] {
+			return baselineOutcomeIncompatible
+		}
+	}
+	return ""
+}
+
 func firstSelectedRun(selected map[string]ProjectBaseline) int64 {
 	var values []int64
 	seen := map[int64]bool{}
@@ -507,8 +606,8 @@ func aggregateProjectUnavailable(outcomes map[string]*baselineOutcomes) (string,
 		return BaselineReasonQueryFailed, baselineQueryFailedLabel
 	}
 	for _, reason := range []string{
-		BaselineReasonExpired, BaselineReasonMissing, BaselineReasonIncompatible,
-		BaselineReasonDownloadFailed, BaselineReasonEmpty,
+		BaselineReasonExpired, BaselineReasonMissing, BaselineReasonIncomplete,
+		BaselineReasonIncompatible, BaselineReasonDownloadFailed, BaselineReasonEmpty,
 	} {
 		if reasons[reason] {
 			switch reason {
@@ -516,6 +615,8 @@ func aggregateProjectUnavailable(outcomes map[string]*baselineOutcomes) (string,
 				return reason, baselineUnavailableLabel
 			case BaselineReasonMissing:
 				return reason, baselineUnavailableLabel
+			case BaselineReasonIncomplete:
+				return reason, baselineIncompleteLabel
 			case BaselineReasonIncompatible:
 				return reason, baselineIncompatibleLabel
 			case BaselineReasonDownloadFailed:
@@ -550,6 +651,16 @@ func normalizeBaselineOptions(opts BaselineOptions) (BaselineOptions, error) {
 	if opts.MaxRuns <= 0 {
 		opts.MaxRuns = 30
 	}
+	if opts.SourceRunID < 0 {
+		return opts, errors.New("baseline source run id must be non-negative")
+	}
+	if strings.TrimSpace(opts.SourceCreatedAt) != "" {
+		parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(opts.SourceCreatedAt))
+		if err != nil {
+			return opts, fmt.Errorf("baseline source created at must be RFC3339: %w", err)
+		}
+		opts.SourceCreatedAt = parsed.UTC().Format(time.RFC3339)
+	}
 	return opts, nil
 }
 
@@ -569,7 +680,7 @@ func tryBaselineRun(
 	run ghRun,
 	destination string,
 ) (*BaselineSelection, string, error) {
-	if run.DatabaseID == opts.ExcludeRunID {
+	if !baselineRunEligible(run, opts) {
 		return nil, baselineOutcomeSkipped, nil
 	}
 	snapshot, err := runattempt.Resolve(ctx, opts.Runner, runattempt.Request{
@@ -745,6 +856,8 @@ func (outcomes *baselineOutcomes) record(outcome string) {
 		outcomes.missing = true
 	case baselineOutcomeExpired:
 		outcomes.expired = true
+	case baselineOutcomeIncomplete:
+		outcomes.incomplete = true
 	case baselineOutcomeIncompatible:
 		outcomes.incompatible = true
 	case baselineOutcomeDownloadFailed:
@@ -802,6 +915,8 @@ func (outcomes baselineOutcomes) unavailableReason() (string, string) {
 		return BaselineReasonExpired, baselineUnavailableLabel
 	case outcomes.missing:
 		return BaselineReasonMissing, baselineUnavailableLabel
+	case outcomes.incomplete:
+		return BaselineReasonIncomplete, baselineIncompleteLabel
 	case outcomes.incompatible:
 		return BaselineReasonIncompatible, baselineIncompatibleLabel
 	case outcomes.downloadFailed:

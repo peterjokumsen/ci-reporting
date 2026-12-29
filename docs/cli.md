@@ -105,6 +105,8 @@ pixel-diff assets and a comparison HTML report, and emits machine-readable
 | `--output` | `dist/.playwright/visual-diff` | Output directory for diff assets and the HTML comparison report. |
 | `--results` | `<output>/results.json` | Machine-readable results JSON path. |
 | `--baseline-label` | baseline directory or `none (no baseline found)` | Label recorded for the baseline. |
+| `--baseline-projects` | `""` | Optional comma-separated project/app identities with a compatible baseline; other current apps are not classified as new/removed. |
+| `--expected-coverage` | `""` | Optional expected coverage JSON; incomplete current projects suppress false removed classifications. |
 
 Missing screenshot directories are treated as empty, so a missing baseline marks
 current screenshots as new. Invalid PNGs or write failures exit `1`. Missing or
@@ -124,8 +126,11 @@ GitHub Actions.
 | `--artifact-name` | `web-screenshots` | Artifact name to download. |
 | `--exclude-run-id` | `0` | Run ID to skip (typically the current run). |
 | `--max-runs` | `30` | Maximum runs per workflow to inspect. |
+| `--source-run-id` | `0` | Source workflow run ID being reported; excludes that run and newer runs from historical baseline selection. |
+| `--source-created-at` | `""` | Optional RFC3339 source run creation timestamp; excludes baseline runs created after the source run. |
 | `--current` | `""` | Optional current screenshot directory used to derive the compatible per-project comparison scope. |
 | `--projects` | `""` | Optional comma-separated project/app identities for compatible per-project baseline selection. |
+| `--expected-coverage` | `""` | Optional expected screenshot coverage JSON; historical baselines must match each project's required scenario set exactly. |
 | `--token` | env `GH_TOKEN`/`GITHUB_TOKEN` | Optional GitHub token. |
 | `--output` | `""` | Optional path to write the selection JSON. |
 

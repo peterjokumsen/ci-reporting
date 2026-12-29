@@ -431,3 +431,114 @@ func TestHelpers(t *testing.T) {
 		t.Fatalf("nil result changed collection: %+v", collection)
 	}
 }
+
+func TestCompareScopedBaselineProjectsAvoidsFalseNewEntries(t *testing.T) {
+	root := t.TempDir()
+	baseline := filepath.Join(root, "baseline")
+	current := filepath.Join(root, "current")
+	output := filepath.Join(root, "out")
+	resultsFile := filepath.Join(output, "results.json")
+	writeTestPNG(t, filepath.Join(baseline, "alpha", "desktop", "ready.png"), 2, 2, white, nil)
+	writeTestPNG(t, filepath.Join(current, "alpha", "desktop", "ready.png"), 2, 2, black, nil)
+	writeTestPNG(t, filepath.Join(current, "beta", "desktop", "ready.png"), 2, 2, white, nil)
+
+	err := Compare(CompareOptions{
+		Current:          current,
+		Baseline:         baseline,
+		Output:           output,
+		Results:          resultsFile,
+		BaselineLabel:    "scoped baseline",
+		BaselineProjects: []string{"alpha"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var results Results
+	data, err := os.ReadFile(resultsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &results); err != nil {
+		t.Fatal(err)
+	}
+	if results.Summary.New != 0 || results.Summary.Removed != 0 || results.Summary.Changed != 1 {
+		t.Fatalf("scoped summary = %+v", results.Summary)
+	}
+	for _, entry := range results.NewScreenshots {
+		if entry.App == "beta" {
+			t.Fatalf("project without compatible baseline must not be classified new: %+v", entry)
+		}
+	}
+}
+
+func TestCompareSuppressesFalseRemovedEntriesForIncompleteCurrentCapture(t *testing.T) {
+	root := t.TempDir()
+	baseline := filepath.Join(root, "baseline")
+	current := filepath.Join(root, "current")
+	output := filepath.Join(root, "out")
+	resultsFile := filepath.Join(output, "results.json")
+	writeTestPNG(t, filepath.Join(baseline, "alpha", "desktop", "ready.png"), 2, 2, white, nil)
+	writeTestPNG(t, filepath.Join(baseline, "alpha", "desktop", "secondary.png"), 2, 2, white, nil)
+	writeTestPNG(t, filepath.Join(current, "alpha", "desktop", "ready.png"), 2, 2, white, nil)
+	expected := []ExpectedScenario{
+		{Platform: "web", App: "alpha", Device: "desktop", State: "ready", Outcome: "expected"},
+		{Platform: "web", App: "alpha", Device: "desktop", State: "secondary", Outcome: "expected"},
+	}
+
+	err := Compare(CompareOptions{
+		Current:          current,
+		Baseline:         baseline,
+		Output:           output,
+		Results:          resultsFile,
+		BaselineLabel:    "incomplete capture",
+		ExpectedCoverage: expected,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var results Results
+	data, err := os.ReadFile(resultsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &results); err != nil {
+		t.Fatal(err)
+	}
+	if results.Summary.Removed != 0 {
+		t.Fatalf("incomplete current capture must not mark missing screenshot removed: %+v", results.Summary)
+	}
+
+	// When the current capture is complete, genuine removal is still reported.
+	if err := os.MkdirAll(filepath.Join(current, "alpha", "desktop"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestPNG(t, filepath.Join(current, "alpha", "desktop", "secondary.png"), 2, 2, white, nil)
+	// Remove the file to represent a genuine removal while expected coverage still requires it.
+	if err := os.Remove(filepath.Join(current, "alpha", "desktop", "secondary.png")); err != nil {
+		t.Fatal(err)
+	}
+	completeExpected := []ExpectedScenario{
+		{Platform: "web", App: "alpha", Device: "desktop", State: "ready", Outcome: "expected"},
+	}
+	err = Compare(CompareOptions{
+		Current:          current,
+		Baseline:         baseline,
+		Output:           filepath.Join(root, "out-complete"),
+		Results:          filepath.Join(root, "out-complete", "results.json"),
+		BaselineLabel:    "complete capture removal",
+		ExpectedCoverage: completeExpected,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(filepath.Join(root, "out-complete", "results.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &results); err != nil {
+		t.Fatal(err)
+	}
+	if results.Summary.Removed != 1 {
+		t.Fatalf("complete capture should report genuine removal: %+v", results.Summary)
+	}
+}
