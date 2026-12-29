@@ -98,7 +98,7 @@ config artifact must contain exactly one regular non-symlink JSON object file
 | `tests` | Test adapters `go-test-json`, `vitest-json`, `playwright-json` with `id`, `label`, `platform`, `producer?`, `job`, `path`, `adapter` and optional `diagnosticKey`. |
 | `coverage` | Coverage adapters `go-coverprofile`, `lcov` with `id`, `label`, `job`, `path`, `adapter`, optional `source`, `reportName` and `diagnosticKey`. |
 | `sonar` | `{provider: "sonarcloud", job, projectKey}` quality evidence configuration (`job` defaults to `sonar`). |
-| `visual` | Visual settings `{job, artifactName, workflows, screenshotsPath?, expectedCoveragePath?, branch?, maxRuns?}`. `artifactName` and non-empty `workflows` are required; baseline selection uses only trusted successful runs on `trusted_branch`; `visual.branch` must be omitted or match it. Missing/expired/failed states are recorded honestly. |
+| `visual` | Visual settings `{job, artifactName, workflows, screenshotsPath?, expectedCoveragePath?, branch?, maxRuns?}`. `artifactName` and non-empty `workflows` are required; baseline selection uses only trusted successful runs on `trusted_branch` (repository-scoped queries work without a checkout) and records run ID, commit SHA and attempt; `visual.branch` must be omitted or match it. Missing/expired/incompatible/failed states are recorded honestly. |
 | `links` | Additional `{label, url, kind}` dashboard links; HTTP(S) URLs and supported kinds (`run`, `job`, `artifact`, `cloud`, `report`, `docs`, `check`, `pages`). |
 | `producer` | Producer `id`/`label` override. |
 | `extension` | Non-reserved top-level custom dashboard fields merged after generation; replacing contract fields fails. |

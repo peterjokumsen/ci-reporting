@@ -41,7 +41,7 @@ func baseVisualFixture(t *testing.T) (string, VisualOptions) {
 	contextPath := filepath.Join(dir, "context.json")
 	writeFixtureJSON(t, contextPath, map[string]any{
 		"repository": "peterjokumsen/ci-reporting", "headSha": strings.Repeat("a", 40),
-		"ref": "feat/x", "pullRequest": 61, "runId": 500,
+		"ref": "feat/x", "pullRequest": 61, "runId": 500, "attempt": 1,
 		"runUrl": "https://github.com/peterjokumsen/ci-reporting/actions/runs/500",
 	})
 	screenshots := filepath.Join(dir, "screenshots")
@@ -51,7 +51,7 @@ func baseVisualFixture(t *testing.T) (string, VisualOptions) {
 		"status": "available", "label": "ci.yml run #400", "reason": "available",
 		"workflow": "ci.yml",
 		"run": map[string]any{
-			"runId": 400, "runUrl": "https://github.com/peterjokumsen/ci-reporting/actions/runs/400",
+			"runId": 400, "attempt": 2, "runUrl": "https://github.com/peterjokumsen/ci-reporting/actions/runs/400",
 			"commit": strings.Repeat("c", 40), "branch": "main",
 			"capturedAt": "2026-12-27T10:00:00Z", "status": "succeeded", "scope": "full",
 		},
@@ -81,7 +81,7 @@ func TestGenerateVisualMetadataAvailableBaseline(t *testing.T) {
 	if evidence.Comparison.Status != "compared" || evidence.Comparison.Complete == nil || !*evidence.Comparison.Complete || evidence.Comparison.Comparable == nil || !*evidence.Comparison.Comparable {
 		t.Fatalf("comparison = %+v", evidence.Comparison)
 	}
-	if evidence.Baseline.Provenance == nil || evidence.Baseline.Provenance.RunID == nil || *evidence.Baseline.Provenance.RunID != 400 || evidence.Baseline.Provenance.CapturedAt == nil {
+	if evidence.Baseline.Provenance == nil || evidence.Baseline.Provenance.RunID == nil || *evidence.Baseline.Provenance.RunID != 400 || evidence.Baseline.Provenance.CapturedAt == nil || evidence.Baseline.Provenance.Attempt == nil || *evidence.Baseline.Provenance.Attempt != 2 {
 		t.Fatalf("baseline provenance = %+v", evidence.Baseline.Provenance)
 	}
 	if metadata.Baseline == nil || metadata.Baseline.Label != "ci.yml run #400" || metadata.Baseline.Run == nil {
@@ -89,6 +89,9 @@ func TestGenerateVisualMetadataAvailableBaseline(t *testing.T) {
 	}
 	if metadata.Current == nil || metadata.Current.RunID != int64(500) || metadata.Current.PullRequest != 61 || metadata.Current.Commit != strings.Repeat("a", 40) || metadata.Current.Status != "succeeded" {
 		t.Fatalf("metadata current = %+v", metadata.Current)
+	}
+	if metadata.Current.Attempt != 1 {
+		t.Fatalf("metadata current attempt = %+v", metadata.Current)
 	}
 	if metadata.Capture == nil || metadata.Capture.Status != "succeeded" || metadata.Capture.Complete == nil || !*metadata.Capture.Complete {
 		t.Fatalf("metadata capture = %+v", metadata.Capture)
@@ -388,10 +391,10 @@ func TestVisualHelpers(t *testing.T) {
 		t.Fatal("nil baseline run should stay nil")
 	}
 	converted := convertBaselineRun(&screenshotreport.RunProvenance{
-		RunID: 42, RunURL: "https://github.com/peterjokumsen/ci-reporting/actions/runs/42",
+		RunID: 42, Attempt: 2, RunURL: "https://github.com/peterjokumsen/ci-reporting/actions/runs/42",
 		Commit: strings.Repeat("c", 40), Branch: "main", Status: "succeeded", Scope: "full",
 	})
-	if converted == nil || converted.RunID == nil || *converted.RunID != 42 || converted.Status == nil {
+	if converted == nil || converted.RunID == nil || *converted.RunID != 42 || converted.Attempt == nil || *converted.Attempt != 2 || converted.Status == nil {
 		t.Fatalf("expected converted provenance: %+v", converted)
 	}
 	converted = convertBaselineRun(&screenshotreport.RunProvenance{RunID: "not-a-number"})

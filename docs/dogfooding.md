@@ -247,8 +247,9 @@ gallery/comparison layouts (merged on `main` for upcoming `v0.4.0`); see
 - Failed/missing upstream jobs produce a truthful dashboard/report where
   feasible; missing/cancelled evidence is reported as incomplete, never
   fabricated as success or zero counts.
-- Missing/expired/failed baselines are reported honestly with no silent
-  fallback to old or untrusted runs.
+- Missing/expired/incompatible/failed baselines are reported honestly with no
+  silent fallback to old or untrusted runs; corrupt or non-regular screenshot
+  artifacts are skipped before selection continues to older successful runs.
 - Missing/expired previous Pages snapshots assemble a fresh `nightly/` snapshot
   without restoring.
 - To redeploy an earlier trusted `main` source run within retention, manually

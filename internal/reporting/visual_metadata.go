@@ -353,6 +353,9 @@ func convertBaselineRun(run *screenshotreport.RunProvenance) *VisualProvenance {
 		Scope:      optionalString(run.Scope),
 		CapturedAt: optionalString(run.CapturedAt),
 	}
+	if run.Attempt > 0 {
+		provenance.Attempt = intPtr(run.Attempt)
+	}
 	if run.PullRequest > 0 {
 		provenance.PullRequest = intPtr(run.PullRequest)
 	}
@@ -398,11 +401,12 @@ func convertCurrentContext(context Context, captureStatus string) *screenshotrep
 		status = statusNotRun
 	}
 	provenance := &screenshotreport.RunProvenance{
-		RunURL: context.RunURL,
-		Commit: context.HeadSHA,
-		Branch: context.Ref,
-		Status: status,
-		Scope:  "full",
+		Attempt: context.Attempt,
+		RunURL:  context.RunURL,
+		Commit:  context.HeadSHA,
+		Branch:  context.Ref,
+		Status:  status,
+		Scope:   "full",
 	}
 	if context.RunID > 0 {
 		provenance.RunID = context.RunID

@@ -423,6 +423,7 @@ func TestManifestProvenanceMetadataValidation(t *testing.T) {
 	manifest := validManifest()
 	manifest.Current = &RunProvenance{
 		RunID:       123,
+		Attempt:     2,
 		RunURL:      "https://github.com/org/repo/actions/runs/123",
 		Commit:      "abc1234",
 		Branch:      "main",
@@ -433,7 +434,7 @@ func TestManifestProvenanceMetadataValidation(t *testing.T) {
 	}
 	manifest.Baseline = &Baseline{
 		Label: "nightly run #100",
-		Run:   &RunProvenance{RunID: "100", Commit: "def5678"},
+		Run:   &RunProvenance{RunID: "100", Attempt: 1, Commit: "def5678"},
 	}
 	manifest.Capture = &CaptureInfo{Status: "succeeded", Scope: "full", Complete: &complete}
 	manifest.Comparison = &ComparisonInfo{Status: "compared", Complete: &complete}
@@ -444,6 +445,7 @@ func TestManifestProvenanceMetadataValidation(t *testing.T) {
 	cases := map[string]func(*Manifest){
 		"unsafe url":            func(m *Manifest) { m.Current.RunURL = "javascript:alert(1)" },
 		"bad run id":            func(m *Manifest) { m.Current.RunID = -1 },
+		"bad attempt":           func(m *Manifest) { m.Current.Attempt = -1 },
 		"bad captured at":       func(m *Manifest) { m.Current.CapturedAt = "yesterday" },
 		"bad capture status":    func(m *Manifest) { m.Capture.Status = "weird" },
 		"bad capture scope":     func(m *Manifest) { m.Capture.Scope = "partial" },

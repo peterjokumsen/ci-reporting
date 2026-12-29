@@ -16,6 +16,7 @@ type VisualEvidence struct {
 
 type manifestRun struct {
 	RunID       any    `json:"runId"`
+	Attempt     int    `json:"attempt"`
 	RunURL      string `json:"runUrl"`
 	Commit      string `json:"commit"`
 	Branch      string `json:"branch"`
@@ -262,6 +263,9 @@ func provenanceFromManifestRun(run *manifestRun) *VisualProvenance {
 		Status:     optionalString(run.Status),
 		Scope:      optionalString(run.Scope),
 		CapturedAt: optionalString(run.CapturedAt),
+	}
+	if run.Attempt > 0 {
+		provenance.Attempt = intPtr(run.Attempt)
 	}
 	if run.PullRequest > 0 {
 		provenance.PullRequest = intPtr(run.PullRequest)

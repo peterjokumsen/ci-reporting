@@ -267,6 +267,7 @@ type VisualCounts struct {
 
 type VisualProvenance struct {
 	RunID       *int64  `json:"runId"`
+	Attempt     *int    `json:"attempt,omitempty"`
 	RunURL      string  `json:"runUrl"`
 	Commit      string  `json:"commit"`
 	Branch      string  `json:"branch"`

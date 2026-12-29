@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,7 +17,22 @@ import (
 type fakeDownload struct {
 	pngs         int
 	topLevelOnly bool
+	corrupt      bool
 	err          error
+}
+
+func writeTinyPNG(path string) error {
+	img := image.NewNRGBA(image.Rect(0, 0, 1, 1))
+	img.SetNRGBA(0, 0, color.NRGBA{R: 255, G: 255, B: 255, A: 255})
+	file, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	if err := png.Encode(file, img); err != nil {
+		_ = file.Close()
+		return err
+	}
+	return file.Close()
 }
 
 type fakeGh struct {
@@ -70,7 +88,13 @@ func (fake *fakeGh) runner(ctx context.Context, args ...string) ([]byte, error) 
 			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 				return nil, err
 			}
-			if err := os.WriteFile(path, []byte("png"), 0o644); err != nil {
+			if download.corrupt {
+				if err := os.WriteFile(path, []byte("not-a-png"), 0o644); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			if err := writeTinyPNG(path); err != nil {
 				return nil, err
 			}
 		}
@@ -101,8 +125,8 @@ func TestSelectBaselineChoosesLatestValidAcrossWorkflows(t *testing.T) {
 	fake := &fakeGh{
 		runs: map[string]string{
 			"nightly-e2e.yml": `[
-				{"databaseId":100,"conclusion":"success","createdAt":"2026-12-21T18:00:00Z","headSha":"nightly-sha","url":"https://example.test/runs/100"},
-				{"databaseId":101,"conclusion":"success","createdAt":"2026-12-20T18:00:00Z","headSha":"older-sha","url":"https://example.test/runs/101"}
+				{"databaseId":100,"attempt":2,"conclusion":"success","createdAt":"2026-12-21T18:00:00Z","headSha":"nightly-sha","url":"https://example.test/runs/100"},
+				{"databaseId":101,"attempt":1,"conclusion":"success","createdAt":"2026-12-20T18:00:00Z","headSha":"older-sha","url":"https://example.test/runs/101"}
 			]`,
 			"ci.yml": `[
 				{"databaseId":201,"conclusion":"failure","createdAt":"2026-12-22T11:00:00Z","headSha":"failed-sha","url":"https://example.test/runs/201"},
@@ -143,6 +167,7 @@ func TestSelectBaselineChoosesLatestValidAcrossWorkflows(t *testing.T) {
 		t.Fatalf("selection = %+v", selection)
 	}
 	if selection.Run == nil || selection.Run.Commit != "nightly-sha" ||
+		selection.Run.Attempt != 2 ||
 		selection.Run.RunURL != "https://example.test/runs/100" ||
 		selection.Run.Branch != "main" ||
 		selection.Run.CapturedAt != "2026-12-21T18:01:00Z" ||
@@ -156,6 +181,9 @@ func TestSelectBaselineChoosesLatestValidAcrossWorkflows(t *testing.T) {
 		t.Fatalf("downloaded baseline missing: %v", err)
 	}
 	joinedCalls := strings.Join(fake.calls, "\n")
+	if !strings.Contains(joinedCalls, "run list --repo org/repo --workflow nightly-e2e.yml") {
+		t.Fatalf("expected run listing to be scoped to the configured repository: %s", joinedCalls)
+	}
 	if !strings.Contains(joinedCalls, "api repos/org/repo/actions/runs/200/artifacts") ||
 		!strings.Contains(joinedCalls, "api repos/org/repo/actions/runs/100/artifacts") {
 		t.Fatalf("expected newest successful runs to be inspected first: %s", joinedCalls)
@@ -173,7 +201,8 @@ func TestSelectBaselineSkipsCurrentRunAndFallsBackPastBadArtifacts(t *testing.T)
 				{"databaseId":400,"conclusion":"success","createdAt":"2026-12-22T12:00:00Z","headSha":"current","url":"https://example.test/runs/400"},
 				{"databaseId":399,"conclusion":"success","createdAt":"2026-12-22T11:00:00Z","headSha":"empty","url":"https://example.test/runs/399"},
 				{"databaseId":398,"conclusion":"success","createdAt":"2026-12-22T10:00:00Z","headSha":"download-fail","url":"https://example.test/runs/398"},
-				{"databaseId":397,"conclusion":"success","createdAt":"2026-12-22T09:00:00Z","headSha":"valid","url":"https://example.test/runs/397"}
+				{"databaseId":397,"conclusion":"success","createdAt":"2026-12-22T09:00:00Z","headSha":"corrupt","url":"https://example.test/runs/397"},
+				{"databaseId":396,"conclusion":"success","createdAt":"2026-12-22T08:00:00Z","headSha":"valid","url":"https://example.test/runs/396"}
 			]`,
 		},
 		artifacts: map[string]string{
@@ -181,12 +210,14 @@ func TestSelectBaselineSkipsCurrentRunAndFallsBackPastBadArtifacts(t *testing.T)
 			"399": `{"artifacts":[{"id":2,"name":"web-screenshots","expired":false}]}`,
 			"398": `{"artifacts":[{"id":3,"name":"web-screenshots","expired":false}]}`,
 			"397": `{"artifacts":[{"id":4,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T09:01:00Z"}]}`,
+			"396": `{"artifacts":[{"id":5,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T08:01:00Z"}]}`,
 		},
 		downloads: map[string]fakeDownload{
 			"400": {pngs: 0},
 			"399": {pngs: 2, topLevelOnly: true},
 			"398": {err: errors.New("download failed")},
-			"397": {pngs: 1},
+			"397": {pngs: 1, corrupt: true},
+			"396": {pngs: 1},
 		},
 	}
 	selection, err := SelectBaseline(context.Background(), BaselineOptions{
@@ -248,6 +279,21 @@ func TestSelectBaselineDistinguishesFirstRunMissingAndUnavailable(t *testing.T) 
 			},
 			wantStatus: BaselineStatusUnavailable,
 			wantReason: BaselineReasonExpired,
+			wantLabel:  baselineUnavailableLabel,
+		},
+		{
+			name: "corrupt screenshot artifact is unavailable",
+			fake: &fakeGh{
+				runs: map[string]string{
+					"nightly-e2e.yml": `[{"databaseId":14,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"e","url":"https://example.test/14"}]`,
+				},
+				artifacts: map[string]string{
+					"14": `{"artifacts":[{"id":5,"name":"web-screenshots","expired":false}]}`,
+				},
+				downloads: map[string]fakeDownload{"14": {pngs: 1, corrupt: true}},
+			},
+			wantStatus: BaselineStatusUnavailable,
+			wantReason: BaselineReasonIncompatible,
 			wantLabel:  baselineUnavailableLabel,
 		},
 		{
@@ -456,7 +502,7 @@ func TestSelectBaselineRetainsLegacyWorkflowFallback(t *testing.T) {
 	if selection.Label != "nightly-web-screenshots.yml run #320" {
 		t.Fatalf("label = %q", selection.Label)
 	}
-	if !strings.Contains(strings.Join(fake.calls, "\n"), "run list --workflow nightly-e2e.yml") {
+	if !strings.Contains(strings.Join(fake.calls, "\n"), "run list --repo org/repo --workflow nightly-e2e.yml") {
 		t.Fatalf("expected new workflow to be queried: %v", fake.calls)
 	}
 }

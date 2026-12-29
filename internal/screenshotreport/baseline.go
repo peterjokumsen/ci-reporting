@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +23,7 @@ const (
 	BaselineReasonNoBaseline     = "no-prior-baseline"
 	BaselineReasonMissing        = "artifact-missing"
 	BaselineReasonExpired        = "artifact-expired"
+	BaselineReasonIncompatible   = "artifact-incompatible"
 	BaselineReasonDownloadFailed = "artifact-download-failed"
 	BaselineReasonEmpty          = "artifact-empty"
 	BaselineReasonQueryFailed    = "baseline-query-failed"
@@ -35,6 +37,7 @@ const (
 	baselineOutcomeSkipped        = "skipped"
 	baselineOutcomeMissing        = "missing"
 	baselineOutcomeExpired        = "expired"
+	baselineOutcomeIncompatible   = "incompatible"
 	baselineOutcomeDownloadFailed = "download-failed"
 	baselineOutcomeEmpty          = "empty"
 	baselineOutcomeQueryFailed    = "query-failed"
@@ -68,6 +71,7 @@ type BaselineSelection struct {
 
 type ghRun struct {
 	DatabaseID int64  `json:"databaseId"`
+	Attempt    int    `json:"attempt"`
 	Conclusion string `json:"conclusion"`
 	CreatedAt  string `json:"createdAt"`
 	HeadSha    string `json:"headSha"`
@@ -90,6 +94,7 @@ type ghArtifactResponse struct {
 type baselineOutcomes struct {
 	missing        bool
 	expired        bool
+	incompatible   bool
 	downloadFailed bool
 	empty          bool
 	queryFailed    bool
@@ -216,7 +221,10 @@ func tryBaselineRun(
 		return nil, baselineOutcomeDownloadFailed, nil
 	}
 	pngCount, err := countValidScreenshots(tempDir)
-	if err != nil || pngCount == 0 {
+	if err != nil {
+		return nil, baselineOutcomeIncompatible, nil
+	}
+	if pngCount == 0 {
 		return nil, baselineOutcomeEmpty, nil
 	}
 	if err := copyTree(tempDir, destination); err != nil {
@@ -234,12 +242,13 @@ func buildBaselineSelection(
 	destination string,
 ) BaselineSelection {
 	provenance := &RunProvenance{
-		RunID:  run.DatabaseID,
-		RunURL: run.URL,
-		Commit: run.HeadSha,
-		Branch: opts.Branch,
-		Status: "succeeded",
-		Scope:  "full",
+		RunID:   run.DatabaseID,
+		Attempt: run.Attempt,
+		RunURL:  run.URL,
+		Commit:  run.HeadSha,
+		Branch:  opts.Branch,
+		Status:  "succeeded",
+		Scope:   "full",
 	}
 	capturedAt := artifact.CreatedAt
 	if capturedAt == "" {
@@ -265,6 +274,8 @@ func (outcomes *baselineOutcomes) record(outcome string) {
 		outcomes.missing = true
 	case baselineOutcomeExpired:
 		outcomes.expired = true
+	case baselineOutcomeIncompatible:
+		outcomes.incompatible = true
 	case baselineOutcomeDownloadFailed:
 		outcomes.downloadFailed = true
 	case baselineOutcomeEmpty:
@@ -297,6 +308,8 @@ func (outcomes baselineOutcomes) unavailableReason() (string, string) {
 		return BaselineReasonExpired, baselineUnavailableLabel
 	case outcomes.missing:
 		return BaselineReasonMissing, baselineUnavailableLabel
+	case outcomes.incompatible:
+		return BaselineReasonIncompatible, baselineUnavailableLabel
 	case outcomes.downloadFailed:
 		return BaselineReasonDownloadFailed, baselineUnavailableLabel
 	case outcomes.empty:
@@ -348,11 +361,12 @@ func listWorkflowRuns(ctx context.Context, opts BaselineOptions, workflow string
 	output, err := opts.Runner(
 		ctx,
 		"run", "list",
+		"--repo", opts.Repository,
 		"--workflow", workflow,
 		"--branch", opts.Branch,
 		"--status", "completed",
 		"--limit", fmt.Sprintf("%d", opts.MaxRuns),
-		"--json", "databaseId,conclusion,createdAt,headSha,url",
+		"--json", "databaseId,conclusion,createdAt,headSha,url,attempt",
 	)
 	if err != nil {
 		return nil, true
@@ -428,6 +442,21 @@ func countValidScreenshots(root string) (int, error) {
 			if strings.TrimSpace(part) == "" {
 				return nil
 			}
+		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("baseline screenshot is not a regular file: %s", rel)
+		}
+		file, err := os.Open(fullPath)
+		if err != nil {
+			return err
+		}
+		_, decodeErr := png.DecodeConfig(file)
+		closeErr := file.Close()
+		if decodeErr != nil {
+			return fmt.Errorf("baseline screenshot is not a valid PNG: %s", rel)
+		}
+		if closeErr != nil {
+			return closeErr
 		}
 		count++
 		return nil

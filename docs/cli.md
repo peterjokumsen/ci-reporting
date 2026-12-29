@@ -128,12 +128,17 @@ GitHub Actions.
 | `--output` | `""` | Optional path to write the selection JSON. |
 
 Missing required flags exit `2`; GitHub API/artifact validation errors exit `1`.
-Selection statuses include available, awaiting baseline, and unavailable reasons
-(missing, expired, download failed, empty, or query failed). A first run with no
-prior trusted baseline returns `awaiting-baseline`/
-`no-prior-baseline`; if `gh` cannot query runs because `GH_TOKEN`/`GITHUB_TOKEN`
-is missing or lacks access, the selector returns `unavailable` with reason
-`baseline-query-failed` instead of treating the failure as an empty baseline.
+Every `gh run list` query is scoped with `--repo` from `--repository`, so baseline
+selection works without a Git checkout. Selected provenance records the run ID,
+head commit SHA, run attempt, branch and capture timestamp. Selection statuses
+include available, awaiting baseline, and unavailable reasons (missing, expired,
+incompatible, download failed, empty, or query failed). Corrupt PNGs or
+non-regular files mark an artifact incompatible and selection falls back to the
+next older successful run. A first run with no prior trusted baseline returns
+`awaiting-baseline`/`no-prior-baseline`; if `gh` cannot query runs because
+`GH_TOKEN`/`GITHUB_TOKEN` is missing or lacks access, the selector returns
+`unavailable` with reason `baseline-query-failed` instead of treating the
+failure as an empty baseline.
 
 ### `ci-report collect`
 
