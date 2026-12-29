@@ -21,6 +21,17 @@ const (
 	repositoryFlagUsage  = "GitHub repository owner/name"
 )
 
+type multiFlag []string
+
+func (values *multiFlag) String() string {
+	return strings.Join(*values, ",")
+}
+
+func (values *multiFlag) Set(value string) error {
+	*values = append(*values, value)
+	return nil
+}
+
 func main() {
 	if len(os.Args) < 2 {
 		usage()
@@ -113,6 +124,11 @@ func runAssemble(args []string) {
 	maxPRs := fs.Int("max-prs", screenshotreport.DefaultMaxPRs, "max PR reports to retain")
 	runURL := fs.String("run-url", "", "source workflow run URL")
 	updatedAt := fs.String("updated-at", "", "report update timestamp (RFC3339)")
+	retainVisual := fs.Bool("retain-visual", false, "retain latest valid visual evidence per project for nightly reports")
+	retireProjects := multiFlag{}
+	fs.Var(&retireProjects, "retire-project", "project/app identity to retire explicitly (repeatable)")
+	maxRetainedProjects := fs.Int("max-retained-projects", screenshotreport.DefaultMaxProjects, "maximum retained visual projects in nightly reports (1-1000)")
+	maxRetainedAgeDays := fs.Int("max-retained-age-days", screenshotreport.DefaultMaxAgeDays, "maximum age in days of retained visual evidence (1-3650)")
 	fs.Parse(args)
 	var updated time.Time
 	if *updatedAt != "" {
@@ -124,15 +140,19 @@ func runAssemble(args []string) {
 		updated = parsed
 	}
 	err := screenshotreport.AssembleSite(screenshotreport.AssembleOptions{
-		Site:      *site,
-		Report:    *report,
-		Output:    *output,
-		Kind:      *kind,
-		PRNumber:  *prNumber,
-		MaxPRs:    *maxPRs,
-		UpdatedAt: updated,
-		RunURL:    *runURL,
-		Out:       os.Stdout,
+		Site:                *site,
+		Report:              *report,
+		Output:              *output,
+		Kind:                *kind,
+		PRNumber:            *prNumber,
+		MaxPRs:              *maxPRs,
+		UpdatedAt:           updated,
+		RunURL:              *runURL,
+		RetainVisual:        *retainVisual,
+		RetireProjects:      []string(retireProjects),
+		MaxRetainedProjects: *maxRetainedProjects,
+		MaxRetainedAgeDays:  *maxRetainedAgeDays,
+		Out:                 os.Stdout,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

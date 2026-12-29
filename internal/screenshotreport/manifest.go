@@ -43,9 +43,13 @@ const (
 	RetentionReasonCarried      = "retained-projects"
 	RetentionReasonInvalidState = "invalid-snapshot-state"
 
-	ManifestFileName = "manifest.json"
-	MetaFileName     = "meta.json"
-	DefaultMaxPRs    = 5
+	ManifestFileName    = "manifest.json"
+	MetaFileName        = "meta.json"
+	VisualStateFileName = "visual-state.json"
+	VisualStateSchema   = 1
+	DefaultMaxPRs       = 5
+	DefaultMaxProjects  = 50
+	DefaultMaxAgeDays   = 30
 
 	appNonEmptyFormat = "%s.app must be a non-empty string"
 )
@@ -117,6 +121,8 @@ type RetentionInfo struct {
 	Reason           string           `json:"reason,omitempty"`
 	RetainedProjects []string         `json:"retainedProjects,omitempty"`
 	RetiredProjects  []RetiredProject `json:"retiredProjects,omitempty"`
+	ExpiredProjects  []string         `json:"expiredProjects,omitempty"`
+	PrunedProjects   []string         `json:"prunedProjects,omitempty"`
 	MaxProjects      int              `json:"maxProjects,omitempty"`
 	MaxAgeDays       int              `json:"maxAgeDays,omitempty"`
 	SnapshotRun      *RunProvenance   `json:"snapshotRun,omitempty"`
@@ -531,6 +537,16 @@ func validateRetentionInfo(retention *RetentionInfo, add func(string, ...any)) {
 			add("%s.retiredAt must be an RFC3339 timestamp", prefix)
 		}
 	}
+	for index, project := range retention.ExpiredProjects {
+		if strings.TrimSpace(project) == "" {
+			add("retention.expiredProjects[%d] must be a non-empty string", index)
+		}
+	}
+	for index, project := range retention.PrunedProjects {
+		if strings.TrimSpace(project) == "" {
+			add("retention.prunedProjects[%d] must be a non-empty string", index)
+		}
+	}
 	validateRunProvenance("retention.snapshotRun", retention.SnapshotRun, add)
 }
 
@@ -638,21 +654,23 @@ func safeRelativePath(value string) bool {
 
 // ReportMeta records publication metadata for one published report directory.
 type ReportMeta struct {
-	Kind           string  `json:"kind"`
-	PRNumber       int     `json:"prNumber,omitempty"`
-	Repository     string  `json:"repository,omitempty"`
-	UpdatedAt      string  `json:"updatedAt"`
-	GeneratedAt    string  `json:"generatedAt,omitempty"`
-	Title          string  `json:"title,omitempty"`
-	CandidateSha   string  `json:"candidateSha,omitempty"`
-	CandidateRef   string  `json:"candidateRef,omitempty"`
-	Conclusion     string  `json:"conclusion,omitempty"`
-	Status         string  `json:"status,omitempty"`
-	RunAttempt     int     `json:"runAttempt,omitempty"`
-	RunID          int64   `json:"runId,omitempty"`
-	RunURL         string  `json:"runUrl,omitempty"`
-	HasScreenshots bool    `json:"hasScreenshots,omitempty"`
-	Summary        Summary `json:"summary"`
+	Kind             string   `json:"kind"`
+	PRNumber         int      `json:"prNumber,omitempty"`
+	Repository       string   `json:"repository,omitempty"`
+	UpdatedAt        string   `json:"updatedAt"`
+	GeneratedAt      string   `json:"generatedAt,omitempty"`
+	Title            string   `json:"title,omitempty"`
+	CandidateSha     string   `json:"candidateSha,omitempty"`
+	CandidateRef     string   `json:"candidateRef,omitempty"`
+	Conclusion       string   `json:"conclusion,omitempty"`
+	Status           string   `json:"status,omitempty"`
+	RunAttempt       int      `json:"runAttempt,omitempty"`
+	RunID            int64    `json:"runId,omitempty"`
+	RunURL           string   `json:"runUrl,omitempty"`
+	HasScreenshots   bool     `json:"hasScreenshots,omitempty"`
+	RetentionStatus  string   `json:"retentionStatus,omitempty"`
+	RetainedProjects []string `json:"retainedProjects,omitempty"`
+	Summary          Summary  `json:"summary"`
 }
 
 func (meta ReportMeta) updatedTime() time.Time {

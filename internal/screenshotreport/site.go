@@ -15,15 +15,19 @@ import (
 
 // AssembleOptions configures publishing one report into the Pages site tree.
 type AssembleOptions struct {
-	Site      string
-	Report    string
-	Output    string
-	Kind      string
-	PRNumber  int
-	MaxPRs    int
-	UpdatedAt time.Time
-	RunURL    string
-	Out       io.Writer
+	Site                string
+	Report              string
+	Output              string
+	Kind                string
+	PRNumber            int
+	MaxPRs              int
+	UpdatedAt           time.Time
+	RunURL              string
+	RetainVisual        bool
+	RetireProjects      []string
+	MaxRetainedProjects int
+	MaxRetainedAgeDays  int
+	Out                 io.Writer
 }
 
 type prReport struct {
@@ -48,6 +52,9 @@ func AssembleSite(opts AssembleOptions) error {
 	if err != nil {
 		return err
 	}
+	if _, _, _, err := retentionOptions(opts); err != nil {
+		return err
+	}
 	outputDir, err := filepath.Abs(opts.Output)
 	if err != nil {
 		return err
@@ -59,15 +66,68 @@ func AssembleSite(opts AssembleOptions) error {
 	if siteDir != "" && samePath(siteDir, outputDir) {
 		return errors.New("site and output directories must differ")
 	}
+	targetRel := reportTargetPath(opts)
+	incomingOrder, hasIncomingOrder := orderFromDashboardMeta(dashboard)
+	if !hasIncomingOrder {
+		incomingOrder, hasIncomingOrder = orderFromProvenance(manifest.Current)
+	}
+	previousSiteTarget := ""
+	if siteDir != "" {
+		previousSiteTarget = filepath.Join(siteDir, targetRel)
+	}
+	existingOrder, hasExistingOrder := existingTargetOrder(previousSiteTarget)
+	if hasIncomingOrder && hasExistingOrder && comparePublicationOrder(incomingOrder, existingOrder) < 0 {
+		if err := prepareSiteOutput(outputDir, siteDir); err != nil {
+			return err
+		}
+		if opts.Out != nil {
+			fmt.Fprintf(
+				opts.Out,
+				"Preserved newer %s report (run %d attempt %d) instead of stale run %d attempt %d.\n",
+				targetRel, existingOrder.runID, existingOrder.attempt, incomingOrder.runID, incomingOrder.attempt,
+			)
+		}
+		return nil
+	}
 	if err := prepareSiteOutput(outputDir, siteDir); err != nil {
 		return err
 	}
-	targetRel := reportTargetPath(opts)
 	targetDir := filepath.Join(outputDir, targetRel)
-	if err := replaceTargetReport(reportDir, targetDir); err != nil {
+	previousTarget := ""
+	if siteDir != "" || targetDir != "" {
+		previousTarget = filepath.Join(outputDir, targetRel)
+	}
+	stagingDir := targetDir + ".staging"
+	if err := os.RemoveAll(stagingDir); err != nil {
 		return err
 	}
-	if err := writeReportMeta(targetDir, reportMetaFor(opts, manifest, hasManifest, dashboard)); err != nil {
+	if err := os.MkdirAll(stagingDir, 0o755); err != nil {
+		return err
+	}
+	if err := copyTree(reportDir, stagingDir); err != nil {
+		_ = os.RemoveAll(stagingDir)
+		return err
+	}
+	mergedManifest := manifest
+	mergedHasManifest := hasManifest
+	if opts.Kind == "nightly" && opts.RetainVisual {
+		mergedManifest, mergedHasManifest, err = applyVisualRetention(opts, stagingDir, previousTarget, manifest, hasManifest, dashboard)
+		if err != nil {
+			_ = os.RemoveAll(stagingDir)
+			return err
+		}
+	} else {
+		_ = os.Remove(filepath.Join(stagingDir, VisualStateFileName))
+	}
+	if err := os.RemoveAll(targetDir); err != nil {
+		_ = os.RemoveAll(stagingDir)
+		return err
+	}
+	if err := os.Rename(stagingDir, targetDir); err != nil {
+		_ = os.RemoveAll(stagingDir)
+		return err
+	}
+	if err := writeReportMeta(targetDir, reportMetaFor(opts, mergedManifest, mergedHasManifest, dashboard)); err != nil {
 		return err
 	}
 	maxPRs := opts.MaxPRs
@@ -217,6 +277,10 @@ func reportMetaFor(opts AssembleOptions, manifest Manifest, hasManifest bool, da
 		if dashboard.GeneratedAt != "" {
 			meta.GeneratedAt = dashboard.GeneratedAt
 		}
+	}
+	if manifest.Retention != nil {
+		meta.RetentionStatus = manifest.Retention.Status
+		meta.RetainedProjects = append([]string(nil), manifest.Retention.RetainedProjects...)
 	}
 	return meta
 }
@@ -718,6 +782,16 @@ func writeReportCard(builder *strings.Builder, href, title string, meta ReportMe
 		)
 	} else if meta.Title != "" || meta.Status != "" || meta.Conclusion != "" {
 		builder.WriteString("        <span class=\"meta-item\"><span class=\"meta-label\">Screenshots</span> unavailable</span>\n")
+	}
+	if len(meta.RetainedProjects) > 0 {
+		fmt.Fprintf(
+			builder,
+			"        <span class=\"meta-item\"><span class=\"meta-label\">Retained visual evidence</span> %s</span>\n",
+			html.EscapeString(strings.Join(meta.RetainedProjects, ", ")),
+		)
+	}
+	if meta.RetentionStatus == RetentionStatusUnavailable {
+		builder.WriteString("        <span class=\"meta-item\"><span class=\"meta-label\">Retained visual evidence</span> unavailable</span>\n")
 	}
 	builder.WriteString("        </div>\n")
 	builder.WriteString("        <footer class=\"report-card__links\">\n")
