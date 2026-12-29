@@ -2,7 +2,10 @@ import type {
   CaptureScope,
   CaptureStatus,
   ComparisonStatus,
+  ScreenshotBaseline,
   ScreenshotManifest,
+  ScreenshotProjectVisual,
+  ScreenshotRetention,
   ScreenshotRunProvenance,
 } from './manifest';
 
@@ -12,6 +15,43 @@ export interface ReportNotice {
   tone: NoticeTone;
   title: string;
   body: string;
+}
+
+export interface ProjectEvidenceOverview {
+  state: 'current' | 'retained' | 'unavailable';
+  label: string;
+  run: ScreenshotRunProvenance | null;
+  reason: string | null;
+  refreshed: string | null;
+}
+
+export interface ProjectOverview {
+  app: string;
+  captureStatus: CaptureStatus;
+  captureStatusLabel: string;
+  captureScope: CaptureScope;
+  captureScopeLabel: string;
+  captureCompleteLabel: string;
+  captureReason: string | null;
+  captureRun: ScreenshotRunProvenance | null;
+  evidence: ProjectEvidenceOverview | null;
+  baselineLabel: string | null;
+  baselineStatus: string | null;
+  baselineReason: string | null;
+  baselineRun: ScreenshotRunProvenance | null;
+  baselineWorkflow: string | null;
+  baselineArtifact: string | null;
+}
+
+export interface RetentionOverview {
+  status: string;
+  label: string;
+  reason: string | null;
+  retainedProjects: string[];
+  retiredProjects: Array<{ app: string; retiredAt: string; reason: string | null }>;
+  expiredProjects: string[];
+  prunedProjects: string[];
+  snapshotRun: ScreenshotRunProvenance | null;
 }
 
 export interface ReportOverview {
@@ -26,6 +66,8 @@ export interface ReportOverview {
   currentRun: ScreenshotRunProvenance | null;
   baselineRun: ScreenshotRunProvenance | null;
   baselineLabel: string | null;
+  projects: ProjectOverview[];
+  retention: RetentionOverview | null;
   notices: ReportNotice[];
 }
 
@@ -34,7 +76,14 @@ const CAPTURE_STATUS_LABELS: Record<CaptureStatus, string> = {
   failed: 'Failed',
   partial: 'Partial',
   'not-run': 'Not run',
+  'not-affected': 'Not affected',
   unknown: 'Unknown',
+};
+
+const RETENTION_STATUS_LABELS: Record<string, string> = {
+  applied: 'Retained evidence applied',
+  none: 'No retained evidence',
+  unavailable: 'Retained evidence unavailable',
 };
 
 const COMPARISON_STATUS_LABELS: Record<ComparisonStatus, string> = {
@@ -76,7 +125,7 @@ const COMPARISON_NOTICES: Partial<Record<ComparisonStatus, ReportNotice>> = {
 };
 
 function baselineLabelFor(manifest: ScreenshotManifest): string | null {
-  return manifest.baseline?.label?.trim() || null;
+  return baselineLabelForBaseline(manifest.baseline);
 }
 
 function resolveComparisonStatus(
@@ -136,6 +185,101 @@ function comparisonNotices(
   return notices;
 }
 
+export function captureStatusLabel(status: CaptureStatus): string {
+  return CAPTURE_STATUS_LABELS[status];
+}
+
+function baselineLabelForBaseline(baseline: ScreenshotBaseline | undefined): string | null {
+  const label = baseline?.label?.trim();
+  return label ? label : null;
+}
+
+export function resolveProjectOverview(project: ScreenshotProjectVisual): ProjectOverview {
+  const capture = project.capture;
+  const evidence = project.evidence
+    ? {
+        state: (project.evidence.retained ? 'retained' : 'current') as 'current' | 'retained',
+        label: project.evidence.retained ? 'Retained evidence' : 'Captured in this run',
+        run: project.evidence.run ?? capture.run ?? null,
+        reason: project.evidence.reason ?? null,
+        refreshed: project.evidence.refreshed ?? null,
+      }
+    : null;
+  const baseline = project.baseline;
+  return {
+    app: project.app,
+    captureStatus: capture.status,
+    captureStatusLabel: captureStatusLabel(capture.status),
+    captureScope: capture.scope ?? 'unknown',
+    captureScopeLabel: CAPTURE_SCOPE_LABELS[capture.scope ?? 'unknown'],
+    captureCompleteLabel: completenessLabel(capture.complete),
+    captureReason: capture.reason ?? null,
+    captureRun: capture.run ?? null,
+    evidence,
+    baselineLabel: baseline?.label ?? null,
+    baselineStatus: baseline ? baselineDisplayStatus(baseline) : null,
+    baselineReason: baseline?.reason ?? null,
+    baselineRun: baseline?.run ?? null,
+    baselineWorkflow: baseline?.workflow ?? null,
+    baselineArtifact: baseline
+      ? [baseline.artifactName, baseline.artifactId ? `#${baseline.artifactId}` : null]
+          .filter(Boolean)
+          .join(' ') || null
+      : null,
+  };
+}
+
+function baselineDisplayStatus(baseline: { status?: string; label?: string }): string {
+  if (baseline.status) return baseline.status;
+  const label = baseline.label ?? '';
+  if (/^none\b/i.test(label)) return 'awaiting-baseline';
+  if (/^unavailable\b/i.test(label)) return 'unavailable';
+  return 'available';
+}
+
+function resolveRetentionOverview(retention: ScreenshotRetention): RetentionOverview {
+  return {
+    status: retention.status,
+    label: RETENTION_STATUS_LABELS[retention.status] ?? retention.status,
+    reason: retention.reason ?? null,
+    retainedProjects: [...(retention.retainedProjects ?? [])],
+    retiredProjects: (retention.retiredProjects ?? []).map((project) => ({
+      app: project.app,
+      retiredAt: project.retiredAt,
+      reason: project.reason ?? null,
+    })),
+    expiredProjects: [...(retention.expiredProjects ?? [])],
+    prunedProjects: [...(retention.prunedProjects ?? [])],
+    snapshotRun: retention.snapshotRun ?? null,
+  };
+}
+
+function retentionNotices(
+  manifest: ScreenshotManifest,
+  projects: ProjectOverview[],
+  retention: RetentionOverview | null,
+): ReportNotice[] {
+  const notices: ReportNotice[] = [];
+  if (retention?.status === 'unavailable') {
+    notices.push({
+      tone: 'warning',
+      title: 'Retained visual evidence unavailable',
+      body:
+        'The latest trusted snapshot could not be verified for retention; only validated current-run evidence is shown.' +
+        (retention.reason ? ` Reason: ${retention.reason}.` : ''),
+    });
+  }
+  const retained = projects.filter((project) => project.evidence?.state === 'retained');
+  if (retained.length > 0) {
+    notices.push({
+      tone: 'info',
+      title: 'Retained visual evidence',
+      body: `Showing retained screenshots for ${retained.map((project) => project.app).join(', ')}. Their original capture and baseline provenance is preserved and they are not attributed to the latest CI run.`,
+    });
+  }
+  return notices;
+}
+
 function emptyReportNotice(
   manifest: ScreenshotManifest,
   captureStatus: CaptureStatus,
@@ -163,9 +307,12 @@ export function resolveReportOverview(manifest: ScreenshotManifest): ReportOverv
   const captureStatus = manifest.capture?.status ?? 'unknown';
   const captureScope = manifest.capture?.scope ?? 'unknown';
   const comparisonStatus = resolveComparisonStatus(manifest, baselineLabel);
+  const projects = (manifest.projects ?? []).map(resolveProjectOverview);
+  const retention = manifest.retention ? resolveRetentionOverview(manifest.retention) : null;
   const notices = [
     ...captureNotices(manifest, captureStatus),
     ...comparisonNotices(manifest, comparisonStatus),
+    ...retentionNotices(manifest, projects, retention),
     emptyReportNotice(manifest, captureStatus),
   ].filter((notice): notice is ReportNotice => notice !== null);
 
@@ -181,6 +328,8 @@ export function resolveReportOverview(manifest: ScreenshotManifest): ReportOverv
     currentRun: manifest.current ?? manifest.capture?.run ?? manifest.comparison?.run ?? null,
     baselineRun: manifest.baseline?.run ?? null,
     baselineLabel,
+    projects,
+    retention,
     notices,
   };
 }

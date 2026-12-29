@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { summarizeEntries, type ScreenshotManifest } from './manifest';
 import {
+  captureStatusLabel,
   completenessLabel,
   displayRunValue,
+  resolveProjectOverview,
   resolveReportOverview,
   safeRunUrl,
 } from './report-provenance';
@@ -114,6 +116,75 @@ describe('report provenance overview', () => {
     ).toContain('Capture was not run');
     expect(completenessLabel(undefined)).toBe('Unknown');
     expect(completenessLabel(false)).toBe('Incomplete');
+  });
+
+  it('resolves per-project retained evidence and current capture separately', () => {
+    const project = {
+      app: 'consumer-dashboard',
+      capture: {
+        status: 'not-affected' as const,
+        scope: 'affected' as const,
+        complete: false,
+        reason: 'current-capture-not-affected',
+        run: { runId: 102, attempt: 1, commit: 'head123' },
+      },
+      evidence: {
+        retained: true,
+        reason: 'current-capture-not-affected',
+        run: {
+          runId: 101,
+          attempt: 2,
+          commit: 'old123',
+          runUrl: 'https://github.com/org/repo/actions/runs/101',
+        },
+      },
+      baseline: {
+        label: 'ci.yml run #90',
+        workflow: 'ci.yml',
+        artifactName: 'shots',
+        artifactId: 123,
+        run: { runId: 90, attempt: 1, commit: 'base123' },
+      },
+    };
+    const overview = resolveProjectOverview(project);
+    expect(overview.captureStatusLabel).toBe('Not affected');
+    expect(overview.captureReason).toBe('current-capture-not-affected');
+    expect(overview.evidence?.state).toBe('retained');
+    expect(overview.evidence?.label).toBe('Retained evidence');
+    expect(overview.evidence?.run?.runId).toBe(101);
+    expect(overview.baselineLabel).toBe('ci.yml run #90');
+    expect(overview.baselineArtifact).toBe('shots #123');
+    expect(captureStatusLabel('not-affected')).toBe('Not affected');
+
+    const resolved = resolveReportOverview(
+      manifest({
+        capture: { status: 'partial', scope: 'affected', complete: false },
+        comparison: { status: 'compared', complete: true },
+        projects: [project],
+        retention: {
+          status: 'applied',
+          reason: 'retained-projects',
+          retainedProjects: ['consumer-dashboard'],
+          retiredProjects: [],
+          snapshotRun: { runId: 101, attempt: 2, commit: 'old123' },
+        },
+      }),
+    );
+    expect(resolved.projects).toHaveLength(1);
+    expect(resolved.retention?.label).toBe('Retained evidence applied');
+    expect(resolved.notices.map((notice) => notice.title)).toContain('Retained visual evidence');
+
+    const unavailable = resolveReportOverview(
+      manifest({
+        retention: {
+          status: 'unavailable',
+          reason: 'expired-snapshot',
+        },
+      }),
+    );
+    expect(unavailable.notices.map((notice) => notice.title)).toContain(
+      'Retained visual evidence unavailable',
+    );
   });
 
   it('only exposes safe http(s) links and marks missing identifiers unknown', () => {

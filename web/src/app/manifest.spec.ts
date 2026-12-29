@@ -309,6 +309,137 @@ describe('validateManifest', () => {
     expect(result.manifest?.current?.attempt).toBe(1);
   });
 
+  it('validates per-project capture, retained evidence, baseline and retention contracts', () => {
+    const base = makeManifest([makeEntry()]);
+    const value = {
+      ...base,
+      capture: { status: 'partial', scope: 'affected', complete: false },
+      baseline: {
+        label: 'per-project baselines',
+        reason: 'mixed-baselines',
+        projects: [
+          {
+            app: 'consumer-dashboard',
+            status: 'available',
+            label: 'ci.yml run #90',
+            workflow: 'ci.yml',
+            artifactName: 'shots',
+            artifactId: 123,
+            run: { runId: 90, attempt: 2, commit: 'base123', branch: 'main' },
+          },
+          {
+            app: 'other-app',
+            status: 'awaiting-baseline',
+            label: 'none (no compatible baseline for other-app)',
+            reason: 'no-prior-baseline',
+          },
+        ],
+      },
+      projects: [
+        {
+          app: 'consumer-dashboard',
+          capture: {
+            status: 'not-affected',
+            scope: 'affected',
+            complete: false,
+            reason: 'current-capture-not-affected',
+            run: { runId: 100, attempt: 1, commit: 'head123', branch: 'main' },
+          },
+          evidence: {
+            retained: true,
+            reason: 'current-capture-not-affected',
+            run: { runId: 80, attempt: 2, commit: 'old123', branch: 'main' },
+          },
+          baseline: {
+            label: 'ci.yml run #90',
+            workflow: 'ci.yml',
+            artifactName: 'shots',
+            artifactId: 123,
+            run: { runId: 90, attempt: 2, commit: 'base123', branch: 'main' },
+          },
+        },
+      ],
+      retention: {
+        status: 'applied',
+        reason: 'retained-projects',
+        retainedProjects: ['consumer-dashboard'],
+        retiredProjects: [
+          { app: 'retired-app', retiredAt: '2026-12-29T00:00:00Z', reason: 'explicit-retirement' },
+        ],
+        expiredProjects: ['expired-app'],
+        prunedProjects: ['pruned-app'],
+        maxProjects: 50,
+        maxAgeDays: 30,
+        snapshotRun: { runId: 80, attempt: 2, commit: 'old123', branch: 'main' },
+      },
+    };
+    const result = validateManifest(value);
+    expect(result.valid, result.errors.join('; ')).toBe(true);
+    expect(result.manifest?.projects?.[0].evidence?.retained).toBe(true);
+    expect(result.manifest?.retention?.retiredProjects).toHaveLength(1);
+    expect(result.manifest?.baseline?.projects?.[0].artifactId).toBe(123);
+
+    const invalidCases: unknown[] = [
+      { ...value, projects: [{ ...value.projects[0], app: '' }] },
+      {
+        ...value,
+        projects: [{ ...value.projects[0], capture: { status: 'wat' } }],
+      },
+      {
+        ...value,
+        projects: [
+          {
+            ...value.projects[0],
+            evidence: { retained: true },
+          },
+        ],
+      },
+      {
+        ...value,
+        projects: [value.projects[0], value.projects[0]],
+      },
+      {
+        ...value,
+        retention: { ...value.retention, status: 'restored' },
+      },
+      {
+        ...value,
+        retention: {
+          ...value.retention,
+          retiredProjects: [{ app: 'old', retiredAt: 'yesterday' }],
+        },
+      },
+      {
+        ...value,
+        baseline: {
+          ...value.baseline,
+          projects: [{ ...value.baseline.projects[0], status: 'unknown-status' }],
+        },
+      },
+      {
+        ...value,
+        baseline: {
+          ...value.baseline,
+          projects: [value.baseline.projects[0], value.baseline.projects[0]],
+        },
+      },
+      {
+        ...value,
+        projects: [
+          {
+            ...value.projects[0],
+            baseline: { label: '' },
+          },
+        ],
+      },
+    ];
+    for (const invalid of invalidCases) {
+      const invalidResult = validateManifest(invalid);
+      expect(invalidResult.valid).toBe(false);
+      expect(invalidResult.errors.length).toBeGreaterThan(0);
+    }
+  });
+
   it('validates optional expected coverage metadata separately from entries and summary', () => {
     const scenarios = [
       {

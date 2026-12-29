@@ -140,6 +140,109 @@ describe('dashboard report contract', () => {
     ).toBe('synthetic-consumer-status');
   });
 
+  it('validates and preserves per-project visual status and retention diagnostics', () => {
+    const withProjects = makeDashboardFixture({
+      visual: {
+        ...structuredClone(GREEN_DASHBOARD_FIXTURE.visual),
+        projects: [
+          {
+            app: 'consumer-dashboard',
+            capture: {
+              app: 'consumer-dashboard',
+              status: 'not-run',
+              scope: 'full',
+              complete: false,
+              reason: 'current-capture-skipped',
+              provenance: null,
+            },
+            evidence: {
+              retained: true,
+              reason: 'current-capture-skipped',
+              refreshed: 'retained',
+              provenance: {
+                runId: 90,
+                attempt: 2,
+                runUrl: 'https://github.com/example-org/example-app/actions/runs/90',
+                commit: 'abcdef1234567890abcdef1234567890abcdef12',
+                branch: 'main',
+                pullRequest: null,
+                capturedAt: '2026-12-20T10:00:00Z',
+                status: 'succeeded',
+                scope: 'full',
+              },
+            },
+            baseline: {
+              status: 'valid',
+              label: 'ci.yml run #80',
+              reason: null,
+              provenance: null,
+            },
+          },
+        ],
+        retention: {
+          status: 'applied',
+          reason: 'retained-projects',
+          retainedProjects: ['consumer-dashboard'],
+          retiredProjects: [],
+          expiredProjects: [],
+          prunedProjects: [],
+          maxProjects: 50,
+          maxAgeDays: 30,
+          snapshotProvenance: null,
+        },
+      },
+    });
+    const valid = validateDashboardReport(withProjects);
+    expect(valid.valid, valid.errors.join('; ')).toBe(true);
+    expect(valid.report?.visual.projects?.[0].evidence?.retained).toBe(true);
+    expect(valid.report?.visual.retention?.status).toBe('applied');
+
+    const invalidCases: unknown[] = [
+      makeDashboardFixture({
+        visual: { ...structuredClone(GREEN_DASHBOARD_FIXTURE.visual), projects: 'bad' },
+      }),
+      makeDashboardFixture({
+        visual: {
+          ...structuredClone(GREEN_DASHBOARD_FIXTURE.visual),
+          projects: [
+            {
+              app: '',
+              capture: {
+                app: '',
+                status: 'succeeded',
+                scope: 'full',
+                complete: true,
+                reason: null,
+                provenance: null,
+              },
+              evidence: null,
+              baseline: null,
+            },
+          ],
+        },
+      }),
+      makeDashboardFixture({
+        visual: {
+          ...structuredClone(GREEN_DASHBOARD_FIXTURE.visual),
+          retention: {
+            status: 'applied',
+            reason: null,
+            retainedProjects: 'not-an-array',
+            retiredProjects: [],
+            maxProjects: -1,
+            maxAgeDays: null,
+            snapshotProvenance: null,
+          },
+        },
+      }),
+    ];
+    for (const invalid of invalidCases) {
+      const result = validateDashboardReport(invalid);
+      expect(result.valid).toBe(false);
+      expect(result.errors.length).toBeGreaterThan(0);
+    }
+  });
+
   it('pins the versioned public contract identity', () => {
     expect(GREEN_DASHBOARD_FIXTURE.schemaVersion).toBe(DASHBOARD_SCHEMA_VERSION);
     expect(GREEN_DASHBOARD_FIXTURE.kind).toBe(DASHBOARD_KIND);

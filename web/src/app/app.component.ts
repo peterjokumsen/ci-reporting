@@ -322,4 +322,9 @@ export class AppComponent implements OnInit, OnDestroy {
   copyScreenshotLink(): Promise<void> {
     return this.state.copyScreenshotLink();
   }
+
+  projectFor(app: string | undefined) {
+    if (!app) return null;
+    return this.manifest()?.projects?.find((project) => project.app === app) ?? null;
+  }
 }

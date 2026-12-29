@@ -320,6 +320,125 @@
       </p>
     </article>
   </div>
+  @if (report().visual.retention; as retention) {
+    <article class="visual-card visual-retention" data-testid="visual-retention">
+      <h4>Retained visual evidence</h4>
+      <p class="visual-status">
+        <span [class]="'dashboard-pill ' + statusClass(retention.status)">
+          {{ retentionLabel(retention.status) }}
+        </span>
+        @if (retention.reason) {
+          <span>{{ retention.reason }}</span>
+        }
+      </p>
+      <dl class="compact-facts">
+        @if (retention.retainedProjects.length > 0) {
+          <div>
+            <dt>Retained projects</dt>
+            <dd>{{ retention.retainedProjects.join(', ') }}</dd>
+          </div>
+        }
+        @if (retention.retiredProjects.length > 0) {
+          <div>
+            <dt>Retired</dt>
+            <dd>{{ retention.retiredProjects.map((item) => item.app).join(', ') }}</dd>
+          </div>
+        }
+        @if ((retention.expiredProjects?.length ?? 0) > 0) {
+          <div>
+            <dt>Expired</dt>
+            <dd>{{ retention.expiredProjects?.join(', ') }}</dd>
+          </div>
+        }
+        @if ((retention.prunedProjects?.length ?? 0) > 0) {
+          <div>
+            <dt>Pruned</dt>
+            <dd>{{ retention.prunedProjects?.join(', ') }}</dd>
+          </div>
+        }
+        @if (retention.snapshotProvenance; as snapshot) {
+          <div>
+            <dt>Trusted snapshot</dt>
+            <dd>
+              run #{{ snapshot.runId ?? 'unavailable' }} attempt
+              {{ snapshot.attempt ?? 'unavailable' }} · commit
+              <ci-report-commit [sha]="snapshot.commit" />
+            </dd>
+          </div>
+        }
+      </dl>
+    </article>
+  }
+
+  @if ((report().visual.projects?.length ?? 0) > 0) {
+    <div class="visual-project-list" data-testid="visual-projects">
+      <h4>Per-project visual status</h4>
+      <div class="dashboard-table-wrap">
+        <table class="dashboard-table">
+          <thead>
+            <tr>
+              <th scope="col">Project</th>
+              <th scope="col">Current capture</th>
+              <th scope="col">Displayed evidence</th>
+              <th scope="col">Baseline</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (project of report().visual.projects ?? []; track project.app) {
+              <tr [attr.data-project]="project.app">
+                <th scope="row">{{ project.app }}</th>
+                <td>
+                  <span [class]="'dashboard-pill ' + statusClass(project.capture.status)">
+                    {{ captureLabel(project.capture.status) }}
+                  </span>
+                  @if (project.capture.reason) {
+                    <br />{{ project.capture.reason }}
+                  }
+                </td>
+                <td>
+                  @if (project.evidence; as evidence) {
+                    <strong>{{ evidence.retained ? 'Retained evidence' : 'Captured in this run' }}</strong>
+                    @if (evidence.provenance; as run) {
+                      <br />run #{{ run.runId ?? 'unavailable' }} attempt
+                      {{ run.attempt ?? 'unavailable' }} · commit
+                      <ci-report-commit [sha]="run.commit" />
+                    }
+                    @if (evidence.reason) {
+                      <br />{{ evidence.reason }}
+                    }
+                    @if (evidence.refreshed) {
+                      <br />{{ evidence.refreshed }}
+                    }
+                  } @else {
+                    No displayed evidence
+                  }
+                </td>
+                <td>
+                  @if (project.baseline; as baseline) {
+                    <span [class]="'dashboard-pill ' + statusClass(baseline.status)">
+                      {{ statusLabel(baseline.status) }}
+                    </span>
+                    <span>{{ baseline.label }}</span>
+                    @if (baseline.provenance; as run) {
+                      <br />run #{{ run.runId ?? 'unavailable' }} attempt
+                      {{ run.attempt ?? 'unavailable' }} · commit
+                      <ci-report-commit [sha]="run.commit" />
+                    }
+                    @if (baseline.reason) {
+                      <br />{{ baseline.reason }}
+                    }
+                  } @else {
+                    unavailable
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+  }
+
   <div class="dashboard-actions">
     <button type="button" class="reset-button" (click)="openScreenshots.emit()">
       Open screenshot gallery section

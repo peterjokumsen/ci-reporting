@@ -8,6 +8,22 @@
     </span>
   </header>
 
+  @if (project(); as projectInfo) {
+    <p class="entry-provenance" data-testid="entry-provenance">
+      @if (retainedEvidence()) {
+        <span class="retained-badge" data-testid="entry-retained">Retained</span>
+      } @else {
+        <span class="current-badge">Current run</span>
+      }
+      @if (evidenceRun(); as run) {
+        <span class="provenance-text">{{ run }}</span>
+      }
+      @if (retainedEvidence() && projectInfo.evidence?.reason) {
+        <span class="provenance-text">{{ projectInfo.evidence?.reason }}</span>
+      }
+    </p>
+  }
+
   @if (shot.status === 'changed') {
     <div class="compare-grid">
       @if (shot.images.previous) {
