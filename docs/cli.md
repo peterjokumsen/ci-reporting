@@ -75,6 +75,7 @@ regenerating the root landing page and shared theme assets.
 | `--retire-project` | `""` | Explicit project/app identity to retire from retained visual evidence (repeatable). |
 | `--max-retained-projects` | `50` | Bound on retained/displayed visual projects (1–1000). |
 | `--max-retained-age-days` | `30` | Bound on age of retained visual evidence in days (1–3650). |
+| `--snapshot-unavailable-reason` | `""` | Optional diagnostic reason surfaced when a trusted snapshot could not be restored (for example `expired-snapshot`). |
 
 Retention and preservation rules:
 
@@ -276,6 +277,25 @@ metadata (`--metadata`) and dashboard visual evidence.
 | `--compare-result` | `""` | Visual comparison command result (success/failure/skipped). |
 | `--metadata-output` | `""` | Report provenance metadata JSON output path. |
 | `--evidence-output` | `""` | Dashboard visual evidence JSON output path. |
+
+### `ci-report snapshot`
+
+Discovers the latest trusted successful caller-workflow snapshot artifact for
+nightly retention. It uses bounded workflow-run lookback, exact attempt
+metadata validation, same-repository non-PR provenance, attempt creation windows
+and bounded complete artifact pagination. Ambiguous, untrusted, incomplete or
+API-failing evidence fails closed; expired snapshots return a `none` selection
+with reason `expired-snapshot` rather than falling back silently.
+
+| Flag | Default | Description |
+|---|---|---|
+| `--repository` | required | GitHub repository `owner/repo`. |
+| `--current-run-id` | required | Current report workflow run ID to exclude. |
+| `--artifact-name` | required | Trusted snapshot artifact name. |
+| `--workflow-path` | required | Caller workflow path (`.github/workflows/...`). |
+| `--branch` | `main` | Trusted branch. |
+| `--max-pages` | `5` | Maximum 50-run workflow pages to inspect (bounded at 10). |
+| `--output` | `""` | Optional path for selection JSON; otherwise prints JSON. |
 
 ## Exit codes
 

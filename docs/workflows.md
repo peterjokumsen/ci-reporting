@@ -67,7 +67,12 @@ floating fallbacks fail closed.
 | `report_artifact_name` | no | `ci-report-report` | Uploaded report directory artifact name (`[A-Za-z0-9._-]+`). |
 | `site_artifact_name` | no | `ci-report-site` | Uploaded assembled site artifact name (`[A-Za-z0-9._-]+`, must differ from report name). |
 | `existing_site_artifact_name` | no | `''` | Optional trusted nightly site snapshot restored before nightly assembly. |
-| `existing_site_run_id` | no | `''` | Explicit run ID for the restored site artifact; required with `existing_site_artifact_name`. |
+| `existing_site_run_id` | no | `''` | Explicit run ID for the restored site artifact; required with `existing_site_artifact_name` unless `discover_existing_site` is true. |
+| `discover_existing_site` | no | `'false'` | Opt-in discovery of the latest trusted successful caller-workflow snapshot artifact on `trusted_branch` (nightly reports only; cannot be combined with `existing_site_run_id`). |
+| `retain_visual_evidence` | no | `'true'` | Retain the latest valid visual evidence per project during nightly assembly from a restored trusted snapshot. |
+| `retire_visual_projects` | no | `''` | Comma-separated project/app identities to retire explicitly from retained nightly visual evidence. |
+| `max_retained_projects` | no | `'50'` | Maximum retained/displayed visual projects (1–1000). |
+| `max_retained_age_days` | no | `'30'` | Maximum retained visual evidence age in days (1–3650). |
 
 ### Outputs
 
@@ -79,6 +84,7 @@ floating fallbacks fail closed.
 | `ci_report_version` | Verified exact release tag in release mode; empty in candidate mode. |
 | `report_state` | Report generation state (`built` when complete). |
 | `dashboard_status`, `gate_status`, `visual_status`, `baseline_status` | Dashboard, gate, visual and baseline reporting states. |
+| `retention_status` | Visual retention status for nightly assembly (`applied`, `none`, `unavailable`, or `not-applicable`). |
 | `report_artifact_name`, `report_artifact_id`, `report_artifact_url` | Uploaded report directory artifact details. |
 | `site_artifact_name`, `site_artifact_id`, `site_artifact_url` | Uploaded assembled site artifact details. |
 
@@ -98,7 +104,7 @@ config artifact must contain exactly one regular non-symlink JSON object file
 | `tests` | Test adapters `go-test-json`, `vitest-json`, `playwright-json` with `id`, `label`, `platform`, `producer?`, `job`, `path`, `adapter` and optional `diagnosticKey`. |
 | `coverage` | Coverage adapters `go-coverprofile`, `lcov` with `id`, `label`, `job`, `path`, `adapter`, optional `source`, `reportName` and `diagnosticKey`. |
 | `sonar` | `{provider: "sonarcloud", job, projectKey}` quality evidence configuration (`job` defaults to `sonar`). |
-| `visual` | Visual settings `{job, artifactName, workflows, screenshotsPath?, expectedCoveragePath?, branch?, maxRuns?}`. `artifactName` and non-empty `workflows` are required; baseline selection uses only trusted successfully completed runs on `trusted_branch` (repository-scoped queries work without a checkout), validates attempt metadata and revalidates it after bounded paginated name-filtered artifact enumeration, records run ID, commit SHA and attempt, and downloads the exact attempt artifact by ID after attribution from half-open attempt metadata windows. Concurrent reruns, partial-rerun artifacts from another attempt, ambiguous boundaries/duplicates and oversized/truncated/corrupt/non-regular PNGs are incompatible or rejected safely with accurate reason/label metadata; `visual.branch` must be omitted or match it. Missing/expired/incompatible/failed states are recorded honestly. |
+| `visual` | Visual settings `{job, artifactName, workflows, screenshotsPath?, expectedCoveragePath?, branch?, maxRuns?}`. `artifactName` and non-empty `workflows` are required; baseline selection uses only trusted successfully completed runs on `trusted_branch` (repository-scoped queries work without a checkout), validates attempt metadata and revalidates it after bounded paginated name-filtered artifact enumeration, records run ID, commit SHA and attempt, and downloads the exact attempt artifact by ID after attribution from half-open attempt metadata windows. Current screenshots scope compatible baseline selection per project so mixed/alternating affected projects use exact per-project baseline provenance. Concurrent reruns, partial-rerun artifacts from another attempt, ambiguous boundaries/duplicates and oversized/truncated/corrupt/non-regular PNGs are incompatible or rejected safely with accurate reason/label metadata; `visual.branch` must be omitted or match it. Missing/expired/incompatible/failed states are recorded honestly. |
 | `links` | Additional `{label, url, kind}` dashboard links; HTTP(S) URLs and supported kinds (`run`, `job`, `artifact`, `cloud`, `report`, `docs`, `check`, `pages`). |
 | `producer` | Producer `id`/`label` override. |
 | `extension` | Non-reserved top-level custom dashboard fields merged after generation; replacing contract fields fails. |
@@ -134,8 +140,20 @@ workflow. Progressive modes consume artifacts that CI already produces.
   and validates repository, caller workflow path, trusted branch, completed
   successful run, source report provenance (`nightly/meta.json` run URL resolved
   to a successful trusted branch run), absence of `pr/` content, symlinks and
-  non-regular files. Callers enabling persistence must serialize runs with a
-  concurrency group.
+  non-regular files. `discover_existing_site` uses bounded 50-run/5-page
+  lookback, same-repository non-PR attempt-validated caller-workflow runs and
+  exact attempt-window snapshot artifacts; ambiguous, incomplete, expired or
+  unverifiable evidence never substitutes for a trusted snapshot. Callers
+  enabling persistence must serialize restoration and publication with a
+  concurrency group (for example one shared group per site artifact/branch);
+  nightly assembly also rejects delayed older runs and lower attempts, and
+  failed/corrupt/expired sealed snapshots surface retention diagnostics instead
+  of overwriting newer retained evidence. Nightly retention refreshes only
+  validated complete per-project evidence, preserves the exact prior capture and
+  baseline provenance/assets for retained projects, records current capture
+  status separately, never attributes historical evidence to the latest run,
+  and bounds storage with project/age limits plus explicit retirement. PR
+  reports never consume or write trusted snapshot state.
 - Artifacts are artifact-only; deployment to Pages or another host requires a
   separate consumer-owned job with its own credentials and permissions.
 
@@ -184,6 +202,11 @@ jobs:
 | `run_url` | no | `''` | Optional workflow run URL recorded in metadata. |
 | `updated_at` | no | `''` | Optional RFC3339 timestamp; CLI defaults to current UTC. |
 | `ci_report_version` | no | `v0.1.0` | Exact release tag for the checksum-verified CLI release asset; CLI version is verified against this tag. |
+| `retain_visual_evidence` | no | `'false'` | Opt-in per-project visual evidence retention for nightly report assembly. |
+| `retire_visual_projects` | no | `''` | Comma-separated project/app identities to retire explicitly from retained nightly visual evidence. |
+| `max_retained_projects` | no | `'50'` | Maximum retained/displayed visual projects (1–1000). |
+| `max_retained_age_days` | no | `'30'` | Maximum retained visual evidence age in days (1–3650). |
+| `snapshot_unavailable_reason` | no | `''` | Optional diagnostic reason surfaced when a trusted snapshot could not be restored. |
 
 ### Output and artifact handoff
 
@@ -230,6 +253,11 @@ Assembles a site snapshot in a caller job that already has a version-pinned
 | `run-url` | no | `''` | Optional source run URL. |
 | `updated-at` | no | `''` | Optional RFC3339 update timestamp. |
 | `cli-version` | no | `v0.1.0` | Exact expected CLI version; fails if the CLI is missing or mismatched. |
+| `retain-visual-evidence` | no | `'false'` | Opt-in nightly per-project visual evidence retention. |
+| `retire-visual-projects` | no | `''` | Comma-separated project/app identities to retire explicitly. |
+| `max-retained-projects` | no | `'50'` | Maximum retained/displayed visual projects (1–1000). |
+| `max-retained-age-days` | no | `'30'` | Maximum retained visual evidence age in days (1–3650). |
+| `snapshot-unavailable-reason` | no | `''` | Optional diagnostic reason when a trusted snapshot could not be restored. |
 
 The action validates `cli-version`, verifies `ci-report version`, then calls
 `ci-report assemble` with the supplied options.
@@ -240,10 +268,19 @@ The action validates `cli-version`, verifies `ci-report version`, then calls
   replaced and older PRs are pruned (newest retained by metadata timestamp; ties
   sort by PR number descending).
 - Nightly reports use `kind: nightly`; existing PR reports are preserved, and
-  PR reports preserve nightly content.
+  PR reports preserve nightly content. With `retain_visual_evidence`, nightly
+  assembly merges validated current-project evidence with the latest valid
+  retained evidence per project, preserves exact per-project capture/baseline
+  provenance and assets, labels retained evidence separately from current
+  capture status and rejects stale older runs/attempts, path collisions and
+  unverifiable sealed snapshots with diagnostic retention state. Explicit
+  `retire_visual_projects` removes projects and records retirement; project and
+  age bounds prune older evidence deterministically.
 - Restore an existing site artifact with `existing_site_artifact_name` plus
   `existing_site_run_id` to preserve reports across runs. `reusable-report.yml`
-  validates trusted snapshot provenance; `reusable-publish.yml` accepts the
-  caller-selected run ID.
+  validates trusted snapshot provenance and optionally discovers the latest
+  trusted snapshot with `discover_existing_site`; `reusable-publish.yml`
+  accepts the caller-selected run ID. Callers must serialize snapshot
+  restoration/publication with a concurrency group.
 - See [`examples/consumer-repo`](../examples/consumer-repo/README.md) for runnable
   configurations.

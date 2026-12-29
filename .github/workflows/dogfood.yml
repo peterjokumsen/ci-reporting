@@ -168,6 +168,7 @@ jobs:
                 --destination evidence/baseline-screenshots \
                 --exclude-run-id "$RUN_ID" \
                 --max-runs 30 \
+                --current evidence/viewer-screenshots \
                 --output evidence/baseline.json; then
                 baseline_status="$(jq -r '.status // "unknown"' evidence/baseline.json)"
                 baseline_reason="$(jq -r '.reason // ""' evidence/baseline.json)"
@@ -441,12 +442,23 @@ jobs:
         shell: bash
         env:
           SNAPSHOT_STATUS: ${{ steps.snapshot.outputs.snapshot_status }}
+          SNAPSHOT_REASON: ${{ steps.snapshot.outputs.snapshot_reason }}
           RUN_URL: ${{ needs.resolve.outputs.run_url }}
         run: |
           set -euo pipefail
           args=(assemble --report dist/report --output dist/site --kind nightly --max-prs 5 --run-url "$RUN_URL")
           if [[ "$SNAPSHOT_STATUS" == "found" ]]; then
             args+=(--site dist/existing-site)
+          fi
+          supports_retention=false
+          if dist/candidate/ci-report assemble --help 2>&1 | grep -q -- '--retain-visual'; then
+            supports_retention=true
+            args+=(--retain-visual --max-retained-projects 50 --max-retained-age-days 30)
+            if [[ "$SNAPSHOT_STATUS" != "found" && "$SNAPSHOT_REASON" == "expired-snapshot" ]]; then
+              args+=(--snapshot-unavailable-reason expired-snapshot)
+            fi
+          else
+            echo "::warning::Candidate CLI predates per-project visual retention; publishing latest dashboard without retained evidence."
           fi
           dist/candidate/ci-report "${args[@]}"
           test -f dist/site/nightly/index.html
@@ -503,7 +515,7 @@ jobs:
               echo "- Pages deployment did not produce a page URL (deployment step did not complete)."
             fi
             echo "- Provenance: \`nightly\` site snapshot from trusted main CI event \`${EVENT}\` conclusion \`${CONCLUSION}\` (CI run #${RUN_ID} attempt ${RUN_ATTEMPT}, [source run](${RUN_URL})); report workflow trigger \`${TRIGGER_EVENT}\`."
-            echo "- Existing trusted snapshot: \`${SNAPSHOT_STATUS:-unknown}\` (\`${SNAPSHOT_REASON:-unavailable}\`, run \`${SNAPSHOT_RUN_ID:-none}\`); bounded snapshot retention is 14 days and PR retention remains 5."
+            echo "- Existing trusted snapshot: \`${SNAPSHOT_STATUS:-unknown}\` (\`${SNAPSHOT_REASON:-unavailable}\`, run \`${SNAPSHOT_RUN_ID:-none}\`); bounded snapshot retention is 14 days and PR retention remains 5. Per-project visual evidence is retained (max 50 projects / 30 days); expired snapshots fail closed for retained evidence and surface retention diagnostics."
             echo "- PR reports remain artifact-only and were not restored into or hosted on Pages."
             echo "- Workflow artifacts: [run artifacts](${ARTIFACT_URL})"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -715,6 +727,7 @@ jobs:
               --destination evidence/baseline-screenshots \
               --exclude-run-id "$RUN_ID" \
               --max-runs 30 \
+              --current evidence/viewer-screenshots \
               --output evidence/baseline.json; then
               baseline_status="$(jq -r '.status // "unknown"' evidence/baseline.json)"
               baseline_reason="$(jq -r '.reason // ""' evidence/baseline.json)"
