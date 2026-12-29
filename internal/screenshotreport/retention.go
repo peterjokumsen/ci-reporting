@@ -892,6 +892,9 @@ func captureForMissingProject(
 	}
 }
 
+// normalizeInvalidProjectCapture preserves skipped, failed, partial, unknown
+// and not-affected classifications distinctly while recording successful
+// captures with invalid or incomplete evidence as partial or failed.
 func normalizeInvalidProjectCapture(capture ProjectCaptureInfo, invalidReason string) ProjectCaptureInfo {
 	result := capture
 	switch result.Status {
