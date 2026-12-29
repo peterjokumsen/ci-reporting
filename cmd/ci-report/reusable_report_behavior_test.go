@@ -758,9 +758,20 @@ func TestReusableReportVisualAndRestoreStepBehavior(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "evidence", "jobs.json"), []byte(`{"jobs":[]}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(dir, "evidence", "expected.json"), []byte(`{"expected":[{"platform":"web","app":"alpha","device":"desktop","state":"ready"}]}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		callsLog := filepath.Join(dir, "cli-calls.log")
 		fakeCLI := `#!/usr/bin/env bash
 set -euo pipefail
+if [[ "${2:-}" == "--help" ]]; then
+  case "${1:-}" in
+    baseline) printf '%s\n' "Usage of baseline:" "  -current string" "  -expected-coverage string" "  -source-created-at string" "  -source-run-id int" ;;
+    compare) printf '%s\n' "Usage of compare:" "  -baseline-projects string" "  -expected-coverage string" ;;
+    visual) printf '%s\n' "Usage of visual:" "  -expected-coverage string" "  -scope string" ;;
+  esac
+  exit 0
+fi
 printf '%s\n' "$*" >> "$CLI_CALLS_LOG"
 cmd="$1"; shift
 case "$cmd" in
@@ -769,7 +780,7 @@ case "$cmd" in
       if [[ "$1" == "--output" ]]; then out="$2"; shift 2; else shift; fi
     done
     if [[ "${BASELINE_FAILS:-}" == "true" ]]; then exit 1; fi
-    printf '{"status":"available","label":"ci.yml run #400","reason":"available"}\n' > "$out"
+    printf '{"status":"available","label":"ci.yml run #400","reason":"available","projects":[{"app":"alpha","status":"available"},{"app":"beta","status":"awaiting-baseline","reason":"no-prior-baseline"}]}\n' > "$out"
     ;;
   compare)
     while [[ $# -gt 0 ]]; do
@@ -801,7 +812,8 @@ esac
 		}
 		env := map[string]string{
 			"GITHUB_REPOSITORY": "acme/widgets",
-			"RUN_ID":            "500",
+			"SOURCE_RUN_ID":     "500",
+			"SOURCE_CREATED_AT": "2026-12-28T10:00:00Z",
 			"TRUSTED_BRANCH":    "main",
 			"CLI_CALLS_LOG":     callsLog,
 		}
@@ -821,8 +833,16 @@ esac
 	if outputs["visual_status"] != "compared" || outputs["baseline_status"] != "available" || outputs["screenshots_path"] != "shots" {
 		t.Fatalf("visual outputs = %v", outputs)
 	}
-	if !strings.Contains(calls, "baseline") || !strings.Contains(calls, "--branch main") || !strings.Contains(calls, "--exclude-run-id 500") || !strings.Contains(calls, "compare") || !strings.Contains(calls, "--capture-job e2e") || !strings.Contains(calls, "--compare-result success") {
-		t.Fatalf("visual CLI calls = %s", calls)
+	for _, want := range []string{
+		"baseline", "--branch main", "--exclude-run-id 500", "--current evidence/shots",
+		"--source-run-id 500", "--source-created-at 2026-12-28T10:00:00Z",
+		"--expected-coverage evidence/expected.json", "compare", "--baseline-projects alpha",
+		"--expected-coverage evidence/expected.json", "visual", "--capture-job e2e",
+		"--compare-result success", "--scope full",
+	} {
+		if !strings.Contains(calls, want) {
+			t.Fatalf("visual CLI calls missing %q: %s", want, calls)
+		}
 	}
 
 	outputs, _, output, err = runVisualStep(t, config, true)
@@ -1079,7 +1099,12 @@ func TestReusableReportWorkflowContracts(t *testing.T) {
 		"collect --repository",
 		"--run-attempt",
 		"baseline",
-		"--exclude-run-id \"$RUN_ID\"",
+		"--exclude-run-id \"$SOURCE_RUN_ID\"",
+		"--source-run-id \"$SOURCE_RUN_ID\"",
+		"--source-created-at \"$source_created_at\"",
+		"--baseline-projects \"$baseline_projects\"",
+		"--expected-coverage \"$expected_coverage_file\"",
+		"run_created_at=${run_created_at}",
 		"compare",
 		"visual",
 		"--capture-job",

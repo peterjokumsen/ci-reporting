@@ -190,7 +190,7 @@ func TestDogfoodWorkflowContracts(t *testing.T) {
 		}
 	}
 	baselineStep := workflowStepBlock(t, workflow, "Select baseline, compare and build source report")
-	requireText(t, "dogfood baseline step", baselineStep, "GH_TOKEN: ${{ github.token }}", "\"$candidate_cli\" baseline \\")
+	requireText(t, "dogfood baseline step", baselineStep, "GH_TOKEN: ${{ github.token }}", "baseline_args=(baseline", "--source-run-id \"$RUN_ID\"", "--source-created-at \"$source_created_at\"", "--expected-coverage \"$expected_coverage_file\"", "--baseline-projects \"$baseline_projects\"")
 }
 
 func TestDogfoodReleasedLaneContracts(t *testing.T) {
@@ -235,7 +235,7 @@ func TestDogfoodReleasedLaneContracts(t *testing.T) {
 	released := workflowJobBlock(t, workflow, "released-report")
 	rejectText(t, "released-report", released, "candidate-tools", "candidate-viewer")
 	releasedBaselineStep := workflowStepBlock(t, released, "Build released-version report")
-	requireText(t, "dogfood released baseline step", releasedBaselineStep, "GH_TOKEN: ${{ github.token }}", "baseline \\")
+	requireText(t, "dogfood released baseline step", releasedBaselineStep, "GH_TOKEN: ${{ github.token }}", "baseline_args=(baseline", "--source-run-id \"$RUN_ID\"", "--source-created-at \"$source_created_at\"", "--expected-coverage \"$expected_coverage_file\"", "--baseline-projects \"$baseline_projects\"")
 }
 
 func TestDogfoodConsumerLaneContracts(t *testing.T) {
