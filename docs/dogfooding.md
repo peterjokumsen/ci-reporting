@@ -251,13 +251,15 @@ gallery/comparison layouts (merged on `main` for upcoming `v0.4.0`); see
   legacy `dogfood-report.yml` workflow endpoints, requires an exact matching
   workflow path (missing or mismatched identities are rejected), and applies a
   separate bounded page budget per workflow so unrelated workflow runs cannot
-  exhaust discovery. It considers trusted `main` runs on `push`, `schedule` or
-  `workflow_dispatch`, ignores the current/PR runs, skips expired snapshots and
-  can recover a non-expired snapshot artifact even when an unrelated dogfood
-  lane failed the overall workflow run. Missing legacy endpoints are tolerated
-  after the rename; other API failures, unexpected snapshot shape or deployment
-  errors fail closed. Missing or expired snapshots assemble cleanly from an
-  empty site.
+  exhaust discovery. It considers trusted `main` runs on `push`, `schedule`,
+  `workflow_dispatch` and `workflow_run`, requires same-repository provenance
+  and excludes PR-controlled workflow runs, ignores the current run, skips
+  expired snapshots and verifies that the `publish-pages` job succeeded in the
+  run's current attempt before restoring the artifact. That deployment check is
+  independent of unrelated lane failures in the overall run. Missing legacy
+  endpoints are tolerated after the rename; other API failures, unexpected
+  snapshot shape or deployment errors fail closed. Missing or expired snapshots
+  assemble cleanly from an empty site.
 
 ### Bounded retention
 

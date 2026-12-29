@@ -68,7 +68,7 @@ for workflow in "dogfood.yml" "dogfood-report.yml"; do
       echo "Failed to list ${workflow} runs for trusted snapshot resolution." >&2
       exit 1
     fi
-    jq -r '.workflow_runs[]? | [(.id | tostring), (.event // "-"), (.conclusion // "-"), (.head_branch // "-"), (.path // "-")] | @tsv' <<<"$list" >>"$candidates"
+    jq -r '.workflow_runs[]? | [(.id | tostring), (.event // "-"), (.conclusion // "-"), (.head_branch // "-"), (.path // "-"), (.run_attempt // 1), (.repository.full_name // "-"), (.head_repository.full_name // "-"), ((.pull_requests // []) | length | tostring)] | @tsv' <<<"$list" >>"$candidates"
     count="$(jq '.workflow_runs | length' <<<"$list")"
     if (( count < 50 )); then
       break
@@ -77,12 +77,12 @@ for workflow in "dogfood.yml" "dogfood-report.yml"; do
   done
 done
 
-while IFS=$'\t' read -r id event conclusion head_branch workflow_path; do
+while IFS=$'\t' read -r id event conclusion head_branch workflow_path run_attempt repository head_repository pull_request_count; do
   [[ -n "$id" ]] || continue
   [[ "$id" != "$current_run_id" ]] || continue
   [[ "$head_branch" == "main" ]] || continue
   case "$event" in
-    push|schedule|workflow_dispatch) ;;
+    push|schedule|workflow_dispatch|workflow_run) ;;
     *) continue ;;
   esac
   # Require an exact trusted workflow identity. Missing or mismatched paths are
@@ -91,6 +91,40 @@ while IFS=$'\t' read -r id event conclusion head_branch workflow_path; do
     ".github/workflows/dogfood.yml"|".github/workflows/dogfood-report.yml") ;;
     *) continue ;;
   esac
+  # Preserve source repository provenance when the API provides it.
+  if [[ "$repository" != "-" && "$repository" != "$repo" ]]; then
+    continue
+  fi
+  if [[ "$head_repository" != "-" && "$head_repository" != "$repo" ]]; then
+    continue
+  fi
+  # Exclude PR-controlled workflow_run content from trusted publication history.
+  if [[ "$event" == "workflow_run" && "$pull_request_count" != "0" ]]; then
+    continue
+  fi
+  # Determine the latest run attempt so deployment verification applies to the
+  # exact attempt that produced the run's snapshot artifact.
+  if [[ ! "$run_attempt" =~ ^[1-9][0-9]*$ ]]; then
+    if ! run_detail="$(gh api "repos/${repo}/actions/runs/${id}" 2>/dev/null)"; then
+      echo "warning: unable to resolve run attempt for trusted run ${id}" >&2
+      continue
+    fi
+    run_attempt="$(jq -r '.run_attempt // empty' <<<"$run_detail")"
+    if [[ ! "$run_attempt" =~ ^[1-9][0-9]*$ ]]; then
+      echo "warning: run ${id} is missing a valid run attempt" >&2
+      continue
+    fi
+  fi
+  # Verify the trusted Pages publication job succeeded in the corresponding
+  # attempt. This is independent of unrelated lane failures in the overall run.
+  if ! jobs="$(gh api "repos/${repo}/actions/runs/${id}/attempts/${run_attempt}/jobs?per_page=100" 2>/dev/null)"; then
+    echo "warning: unable to verify publish-pages job for run ${id} attempt ${run_attempt}" >&2
+    continue
+  fi
+  if ! jq -e --arg attempt "$run_attempt" '(.jobs // []) | any(.name == "publish-pages" and .conclusion == "success" and ((.run_attempt == null) or (.run_attempt == ($attempt | tonumber))))' <<<"$jobs" >/dev/null; then
+    echo "Skipping run ${id} attempt ${run_attempt}: publish-pages job did not succeed." >&2
+    continue
+  fi
   # Do not require overall workflow run success: an unrelated dogfood lane may
   # fail while publish-pages still uploaded a valid trusted snapshot artifact.
   if ! artifacts="$(gh api "repos/${repo}/actions/runs/${id}/artifacts?per_page=100")"; then

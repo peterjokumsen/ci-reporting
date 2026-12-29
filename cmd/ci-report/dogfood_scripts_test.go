@@ -199,11 +199,26 @@ exit 1
 }
 
 func snapshotRun(id int, event, conclusion, branch, path string) map[string]any {
-	run := map[string]any{"id": id, "event": event, "conclusion": conclusion, "head_branch": branch}
+	run := map[string]any{"id": id, "event": event, "conclusion": conclusion, "head_branch": branch, "run_attempt": 1}
 	if path != "" {
 		run["path"] = path
 	}
 	return run
+}
+
+func snapshotRunAttempt(id, attempt int, event, conclusion, branch, path string) map[string]any {
+	run := snapshotRun(id, event, conclusion, branch, path)
+	run["run_attempt"] = attempt
+	return run
+}
+
+func writeSnapshotJobs(t *testing.T, dir string, runID, attempt int, jobs ...map[string]any) {
+	t.Helper()
+	list := make([]any, 0, len(jobs))
+	for _, job := range jobs {
+		list = append(list, job)
+	}
+	writeJSONFixture(t, filepath.Join(dir, fmt.Sprintf("jobs-%d-%d.json", runID, attempt)), map[string]any{"jobs": list})
 }
 
 func writeSnapshotRuns(t *testing.T, dir, workflow string, page int, runs []any) {
@@ -246,6 +261,17 @@ if [[ -n "$workflow" ]]; then
   if [[ -f "$file" ]]; then cat "$file"; else echo '{"workflow_runs":[]}'; fi
   exit 0
 fi
+if [[ "$url" =~ /actions/runs/([0-9]+)/attempts/([0-9]+)/jobs ]]; then
+  run_id="${BASH_REMATCH[1]}"
+  attempt="${BASH_REMATCH[2]}"
+  file="$MOCK_DIR/jobs-${run_id}-${attempt}.json"
+  if [[ -f "$file" ]]; then
+    cat "$file"
+  else
+    printf '{"jobs":[{"name":"publish-pages","conclusion":"success","run_attempt":%s}]}\n' "$attempt"
+  fi
+  exit 0
+fi
 if [[ "$url" =~ /actions/runs/([0-9]+)/artifacts ]]; then
   run_id="${BASH_REMATCH[1]}"
   if [[ -f "$MOCK_DIR/artifacts-${run_id}.json" ]]; then
@@ -254,6 +280,14 @@ if [[ "$url" =~ /actions/runs/([0-9]+)/artifacts ]]; then
   fi
   echo "missing artifact fixture ${run_id}" >&2
   exit 1
+fi
+if [[ "$url" == *"/actions/runs/"* && "$url" != *"/attempts/"* && "$url" != *"/artifacts"* ]]; then
+  run_id="${url##*/}"
+  file="$MOCK_DIR/run-${run_id}.json"
+  if [[ -f "$file" ]]; then
+    cat "$file"
+    exit 0
+  fi
 fi
 echo "unexpected api ${url}" >&2
 exit 1
@@ -420,6 +454,137 @@ func TestResolvePagesSnapshotPaginatesAndIsolatesWorkflowBudgets(t *testing.T) {
 	data, _ = os.ReadFile(outputFile)
 	if !strings.Contains(string(data), "snapshot_run_id=9") || !strings.Contains(string(data), "snapshot_artifact_id=91") {
 		t.Fatalf("expected legacy snapshot despite exhausted current budget: %s", data)
+	}
+}
+
+func TestResolvePagesSnapshotRequiresSuccessfulDeploymentInLatestAttempt(t *testing.T) {
+	root := repoRoot(t)
+	dir := t.TempDir()
+	writeSnapshotGhMock(t, dir)
+
+	// A newer run whose publish-pages job failed is skipped in favor of an older
+	// successfully deployed snapshot, even though an artifact exists.
+	writeSnapshotRuns(t, dir, "current", 1, []any{
+		snapshotRun(60, "push", "success", "main", ".github/workflows/dogfood.yml"),
+		snapshotRun(59, "push", "success", "main", ".github/workflows/dogfood.yml"),
+	})
+	writeSnapshotJobs(t, dir, 60, 1, map[string]any{"name": "publish-pages", "conclusion": "failure", "run_attempt": 1})
+	writeSnapshotJobs(t, dir, 59, 1, map[string]any{"name": "publish-pages", "conclusion": "success", "run_attempt": 1})
+	writeSnapshotArtifact(t, dir, 60, 601, false, "2026-12-28T12:00:00Z")
+	writeSnapshotArtifact(t, dir, 59, 591, false, "2026-12-27T12:00:00Z")
+	outputFile := filepath.Join(dir, "output-failed-deploy.txt")
+	output, err := runScript(t, root, "resolve-pages-snapshot.sh", snapshotScriptEnv(dir), "o/r", "99", "ci-report-pages-snapshot", outputFile)
+	if err != nil {
+		t.Fatalf("failed deployment resolve failed: %v\n%s", err, output)
+	}
+	data, _ := os.ReadFile(outputFile)
+	if !strings.Contains(string(data), "snapshot_status=found") || !strings.Contains(string(data), "snapshot_run_id=59") || !strings.Contains(string(data), "snapshot_artifact_id=591") {
+		t.Fatalf("expected fallback to successfully deployed run 59, got: %s", data)
+	}
+
+	// Repeated attempt 2 with a failed publish-pages job must reject the run
+	// even when attempt 1 had succeeded and the artifact still exists.
+	writeSnapshotRuns(t, dir, "current", 1, []any{
+		snapshotRunAttempt(70, 2, "push", "success", "main", ".github/workflows/dogfood.yml"),
+	})
+	writeSnapshotJobs(t, dir, 70, 1, map[string]any{"name": "publish-pages", "conclusion": "success", "run_attempt": 1})
+	writeSnapshotJobs(t, dir, 70, 2, map[string]any{"name": "publish-pages", "conclusion": "failure", "run_attempt": 2})
+	writeSnapshotArtifact(t, dir, 70, 701, false, "2026-12-28T12:00:00Z")
+	writeSnapshotRuns(t, dir, "legacy", 1, nil)
+	outputFile = filepath.Join(dir, "output-attempt-failed.txt")
+	output, err = runScript(t, root, "resolve-pages-snapshot.sh", snapshotScriptEnv(dir), "o/r", "99", "ci-report-pages-snapshot", outputFile)
+	if err != nil {
+		t.Fatalf("failed attempt resolve failed: %v\n%s", err, output)
+	}
+	data, _ = os.ReadFile(outputFile)
+	if !strings.Contains(string(data), "snapshot_status=none") || !strings.Contains(string(data), "snapshot_reason=no-snapshot") {
+		t.Fatalf("expected failed latest attempt to reject snapshot, got: %s", data)
+	}
+
+	// Repeated attempt 2 with successful publish-pages (despite attempt 1 failure
+	// and unrelated lane failure overall) is accepted.
+	writeSnapshotRuns(t, dir, "current", 1, []any{
+		snapshotRunAttempt(71, 2, "push", "failure", "main", ".github/workflows/dogfood.yml"),
+	})
+	writeSnapshotJobs(t, dir, 71, 1, map[string]any{"name": "publish-pages", "conclusion": "failure", "run_attempt": 1})
+	writeSnapshotJobs(t, dir, 71, 2, map[string]any{"name": "publish-pages", "conclusion": "success", "run_attempt": 2})
+	writeSnapshotArtifact(t, dir, 71, 711, false, "2026-12-28T12:00:00Z")
+	writeSnapshotRuns(t, dir, "legacy", 1, nil)
+	outputFile = filepath.Join(dir, "output-attempt-success.txt")
+	output, err = runScript(t, root, "resolve-pages-snapshot.sh", snapshotScriptEnv(dir), "o/r", "99", "ci-report-pages-snapshot", outputFile)
+	if err != nil {
+		t.Fatalf("successful attempt resolve failed: %v\n%s", err, output)
+	}
+	data, _ = os.ReadFile(outputFile)
+	if !strings.Contains(string(data), "snapshot_status=found") || !strings.Contains(string(data), "snapshot_run_id=71") || !strings.Contains(string(data), "snapshot_artifact_id=711") {
+		t.Fatalf("expected successful attempt 2 snapshot, got: %s", data)
+	}
+}
+
+func TestResolvePagesSnapshotSupportsTrustedWorkflowRunPublication(t *testing.T) {
+	root := repoRoot(t)
+	dir := t.TempDir()
+	writeSnapshotGhMock(t, dir)
+	writeSnapshotRuns(t, dir, "current", 1, []any{
+		map[string]any{
+			"id": 80, "event": "workflow_run", "conclusion": "success", "head_branch": "main",
+			"path": ".github/workflows/dogfood.yml", "run_attempt": 1,
+			"repository":      map[string]any{"full_name": "o/r"},
+			"head_repository": map[string]any{"full_name": "o/r"},
+			"pull_requests":   []any{},
+		},
+	})
+	writeSnapshotJobs(t, dir, 80, 1, map[string]any{"name": "publish-pages", "conclusion": "success", "run_attempt": 1})
+	writeSnapshotArtifact(t, dir, 80, 801, false, "2026-12-28T12:00:00Z")
+	outputFile := filepath.Join(dir, "output-workflow-run.txt")
+	output, err := runScript(t, root, "resolve-pages-snapshot.sh", snapshotScriptEnv(dir), "o/r", "99", "ci-report-pages-snapshot", outputFile)
+	if err != nil {
+		t.Fatalf("workflow_run resolve failed: %v\n%s", err, output)
+	}
+	data, _ := os.ReadFile(outputFile)
+	if !strings.Contains(string(data), "snapshot_status=found") || !strings.Contains(string(data), "snapshot_run_id=80") || !strings.Contains(string(data), "snapshot_artifact_id=801") {
+		t.Fatalf("expected successful workflow_run snapshot, got: %s", data)
+	}
+
+	// PR-controlled or mismatched provenance workflow_run runs are excluded.
+	writeSnapshotRuns(t, dir, "current", 1, []any{
+		map[string]any{
+			"id": 81, "event": "workflow_run", "conclusion": "success", "head_branch": "main",
+			"path": ".github/workflows/dogfood.yml", "run_attempt": 1,
+			"repository":      map[string]any{"full_name": "o/r"},
+			"head_repository": map[string]any{"full_name": "o/r"},
+			"pull_requests":   []any{map[string]any{"number": 12}},
+		},
+		map[string]any{
+			"id": 82, "event": "workflow_run", "conclusion": "failure", "head_branch": "main",
+			"path": ".github/workflows/dogfood.yml", "run_attempt": 1,
+			"repository":      map[string]any{"full_name": "o/r"},
+			"head_repository": map[string]any{"full_name": "fork/r"},
+			"pull_requests":   []any{},
+		},
+		map[string]any{
+			"id": 83, "event": "workflow_run", "conclusion": "failure", "head_branch": "main",
+			"path": ".github/workflows/dogfood.yml", "run_attempt": 1,
+			"repository":      map[string]any{"full_name": "o/r"},
+			"head_repository": map[string]any{"full_name": "o/r"},
+			"pull_requests":   []any{},
+		},
+	})
+	for _, id := range []int{81, 82} {
+		writeSnapshotJobs(t, dir, id, 1, map[string]any{"name": "publish-pages", "conclusion": "success", "run_attempt": 1})
+		writeSnapshotArtifact(t, dir, id, id*10+1, false, "2026-12-28T12:00:00Z")
+	}
+	writeSnapshotJobs(t, dir, 83, 1, map[string]any{"name": "publish-pages", "conclusion": "skipped", "run_attempt": 1})
+	writeSnapshotArtifact(t, dir, 83, 831, false, "2026-12-28T12:00:00Z")
+	writeSnapshotRuns(t, dir, "legacy", 1, nil)
+	outputFile = filepath.Join(dir, "output-workflow-run-rejected.txt")
+	output, err = runScript(t, root, "resolve-pages-snapshot.sh", snapshotScriptEnv(dir), "o/r", "99", "ci-report-pages-snapshot", outputFile)
+	if err != nil {
+		t.Fatalf("rejected workflow_run resolve failed: %v\n%s", err, output)
+	}
+	data, _ = os.ReadFile(outputFile)
+	if !strings.Contains(string(data), "snapshot_status=none") || !strings.Contains(string(data), "snapshot_reason=no-snapshot") {
+		t.Fatalf("expected PR/mismatched/skipped workflow_run snapshots to be rejected, got: %s", data)
 	}
 }
 
