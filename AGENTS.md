@@ -12,6 +12,26 @@ file only adds agent-specific rules.
 - Do not re-ask for approval of decisions already approved.
 - If a plan must change, document the reason and obtain approval before proceeding.
 
+## Engineering and pre-review guidance
+
+- Prefer small, typed, deterministic transformations for collection,
+  provenance validation, baseline selection, visual comparison and report
+  assembly. Isolate GitHub APIs, artifact storage, filesystem and subprocess
+  adapters from decision logic where useful; keep workflow YAML declarative.
+- Model unknown, skipped, incomplete, failed and valid evidence explicitly.
+  Never fabricate success or zero counts. Preserve exact run, attempt and
+  commit provenance, stable identifiers, compatibility and trust boundaries.
+  Keep historical snapshots immutable; make state transitions and publication
+  idempotent and safe under concurrent or delayed runs.
+- Prefer behavior-focused Go table tests, web unit tests, contract fixtures and
+  production viewer browser tests as applicable. Reproduce defects and cover
+  negative paths, malformed artifacts, historical replay and partial evidence.
+- Before opening or updating a PR, inspect the complete diff for correctness,
+  security, provenance, concurrency, compatibility, coverage, viewer
+  accessibility, performance, cost and documentation. Resolve actionable
+  findings, preserving the repository's authoritative validation and release
+  rules; do not introduce repository-specific consumer assumptions.
+
 ## Validation and reporting
 
 - Run the repository's validation commands from [CONTRIBUTING.md](CONTRIBUTING.md)
