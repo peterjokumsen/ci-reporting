@@ -46,6 +46,8 @@ const (
 	ManifestFileName = "manifest.json"
 	MetaFileName     = "meta.json"
 	DefaultMaxPRs    = 5
+
+	appNonEmptyFormat = "%s.app must be a non-empty string"
 )
 
 // Baseline describes the comparison baseline used for a manifest.
@@ -441,7 +443,7 @@ func validateBaselineShape(prefix string, baseline *Baseline, add func(string, .
 	for index, project := range baseline.Projects {
 		projectPrefix := fmt.Sprintf("%s.projects[%d]", prefix, index)
 		if strings.TrimSpace(project.App) == "" {
-			add("%s.app must be a non-empty string", projectPrefix)
+			add(appNonEmptyFormat, projectPrefix)
 			continue
 		}
 		if seen[project.App] {
@@ -466,7 +468,7 @@ func validateProjectVisuals(projects []ProjectVisual, entries []Entry, add func(
 	for index, project := range projects {
 		prefix := fmt.Sprintf("projects[%d]", index)
 		if strings.TrimSpace(project.App) == "" {
-			add("%s.app must be a non-empty string", prefix)
+			add(appNonEmptyFormat, prefix)
 			continue
 		}
 		if seen[project.App] {
@@ -523,7 +525,7 @@ func validateRetentionInfo(retention *RetentionInfo, add func(string, ...any)) {
 	for index, project := range retention.RetiredProjects {
 		prefix := fmt.Sprintf("retention.retiredProjects[%d]", index)
 		if strings.TrimSpace(project.App) == "" {
-			add("%s.app must be a non-empty string", prefix)
+			add(appNonEmptyFormat, prefix)
 		}
 		if _, err := time.Parse(time.RFC3339, project.RetiredAt); err != nil {
 			add("%s.retiredAt must be an RFC3339 timestamp", prefix)
