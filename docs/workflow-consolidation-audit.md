@@ -11,7 +11,7 @@
 
 - `ci.yml` — authoritative validation workflow, unchanged required checks and evidence artifacts.
 - `dogfood.yml` — single internal dogfooding entrypoint with conditional lanes:
-  - `resolve` — shared source CI run context (skipped for rich-only dispatch).
+  - `resolve` — shared source CI run context (skipped for minimal/rich dispatch and non-`main` released dispatch).
   - `source-report` — candidate source lane (all CI conclusions, trusted main/PR).
   - `publish-pages` — trusted GitHub Pages publishing (successful trusted main only, pages/id-token permissions).
   - `prepare`, `released-report`, `released-publish`, `released-summary` — pinned-release smoke lane with release availability gating, immutable tag verification and no candidate fallback.
