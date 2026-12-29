@@ -1494,7 +1494,7 @@ function buildRetentionRun(
   return site;
 }
 
-test('retains per-project visual evidence A/B/C/D while publishing latest dashboard and provenance', async () => {
+test('retains per-project visual evidence A/B/C/D/E while publishing latest dashboard and provenance', async () => {
   const root = join(tempRoot, 'retention-sequence');
   const sha = (char: string) => char.repeat(40);
   const siteA = buildRetentionRun(root, 'a', {
@@ -1536,8 +1536,22 @@ test('retains per-project visual evidence A/B/C/D while publishing latest dashbo
     apps: [{ app: 'alpha', baselineRun: 82, baselineSha: sha('7') }],
     affected: ['alpha'],
   }, siteC);
+  // Run E lists alpha as affected but omits its capture while capturing gamma.
+  // alpha must be partial/affected-project-not-captured, not not-affected; beta
+  // remains unaffected. Both retain their prior evidence.
+  const siteE = buildRetentionRun(root, 'e', {
+    runId: 104,
+    attempt: 1,
+    sha: sha('e'),
+    captureStatus: 'succeeded',
+    captureScope: 'affected',
+    complete: true,
+    apps: [{ app: 'gamma', baselineRun: 83, baselineSha: sha('6') }],
+    affected: ['alpha', 'gamma'],
+  }, siteD);
   cpSync(siteC, join(siteDir, 'retention-c'), { recursive: true });
   cpSync(siteD, join(siteDir, 'retention-d'), { recursive: true });
+  cpSync(siteE, join(siteDir, 'retention-e'), { recursive: true });
 
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const local = await context.newPage();
@@ -1644,6 +1658,41 @@ test('retains per-project visual evidence A/B/C/D while publishing latest dashbo
   await expect
     .poll(() => imagesD.first().evaluate((image) => (image as HTMLImageElement).naturalWidth))
     .toBeGreaterThan(0);
+
+  // Run E distinguishes affected-but-missing alpha from unaffected beta while
+  // retaining both prior evidence sets and publishing gamma's current capture.
+  await local.goto(`${baseUrl}/retention-e/nightly/`);
+  await local.waitForSelector('#dashboard-overview-title');
+  await expect(local.locator('body')).toContainText('ci #104');
+  await local.locator('[data-testid="nav-quality"]').click();
+  await local.waitForSelector('#dashboard-quality-title');
+  const alphaRowE = local.locator('[data-testid="visual-projects"] tr[data-project="alpha"]');
+  const betaRowE = local.locator('[data-testid="visual-projects"] tr[data-project="beta"]');
+  const gammaRowE = local.locator('[data-testid="visual-projects"] tr[data-project="gamma"]');
+  await expect(alphaRowE).toContainText('partial');
+  await expect(alphaRowE).toContainText('affected-project-not-captured');
+  await expect(alphaRowE).toContainText('Retained evidence');
+  await expect(alphaRowE).toContainText('run #103');
+  await expect(alphaRowE).toContainText('ci.yml run #82');
+  await expect(betaRowE).toContainText('Not affected');
+  await expect(betaRowE).toContainText('Retained evidence');
+  await expect(betaRowE).toContainText('run #101');
+  await expect(gammaRowE).toContainText('succeeded');
+  await expect(gammaRowE).toContainText('Captured in this run');
+  await expect(gammaRowE).toContainText('run #104');
+  await local.locator('[data-testid="nav-screenshots"]').click();
+  await local.waitForSelector('[data-testid="project-card"]');
+  const alphaE = local.locator('[data-testid="project-card"][data-project="alpha"]');
+  const betaE = local.locator('[data-testid="project-card"][data-project="beta"]');
+  const gammaE = local.locator('[data-testid="project-card"][data-project="gamma"]');
+  await expect(alphaE).toContainText('Retained evidence');
+  await expect(alphaE).toContainText('Partial');
+  await expect(alphaE).toContainText('run #103');
+  await expect(betaE).toContainText('Retained evidence');
+  await expect(betaE).toContainText('Not affected');
+  await expect(betaE).toContainText('run #101');
+  await expect(gammaE).toContainText('Captured in this run');
+  await expect(gammaE).toContainText('run #104');
   expect(errors).toEqual([]);
   await context.close();
 });

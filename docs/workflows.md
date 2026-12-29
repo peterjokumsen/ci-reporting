@@ -337,9 +337,17 @@ Recovery and rollback:
   with an explicit `existing_site_run_id` containing a valid snapshot artifact
   (within its retention window) to rebuild retained evidence.
 - Corrupt state/assets/provenance fail closed for retained evidence and surface
-  `retention.reason=invalid-snapshot-state`; current validated evidence and the
-  latest dashboard still publish. Restore a known-good prior snapshot via
-  explicit `existing_site_run_id`/`existing-artifact-dir` and rebuild.
+  `retention.reason=invalid-snapshot-state`; untrusted historical evidence is
+  discarded while valid current evidence and the latest dashboard still publish
+  and are persisted into a fresh state (so the next skipped capture retains that
+  fresh evidence). Restore a known-good prior snapshot via explicit
+  `existing_site_run_id`/`existing-artifact-dir` and rebuild.
+- Per-project current capture status is preserved distinctly: `partial` with
+  `affected-project-not-captured` for an affected project missing from a
+  successful capture, `not-affected` for projects known outside the affected
+  scope, and distinct `not-run`, `failed`, `partial`, `unknown` states; missing
+  capture evidence never silently resets retained evidence or fabricates a
+  current capture.
 - Explicitly retire a project with `retire_visual_projects` (or repeatable
   `--retire-project`). Retirement is recorded; an older snapshot cannot
   resurrect it, while a genuinely newer validated capture can reactivate it.
@@ -357,10 +365,10 @@ CI reruns):
 
 | Area | Bound / measured behavior |
 |---|---|
-| Trusted snapshot discovery | Bounded to 5 pages × 50 workflow runs (250 runs). Stops at the first trusted matching snapshot; typically 1 workflow page, 1 attempt metadata call and 1 artifact page. Complete artifact enumeration is required; failures/ambiguity fail closed. |
+| Trusted snapshot discovery | Bounded to 5 pages × 50 workflow runs (250 runs) and bounded 10-page artifact/job pagination. Stops at the first trusted matching snapshot; each candidate checks run/attempt metadata, exact artifact run/attempt/commit binding and the verified `report` publication-job window, then restore revalidates the exact artifact ID once immediately before download. Explicit references use the same validated path. Complete enumeration is required; failures/ambiguity/provenance drift fail closed. |
 | Baseline selection | Existing default `maxRuns=30` per workflow; one attempt validation + bounded artifact pagination per candidate; each selected historical artifact is downloaded once (≤256 MiB) and only applicable project files are copied into the baseline directory. |
 | Retained visual state | One latest valid snapshot per project; default max 50 projects / 30 days (configurable 1–1000 / 1–3650). `visual-state.json` metadata is bounded to 16 MiB; retained current/previous/diff assets are copied once into the assembled report and unreferenced image assets are removed. No unbounded project history is stored. |
-| API/runtime | Existing single read-only report job with existing 20-minute timeout; retention adds filesystem validation/copy/checksum work only. No extra workflow jobs or source CI reruns; snapshot artifacts retain existing bounded `artifact_retention_days` (default 14 days). |
+| API/runtime | Existing single read-only report job with existing 20-minute timeout; retention adds bounded snapshot/attempt/job verification reads plus filesystem validation/copy/checksum work only. No extra workflow jobs or source CI reruns; snapshot artifacts retain existing bounded `artifact_retention_days` (default 14 days), and downloads target the verified exact artifact ID. |
 | Storage | No duplicate per-project history; assembled nightly report contains the current report plus retained project assets needed for the latest snapshot. PR reports never store trusted snapshot state. |
 
 All validation runs offline or against existing GitHub Actions APIs using the
