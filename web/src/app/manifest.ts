@@ -944,6 +944,17 @@ function validateRetention(value: unknown, errors: string[]): ScreenshotRetentio
     return undefined;
   }
   const retention: ScreenshotRetention = { status: value['status'] };
+  applyRetentionOptionalFields(value, retention, errors);
+  applyRetentionRetiredProjects(value, retention, errors);
+  applyRetentionSnapshotRun(value, retention, errors);
+  return retention;
+}
+
+function applyRetentionOptionalFields(
+  value: Record<string, unknown>,
+  retention: ScreenshotRetention,
+  errors: string[],
+): void {
   const reason = readOptional(
     value,
     'reason',
@@ -953,11 +964,7 @@ function validateRetention(value: unknown, errors: string[]): ScreenshotRetentio
     errors,
   );
   if (reason !== undefined) retention.reason = reason;
-  for (const field of [
-    'retainedProjects',
-    'expiredProjects',
-    'prunedProjects',
-  ] as const) {
+  for (const field of ['retainedProjects', 'expiredProjects', 'prunedProjects'] as const) {
     const values = validateOptionalStringArray(value[field], `retention.${field}`, errors);
     if (values !== undefined) retention[field] = values;
   }
@@ -972,43 +979,63 @@ function validateRetention(value: unknown, errors: string[]): ScreenshotRetentio
     );
     if (count !== undefined) retention[field] = count;
   }
-  if (value['retiredProjects'] !== undefined) {
-    if (!Array.isArray(value['retiredProjects']) || value['retiredProjects'].length > 1000) {
-      errors.push('retention.retiredProjects must be a bounded array');
+}
+
+function applyRetentionRetiredProjects(
+  value: Record<string, unknown>,
+  retention: ScreenshotRetention,
+  errors: string[],
+): void {
+  const raw = value['retiredProjects'];
+  if (raw === undefined) return;
+  if (!Array.isArray(raw) || raw.length > 1000) {
+    errors.push('retention.retiredProjects must be a bounded array');
+    return;
+  }
+  const retired: ScreenshotRetiredProject[] = [];
+  raw.forEach((item, index) => {
+    const project = validateRetiredProjectItem(item, `retention.retiredProjects[${index}]`, errors);
+    if (project) retired.push(project);
+  });
+  retention.retiredProjects = retired;
+}
+
+function validateRetiredProjectItem(
+  item: unknown,
+  prefix: string,
+  errors: string[],
+): ScreenshotRetiredProject | undefined {
+  if (!isRecord(item)) {
+    errors.push(`${prefix} must be an object`);
+    return undefined;
+  }
+  if (!isNonEmptyString(item['app'])) {
+    errors.push(`${prefix}.app must be a non-empty string`);
+    return undefined;
+  }
+  if (!isIsoTimestamp(item['retiredAt'])) {
+    errors.push(`${prefix}.retiredAt must be an ISO timestamp`);
+    return undefined;
+  }
+  const project: ScreenshotRetiredProject = { app: item['app'], retiredAt: item['retiredAt'] };
+  if (item['reason'] !== undefined) {
+    if (!isNonEmptyString(item['reason'])) {
+      errors.push(`${prefix}.reason must be a non-empty string`);
     } else {
-      const retired: ScreenshotRetiredProject[] = [];
-      value['retiredProjects'].forEach((item, index) => {
-        const prefix = `retention.retiredProjects[${index}]`;
-        if (!isRecord(item)) {
-          errors.push(`${prefix} must be an object`);
-          return;
-        }
-        if (!isNonEmptyString(item['app'])) {
-          errors.push(`${prefix}.app must be a non-empty string`);
-          return;
-        }
-        if (!isIsoTimestamp(item['retiredAt'])) {
-          errors.push(`${prefix}.retiredAt must be an ISO timestamp`);
-          return;
-        }
-        const project: ScreenshotRetiredProject = { app: item['app'], retiredAt: item['retiredAt'] };
-        if (item['reason'] !== undefined) {
-          if (!isNonEmptyString(item['reason'])) {
-            errors.push(`${prefix}.reason must be a non-empty string`);
-          } else {
-            project.reason = item['reason'];
-          }
-        }
-        retired.push(project);
-      });
-      retention.retiredProjects = retired;
+      project.reason = item['reason'];
     }
   }
-  if (value['snapshotRun'] !== undefined) {
-    const run = validateRunProvenance('retention.snapshotRun', value['snapshotRun'], errors);
-    if (run) retention.snapshotRun = run;
-  }
-  return retention;
+  return project;
+}
+
+function applyRetentionSnapshotRun(
+  value: Record<string, unknown>,
+  retention: ScreenshotRetention,
+  errors: string[],
+): void {
+  if (value['snapshotRun'] === undefined) return;
+  const run = validateRunProvenance('retention.snapshotRun', value['snapshotRun'], errors);
+  if (run) retention.snapshotRun = run;
 }
 
 function validateOptionalRun(

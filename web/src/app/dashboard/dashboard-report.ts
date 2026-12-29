@@ -1282,59 +1282,64 @@ function validateVisualProjects(value: unknown, errors: string[]): void {
     errors.push('visual.projects must be a bounded array');
     return;
   }
-  value.forEach((item, index) => {
-    const prefix = `visual.projects[${index}]`;
-    if (!isRecord(item)) {
-      errors.push(`${prefix} must be an object`);
-      return;
-    }
-    requireKeys(item, ['app', 'capture', 'evidence', 'baseline'], prefix, errors);
-    checkString(item['app'], `${prefix}.app`, errors, 200);
-    if (!isRecord(item['capture'])) {
-      errors.push(`${prefix}.capture must be an object`);
-    } else {
-      const capture = item['capture'];
-      requireKeys(
-        capture,
-        ['app', 'status', 'scope', 'complete', 'reason', 'provenance'],
-        `${prefix}.capture`,
-        errors,
-      );
-      checkString(capture['app'], `${prefix}.capture.app`, errors, 200);
-      checkString(capture['status'], `${prefix}.capture.status`, errors, 100);
-      if (capture['complete'] !== null && typeof capture['complete'] !== 'boolean') {
-        errors.push(`${prefix}.capture.complete must be boolean or null`);
-      }
-      checkNullableString(capture['reason'], `${prefix}.capture.reason`, errors, 500);
-      validateProvenance(capture['provenance'], `${prefix}.capture.provenance`, errors);
-    }
-    if (item['evidence'] !== null) {
-      if (!isRecord(item['evidence'])) {
-        errors.push(`${prefix}.evidence must be an object or null`);
-      } else {
-        const evidence = item['evidence'];
-        requireKeys(
-          evidence,
-          ['retained', 'reason', 'refreshed', 'provenance'],
-          `${prefix}.evidence`,
-          errors,
-        );
-        if (typeof evidence['retained'] !== 'boolean') {
-          errors.push(`${prefix}.evidence.retained must be a boolean`);
-        }
-        checkNullableString(evidence['reason'], `${prefix}.evidence.reason`, errors, 500);
-        checkNullableString(evidence['refreshed'], `${prefix}.evidence.refreshed`, errors, 200);
-        validateProvenance(evidence['provenance'], `${prefix}.evidence.provenance`, errors);
-      }
-    }
-    if (item['baseline'] !== null) {
-      if (!isRecord(item['baseline'])) {
-        errors.push(`${prefix}.baseline must be an object or null`);
-      } else {
-        validateVisualBaseline(item['baseline'], errors);
-      }
-    }
-  });
+  value.forEach((item, index) => validateVisualProject(item, index, errors));
+}
+
+function validateVisualProject(item: unknown, index: number, errors: string[]): void {
+  const prefix = `visual.projects[${index}]`;
+  if (!isRecord(item)) {
+    errors.push(`${prefix} must be an object`);
+    return;
+  }
+  requireKeys(item, ['app', 'capture', 'evidence', 'baseline'], prefix, errors);
+  checkString(item['app'], `${prefix}.app`, errors, 200);
+  validateVisualProjectCapture(item['capture'], `${prefix}.capture`, errors);
+  validateVisualProjectEvidence(item['evidence'], `${prefix}.evidence`, errors);
+  validateVisualProjectBaseline(item['baseline'], `${prefix}.baseline`, errors);
+}
+
+function validateVisualProjectCapture(value: unknown, prefix: string, errors: string[]): void {
+  if (!isRecord(value)) {
+    errors.push(`${prefix} must be an object`);
+    return;
+  }
+  requireKeys(
+    value,
+    ['app', 'status', 'scope', 'complete', 'reason', 'provenance'],
+    prefix,
+    errors,
+  );
+  checkString(value['app'], `${prefix}.app`, errors, 200);
+  checkString(value['status'], `${prefix}.status`, errors, 100);
+  if (value['complete'] !== null && typeof value['complete'] !== 'boolean') {
+    errors.push(`${prefix}.complete must be boolean or null`);
+  }
+  checkNullableString(value['reason'], `${prefix}.reason`, errors, 500);
+  validateProvenance(value['provenance'], `${prefix}.provenance`, errors);
+}
+
+function validateVisualProjectEvidence(value: unknown, prefix: string, errors: string[]): void {
+  if (value === null) return;
+  if (!isRecord(value)) {
+    errors.push(`${prefix} must be an object or null`);
+    return;
+  }
+  requireKeys(value, ['retained', 'reason', 'refreshed', 'provenance'], prefix, errors);
+  if (typeof value['retained'] !== 'boolean') {
+    errors.push(`${prefix}.retained must be a boolean`);
+  }
+  checkNullableString(value['reason'], `${prefix}.reason`, errors, 500);
+  checkNullableString(value['refreshed'], `${prefix}.refreshed`, errors, 200);
+  validateProvenance(value['provenance'], `${prefix}.provenance`, errors);
+}
+
+function validateVisualProjectBaseline(value: unknown, prefix: string, errors: string[]): void {
+  if (value === null) return;
+  if (!isRecord(value)) {
+    errors.push(`${prefix} must be an object or null`);
+    return;
+  }
+  validateVisualBaseline(value, errors);
 }
 
 function validateVisualRetention(value: unknown, errors: string[]): void {

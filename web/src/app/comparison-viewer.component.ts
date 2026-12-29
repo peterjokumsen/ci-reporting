@@ -106,13 +106,9 @@ export class ComparisonViewerComponent implements OnDestroy {
     if (run?.runId !== undefined && run.runId !== null) parts.push(`run #${run.runId}`);
     if (run?.attempt) parts.push(`attempt ${run.attempt}`);
     if (run?.commit) parts.push(`commit ${shortCommitSha(run.commit)}`);
-    if (baseline.artifactName || baseline.artifactId) {
-      parts.push(
-        `artifact ${[baseline.artifactName, baseline.artifactId ? `#${baseline.artifactId}` : null]
-          .filter(Boolean)
-          .join(' ')}`,
-      );
-    }
+    const artifactId = baseline.artifactId ? `#${baseline.artifactId}` : null;
+    const artifact = [baseline.artifactName, artifactId].filter(Boolean).join(' ');
+    if (artifact) parts.push(`artifact ${artifact}`);
     return parts.join(' · ');
   });
 

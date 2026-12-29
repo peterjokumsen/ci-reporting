@@ -191,7 +191,7 @@ export function captureStatusLabel(status: CaptureStatus): string {
 
 function baselineLabelForBaseline(baseline: ScreenshotBaseline | undefined): string | null {
   const label = baseline?.label?.trim();
-  return label ? label : null;
+  return label || null;
 }
 
 export function resolveProjectOverview(project: ScreenshotProjectVisual): ProjectOverview {
