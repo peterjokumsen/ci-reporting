@@ -216,7 +216,14 @@ func writeSnapshotJobs(t *testing.T, dir string, runID, attempt int, jobs ...map
 	t.Helper()
 	list := make([]any, 0, len(jobs))
 	for _, job := range jobs {
-		list = append(list, job)
+		copied := map[string]any{
+			"started_at":   "2020-01-01T00:00:00Z",
+			"completed_at": "2030-01-01T00:00:00Z",
+		}
+		for key, value := range job {
+			copied[key] = value
+		}
+		list = append(list, copied)
 	}
 	writeJSONFixture(t, filepath.Join(dir, fmt.Sprintf("jobs-%d-%d.json", runID, attempt)), map[string]any{"jobs": list})
 }
@@ -268,7 +275,7 @@ if [[ "$url" =~ /actions/runs/([0-9]+)/attempts/([0-9]+)/jobs ]]; then
   if [[ -f "$file" ]]; then
     cat "$file"
   else
-    printf '{"jobs":[{"name":"publish-pages","conclusion":"success","run_attempt":%s}]}\n' "$attempt"
+    printf '{"jobs":[{"name":"publish-pages","conclusion":"success","run_attempt":%s,"started_at":"2020-01-01T00:00:00Z","completed_at":"2030-01-01T00:00:00Z"}]}\n' "$attempt"
   fi
   exit 0
 fi
@@ -658,6 +665,58 @@ func TestResolvePagesSnapshotBindsArtifactsToExactAttempt(t *testing.T) {
 	data, _ = os.ReadFile(outputFile)
 	if !strings.Contains(string(data), "snapshot_status=found") || !strings.Contains(string(data), "snapshot_run_id=92") || !strings.Contains(string(data), "snapshot_artifact_id=922") {
 		t.Fatalf("expected verified legacy snapshot 922, got: %s", data)
+	}
+}
+
+func TestResolvePagesSnapshotRejectsMissingOrMalformedJobTimestamps(t *testing.T) {
+	root := repoRoot(t)
+	dir := t.TempDir()
+	writeSnapshotGhMock(t, dir)
+	writeSnapshotRuns(t, dir, "legacy", 1, nil)
+	writeSnapshotArtifact(t, dir, 100, 1001, false, "2026-12-29T12:05:00Z")
+	cases := []struct {
+		name string
+		job  map[string]any
+	}{
+		{
+			name: "missing started_at",
+			job:  map[string]any{"name": "publish-pages", "conclusion": "success", "run_attempt": 1, "completed_at": "2026-12-29T12:10:00Z"},
+		},
+		{
+			name: "missing completed_at",
+			job:  map[string]any{"name": "publish-pages", "conclusion": "success", "run_attempt": 1, "started_at": "2026-12-29T12:00:00Z"},
+		},
+		{
+			name: "malformed started_at",
+			job:  map[string]any{"name": "publish-pages", "conclusion": "success", "run_attempt": 1, "started_at": "not-a-timestamp", "completed_at": "2026-12-29T12:10:00Z"},
+		},
+		{
+			name: "malformed completed_at",
+			job:  map[string]any{"name": "publish-pages", "conclusion": "success", "run_attempt": 1, "started_at": "2026-12-29T12:00:00Z", "completed_at": "2026-13-40T99:99:99Z"},
+		},
+		{
+			name: "completed before started",
+			job:  map[string]any{"name": "publish-pages", "conclusion": "success", "run_attempt": 1, "started_at": "2026-12-29T12:10:00Z", "completed_at": "2026-12-29T12:00:00Z"},
+		},
+	}
+	for index, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			writeSnapshotRuns(t, dir, "current", 1, []any{
+				snapshotRun(100+index, "push", "success", "main", ".github/workflows/dogfood.yml"),
+			})
+			runID := 100 + index
+			writeSnapshotArtifact(t, dir, runID, runID*10+1, false, "2026-12-29T12:05:00Z")
+			writeJSONFixture(t, filepath.Join(dir, fmt.Sprintf("jobs-%d-1.json", runID)), map[string]any{"jobs": []any{tc.job}})
+			outputFile := filepath.Join(dir, fmt.Sprintf("output-timestamp-%d.txt", index))
+			output, err := runScript(t, root, "resolve-pages-snapshot.sh", snapshotScriptEnv(dir), "o/r", "99", "ci-report-pages-snapshot", outputFile)
+			if err != nil {
+				t.Fatalf("timestamp resolve failed: %v\n%s", err, output)
+			}
+			data, _ := os.ReadFile(outputFile)
+			if !strings.Contains(string(data), "snapshot_status=none") || !strings.Contains(string(data), "snapshot_reason=no-snapshot") {
+				t.Fatalf("expected candidate rejection for %s, got: %s", tc.name, data)
+			}
+		})
 	}
 }
 

@@ -40,6 +40,14 @@ write_outputs() {
   } >>"$output"
 }
 
+valid_timestamp() {
+  local value="$1"
+  [[ "$value" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || return 1
+  local normalized
+  normalized="$(date -u -d "$value" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" || return 1
+  [[ "$normalized" == "$value" ]]
+}
+
 found_run=""
 found_artifact=""
 found_created=""
@@ -116,13 +124,21 @@ while IFS=$'\t' read -r id event conclusion head_branch workflow_path run_attemp
   fi
   job_info="$(jq -r --arg attempt "$run_attempt" '
     [(.jobs // [])[] | select(.name == "publish-pages" and .conclusion == "success" and ((.run_attempt == null) or (.run_attempt == ($attempt | tonumber))))][0]
-    | if . == null then empty else [(.started_at // "-"), (.completed_at // "-")] | @tsv end
+    | if . == null then empty else [(.started_at // ""), (.completed_at // "")] | @tsv end
   ' <<<"$jobs")"
   if [[ -z "$job_info" ]]; then
     echo "Skipping run ${id} attempt ${run_attempt}: publish-pages job did not succeed." >&2
     continue
   fi
   IFS=$'\t' read -r job_started job_completed <<<"$job_info"
+  if ! valid_timestamp "$job_started" || ! valid_timestamp "$job_completed"; then
+    echo "Skipping run ${id} attempt ${run_attempt}: publish-pages job timestamps are missing or invalid." >&2
+    continue
+  fi
+  if [[ "$job_started" > "$job_completed" ]]; then
+    echo "Skipping run ${id} attempt ${run_attempt}: publish-pages job timestamps are inconsistent." >&2
+    continue
+  fi
   # Do not require overall workflow run success: an unrelated dogfood lane may
   # fail while publish-pages still uploaded a valid trusted snapshot artifact.
   if ! artifacts="$(gh api "repos/${repo}/actions/runs/${id}/artifacts?per_page=100")"; then
@@ -140,12 +156,14 @@ while IFS=$'\t' read -r id event conclusion head_branch workflow_path run_attemp
     .artifacts[]?
     | select(.name == $name and ((.workflow_run.id // ($run_id | tonumber)) == ($run_id | tonumber)))
     | select(.expired | not)
-    | select($started == "-" or ((.created_at // "") != "" and .created_at >= $started))
-    | select($completed == "-" or ((.created_at // "") != "" and .created_at <= $completed))
+    | select((.created_at // "") != "" and .created_at >= $started and .created_at <= $completed)
     | [(.id | tostring), (.created_at // "")] | @tsv
   ' <<<"$artifacts")"
   while IFS=$'\t' read -r artifact_id created_at; do
     [[ -n "$artifact_id" ]] || continue
+    if ! valid_timestamp "$created_at"; then
+      continue
+    fi
     found_run="$id"
     found_artifact="$artifact_id"
     found_created="$created_at"

@@ -256,8 +256,9 @@ gallery/comparison layouts (merged on `main` for upcoming `v0.4.0`); see
   and excludes PR-controlled workflow runs, ignores the current run, skips
   expired snapshots and requires valid attempt metadata (missing attempt data
   is rejected rather than assumed to be attempt 1). It verifies that the
-  `publish-pages` job succeeded in the run's current attempt, that the artifact
-  belongs to that run and was created within that attempt's `publish-pages` job
+  `publish-pages` job succeeded in the run's current attempt, that its start
+  and completion timestamps are present, valid and consistent, that the
+  artifact belongs to that run and was created within that attempt's job
   window, and then downloads it by immutable artifact ID. The deployment check
   is independent of unrelated lane failures in the overall run. Legacy
   `dogfood-report.yml` snapshots remain compatible when the same attempt,
