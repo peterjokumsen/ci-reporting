@@ -29,6 +29,8 @@ const (
 	retentionReasonProjectNotCapture = "project-not-captured"
 	retentionReasonExplicitRetire    = "explicit-retirement"
 	retentionReasonExistingState     = "retained-projects"
+
+	baselineUnavailablePrefix = "unavailable "
 )
 
 type stateAsset struct {
@@ -90,26 +92,38 @@ type mergedProject struct {
 }
 
 func retentionOptions(opts AssembleOptions) (int, int, []string, error) {
-	maxProjects := opts.MaxRetainedProjects
-	if maxProjects == 0 {
-		maxProjects = DefaultMaxProjects
+	maxProjects, err := retentionBound(opts.MaxRetainedProjects, DefaultMaxProjects, 1, 1000, "max retained projects must be between 1 and 1000")
+	if err != nil {
+		return 0, 0, nil, err
 	}
-	maxAgeDays := opts.MaxRetainedAgeDays
-	if maxAgeDays == 0 {
-		maxAgeDays = DefaultMaxAgeDays
+	maxAgeDays, err := retentionBound(opts.MaxRetainedAgeDays, DefaultMaxAgeDays, 1, 3650, "max retained age days must be between 1 and 3650")
+	if err != nil {
+		return 0, 0, nil, err
 	}
-	if maxProjects < 1 || maxProjects > 1000 {
-		return 0, 0, nil, errors.New("max retained projects must be between 1 and 1000")
+	retire, err := normalizeRetiredProjects(opts.RetireProjects)
+	if err != nil {
+		return 0, 0, nil, err
 	}
-	if maxAgeDays < 1 || maxAgeDays > 3650 {
-		return 0, 0, nil, errors.New("max retained age days must be between 1 and 3650")
+	return maxProjects, maxAgeDays, retire, nil
+}
+
+func retentionBound(value, fallback, minimum, maximum int, message string) (int, error) {
+	if value == 0 {
+		value = fallback
 	}
+	if value < minimum || value > maximum {
+		return 0, errors.New(message)
+	}
+	return value, nil
+}
+
+func normalizeRetiredProjects(values []string) ([]string, error) {
 	seen := map[string]bool{}
-	retire := make([]string, 0, len(opts.RetireProjects))
-	for _, app := range opts.RetireProjects {
+	retire := make([]string, 0, len(values))
+	for _, app := range values {
 		app = strings.TrimSpace(app)
 		if app == "" || strings.ContainsAny(app, `/\`) || app == "." || app == ".." {
-			return 0, 0, nil, fmt.Errorf("retire project identity is invalid: %q", app)
+			return nil, fmt.Errorf("retire project identity is invalid: %q", app)
 		}
 		if !seen[app] {
 			seen[app] = true
@@ -117,7 +131,34 @@ func retentionOptions(opts AssembleOptions) (int, int, []string, error) {
 		}
 	}
 	sort.Strings(retire)
-	return maxProjects, maxAgeDays, retire, nil
+	return retire, nil
+}
+
+type visualRetentionRun struct {
+	opts             AssembleOptions
+	stagingDir       string
+	previousTarget   string
+	current          Manifest
+	hasManifest      bool
+	dashboard        *dashboardMeta
+	now              time.Time
+	nowRFC           string
+	maxProjects      int
+	maxAgeDays       int
+	incomingRun      *RunProvenance
+	dashboardDoc     map[string]any
+	previousState    *visualState
+	previousFound    bool
+	stateInvalid     bool
+	previousProjects map[string]*retainedProject
+	previousRetired  map[string]retiredVisualProject
+	newRetired       map[string]RetiredProject
+	candidates       map[string]*projectCandidate
+	globalStatus     string
+	globalScope      string
+	affected         map[string]bool
+	affectedKnown    bool
+	merged           map[string]*mergedProject
 }
 
 func applyVisualRetention(
@@ -127,241 +168,33 @@ func applyVisualRetention(
 	hasManifest bool,
 	dashboard *dashboardMeta,
 ) (Manifest, bool, error) {
-	maxProjects, maxAgeDays, retire, err := retentionOptions(opts)
+	run, err := newVisualRetentionRun(opts, stagingDir, previousTarget, currentManifest, hasManifest, dashboard)
 	if err != nil {
 		return Manifest{}, false, err
 	}
-	now := opts.UpdatedAt
-	if now.IsZero() {
-		now = time.Now()
-	}
-	now = now.UTC()
-	nowRFC := now.Format(time.RFC3339)
-	current := currentManifest
-	if !hasManifest {
-		current = Manifest{SchemaVersion: SchemaVersion}
-	}
-
-	dashboardDoc, _ := readDashboardDocument(filepath.Join(stagingDir, DashboardFileName))
-	incomingOrder, hasIncomingOrder := orderFromDashboardMeta(dashboard)
-	if !hasIncomingOrder {
-		incomingOrder, hasIncomingOrder = orderFromProvenance(current.Current)
-	}
-	incomingRun := runProvenanceFromDashboardMeta(dashboard)
-
-	previousState, previousFound, stateErr := loadPreviousVisualState(previousTarget)
-	stateInvalid := stateErr != nil
-	if stateInvalid || !previousFound {
-		// Invalid historical state is discarded (fail closed for retained evidence),
-		// but valid current evidence is still persisted into a fresh state below.
-		previousState = &visualState{SchemaVersion: VisualStateSchema, UpdatedAt: nowRFC, Projects: []retainedProject{}}
-		previousFound = false
-	}
-
-	candidates, globalStatus, globalScope, affected, affectedKnown, err := extractCurrentCandidates(
-		stagingDir, current, hasManifest, dashboardDoc,
-	)
+	run.seedPreviousProjects()
+	run.mergeCandidates()
+	run.applyRetiredFilter()
+	expired := run.expireProjects()
+	pruned := run.pruneProjects()
+	active, err := run.copyAssets()
 	if err != nil {
 		return Manifest{}, false, err
 	}
-
-	previousProjects := map[string]*retainedProject{}
-	if previousState != nil {
-		for index := range previousState.Projects {
-			project := &previousState.Projects[index]
-			previousProjects[project.App] = project
-		}
-	}
-
-	previousRetired := map[string]retiredVisualProject{}
-	if previousState != nil {
-		for _, retired := range previousState.RetiredProjects {
-			previousRetired[retired.App] = retired
-		}
-	}
-
-	newRetired := map[string]RetiredProject{}
-	for _, app := range retire {
-		record := retiredVisualProject{
-			App: app, RetiredAt: nowRFC, Reason: retentionReasonExplicitRetire, Run: incomingRun,
-		}
-		previousRetired[app] = record
-		delete(previousProjects, app)
-		delete(candidates, app)
-		newRetired[app] = RetiredProject{App: app, RetiredAt: nowRFC, Reason: retentionReasonExplicitRetire}
-	}
-
-	merged := map[string]*mergedProject{}
-	// Seed previous projects first; current candidates either refresh or retain.
-	for app, previous := range previousProjects {
-		if _, retired := previousRetired[app]; retired {
-			continue
-		}
-		capture := retainedCapture(captureForMissingProject(app, globalStatus, globalScope, affected, affectedKnown))
-		evidence := &ProjectEvidence{
-			Run:      cloneRunProvenance(previous.Run),
-			Retained: true,
-			Reason:   capture.Reason,
-		}
-		merged[app] = &mergedProject{
-			app: app, capture: capture, evidence: evidence,
-			baseline: cloneBaseline(previous.Baseline), state: previous,
-		}
-	}
-
-	for app, candidate := range candidates {
-		if _, retired := previousRetired[app]; retired {
-			retiredRecord := previousRetired[app]
-			// A genuinely newer capture after retirement activates the project again.
-			if !candidate.valid || !orderAfter(candidate.run, retiredRecord.Run) {
-				continue
-			}
-			delete(previousRetired, app)
-		}
-		previous := previousProjects[app]
-		if candidate.valid {
-			if previous != nil && orderBefore(candidate.run, previous.Run) {
-				capture := candidate.capture
-				merged[app] = &mergedProject{
-					app: app, capture: capture,
-					evidence: &ProjectEvidence{
-						Run: cloneRunProvenance(previous.Run), Retained: true, Reason: retentionReasonNewerEvidence,
-					},
-					baseline: cloneBaseline(previous.Baseline), state: previous,
-				}
-				continue
-			}
-			stateProject := &retainedProject{
-				App:        app,
-				UpdatedAt:  nowRFC,
-				CapturedAt: capturedAtForCandidate(candidate, nowRFC),
-				Run:        cloneRunProvenance(candidate.run),
-				Baseline:   cloneBaseline(candidate.baseline),
-				Entries:    cloneEntries(candidate.entries),
-				Expected:   append([]ExpectedScenario(nil), candidate.expected...),
-				Assets:     append([]stateAsset(nil), candidate.assets...),
-			}
-			merged[app] = &mergedProject{
-				app: app, capture: candidate.capture,
-				evidence: &ProjectEvidence{
-					Run: cloneRunProvenance(candidate.run), Retained: false, Refreshed: "captured",
-				},
-				baseline: cloneBaseline(candidate.baseline), state: stateProject, refreshed: true,
-			}
-			continue
-		}
-		capture := candidate.capture
-		if candidate.invalidReason != "" {
-			capture = normalizeInvalidProjectCapture(capture, candidate.invalidReason)
-		}
-		if previous != nil {
-			merged[app] = &mergedProject{
-				app: app, capture: capture,
-				evidence: &ProjectEvidence{
-					Run:      cloneRunProvenance(previous.Run),
-					Retained: true,
-					Reason:   retentionReasonForCapture(capture),
-				},
-				baseline: cloneBaseline(previous.Baseline), state: previous,
-			}
-		} else if capture.Status != "" {
-			merged[app] = &mergedProject{
-				app: app, capture: capture,
-				evidence: nil, baseline: cloneBaseline(candidate.baseline),
-			}
-		}
-	}
-
-	// Apply explicit retirement records after building active projects.
-	for app := range previousRetired {
-		delete(merged, app)
-	}
-
-	// Expire inactive/retained evidence older than the bounded retention age.
-	expired := map[string]bool{}
-	cutoff := now.Add(-time.Duration(maxAgeDays) * 24 * time.Hour)
-	for app, project := range merged {
-		if project.state == nil {
-			continue
-		}
-		when, ok := evidenceTimestamp(project.state)
-		if !ok || !when.Before(cutoff) {
-			continue
-		}
-		expired[app] = true
-		delete(merged, app)
-	}
-
-	// Bound the number of retained/displayed projects deterministically.
-	pruned := map[string]bool{}
-	if len(merged) > maxProjects {
-		ordered := make([]*mergedProject, 0, len(merged))
-		for _, project := range merged {
-			ordered = append(ordered, project)
-		}
-		sort.Slice(ordered, func(i, j int) bool {
-			left, right := ordered[i], ordered[j]
-			leftOrder, leftOK := orderFromProvenance(left.stateRun())
-			rightOrder, rightOK := orderFromProvenance(right.stateRun())
-			if leftOK && rightOK {
-				if cmp := comparePublicationOrder(leftOrder, rightOrder); cmp != 0 {
-					return cmp > 0
-				}
-			} else if leftOK != rightOK {
-				return leftOK
-			}
-			leftTime, _ := evidenceTimestamp(left.state)
-			rightTime, _ := evidenceTimestamp(right.state)
-			if !leftTime.Equal(rightTime) {
-				return leftTime.After(rightTime)
-			}
-			return left.app < right.app
-		})
-		for _, project := range ordered[maxProjects:] {
-			pruned[project.app] = true
-			delete(merged, project.app)
-		}
-	}
-
-	// Copy retained assets into the new report staging directory and reject path
-	// collisions before writing the manifest/state.
-	active := make([]*mergedProject, 0, len(merged))
-	for _, project := range merged {
-		active = append(active, project)
-	}
-	sort.Slice(active, func(i, j int) bool { return active[i].app < active[j].app })
-	protectedAssets := map[string]string{}
-	for _, project := range active {
-		if !project.refreshed || project.state == nil {
-			continue
-		}
-		for _, asset := range project.state.Assets {
-			protectedAssets[asset.Path] = asset.SHA256
-		}
-	}
-	for _, project := range active {
-		if project.refreshed || project.state == nil {
-			continue
-		}
-		for _, asset := range project.state.Assets {
-			if err := copyRetainedAsset(previousTarget, stagingDir, asset, protectedAssets); err != nil {
-				return Manifest{}, false, err
-			}
-			protectedAssets[asset.Path] = asset.SHA256
-		}
-	}
-
-	manifest, state, err := buildMergedManifestAndState(
-		current, hasManifest, active, previousState, previousRetired, newRetired,
-		expired, pruned, incomingRun, incomingOrder, globalStatus, globalScope,
-		maxProjects, maxAgeDays, now, nowRFC, dashboard,
-	)
+	manifest, state, err := buildMergedManifestAndState(mergedManifestInput{
+		current: run.current, hasManifest: run.hasManifest, active: active,
+		previousState: run.previousState, previousRetired: run.previousRetired,
+		newRetired: run.newRetired, expired: expired, pruned: pruned,
+		incomingRun: run.incomingRun, globalStatus: run.globalStatus,
+		globalScope: run.globalScope, maxProjects: run.maxProjects,
+		maxAgeDays: run.maxAgeDays, nowRFC: run.nowRFC, dashboard: run.dashboard,
+	})
 	if err != nil {
 		return Manifest{}, false, err
 	}
-	if stateInvalid {
+	if run.stateInvalid {
 		if manifest.Retention == nil {
-			manifest.Retention = &RetentionInfo{MaxProjects: maxProjects, MaxAgeDays: maxAgeDays}
+			manifest.Retention = &RetentionInfo{MaxProjects: run.maxProjects, MaxAgeDays: run.maxAgeDays}
 		}
 		manifest.Retention.Status = RetentionStatusUnavailable
 		manifest.Retention.Reason = RetentionReasonInvalidState
@@ -382,6 +215,294 @@ func applyVisualRetention(
 		return Manifest{}, false, err
 	}
 	return manifest, true, nil
+}
+
+func newVisualRetentionRun(
+	opts AssembleOptions,
+	stagingDir, previousTarget string,
+	currentManifest Manifest,
+	hasManifest bool,
+	dashboard *dashboardMeta,
+) (*visualRetentionRun, error) {
+	maxProjects, maxAgeDays, retire, err := retentionOptions(opts)
+	if err != nil {
+		return nil, err
+	}
+	now := opts.UpdatedAt
+	if now.IsZero() {
+		now = time.Now()
+	}
+	now = now.UTC()
+	nowRFC := now.Format(time.RFC3339)
+	current := currentManifest
+	if !hasManifest {
+		current = Manifest{SchemaVersion: SchemaVersion}
+	}
+	dashboardDoc, _ := readDashboardDocument(filepath.Join(stagingDir, DashboardFileName))
+	previousState, previousFound, stateInvalid := retainedStateOrFresh(previousTarget, nowRFC)
+	candidates, globalStatus, globalScope, affected, affectedKnown, err := extractCurrentCandidates(
+		stagingDir, current, hasManifest, dashboardDoc,
+	)
+	if err != nil {
+		return nil, err
+	}
+	run := &visualRetentionRun{
+		opts: opts, stagingDir: stagingDir, previousTarget: previousTarget,
+		current: current, hasManifest: hasManifest, dashboard: dashboard,
+		now: now, nowRFC: nowRFC, maxProjects: maxProjects, maxAgeDays: maxAgeDays,
+		incomingRun: runProvenanceFromDashboardMeta(dashboard), dashboardDoc: dashboardDoc,
+		previousState: previousState, previousFound: previousFound, stateInvalid: stateInvalid,
+		previousProjects: mapPreviousProjects(previousState),
+		previousRetired:  mapPreviousRetired(previousState),
+		newRetired:       map[string]RetiredProject{},
+		candidates:       candidates, globalStatus: globalStatus, globalScope: globalScope,
+		affected: affected, affectedKnown: affectedKnown,
+		merged: map[string]*mergedProject{},
+	}
+	run.applyExplicitRetirements(retire)
+	return run, nil
+}
+
+func retainedStateOrFresh(previousTarget, nowRFC string) (*visualState, bool, bool) {
+	state, found, err := loadPreviousVisualState(previousTarget)
+	if err != nil {
+		return &visualState{SchemaVersion: VisualStateSchema, UpdatedAt: nowRFC, Projects: []retainedProject{}}, false, true
+	}
+	if !found {
+		return &visualState{SchemaVersion: VisualStateSchema, UpdatedAt: nowRFC, Projects: []retainedProject{}}, false, false
+	}
+	return state, true, false
+}
+
+func mapPreviousProjects(state *visualState) map[string]*retainedProject {
+	projects := map[string]*retainedProject{}
+	for index := range state.Projects {
+		project := &state.Projects[index]
+		projects[project.App] = project
+	}
+	return projects
+}
+
+func mapPreviousRetired(state *visualState) map[string]retiredVisualProject {
+	retired := map[string]retiredVisualProject{}
+	for _, project := range state.RetiredProjects {
+		retired[project.App] = project
+	}
+	return retired
+}
+
+func (run *visualRetentionRun) applyExplicitRetirements(retire []string) {
+	for _, app := range retire {
+		record := retiredVisualProject{
+			App: app, RetiredAt: run.nowRFC, Reason: retentionReasonExplicitRetire, Run: run.incomingRun,
+		}
+		run.previousRetired[app] = record
+		delete(run.previousProjects, app)
+		delete(run.candidates, app)
+		run.newRetired[app] = RetiredProject{App: app, RetiredAt: run.nowRFC, Reason: retentionReasonExplicitRetire}
+	}
+}
+
+func (run *visualRetentionRun) seedPreviousProjects() {
+	for app, previous := range run.previousProjects {
+		if _, retired := run.previousRetired[app]; retired {
+			continue
+		}
+		capture := retainedCapture(captureForMissingProject(
+			app, run.globalStatus, run.globalScope, run.affected, run.affectedKnown,
+		))
+		run.merged[app] = &mergedProject{
+			app: app, capture: capture,
+			evidence: &ProjectEvidence{Run: cloneRunProvenance(previous.Run), Retained: true, Reason: capture.Reason},
+			baseline: cloneBaseline(previous.Baseline), state: previous,
+		}
+	}
+}
+
+func (run *visualRetentionRun) mergeCandidates() {
+	for app, candidate := range run.candidates {
+		run.mergeCandidate(app, candidate)
+	}
+}
+
+func (run *visualRetentionRun) mergeCandidate(app string, candidate *projectCandidate) {
+	if retiredRecord, retired := run.previousRetired[app]; retired {
+		if !candidate.valid || !orderAfter(candidate.run, retiredRecord.Run) {
+			return
+		}
+		delete(run.previousRetired, app)
+	}
+	previous := run.previousProjects[app]
+	if candidate.valid {
+		run.mergeValidCandidate(app, candidate, previous)
+		return
+	}
+	capture := candidate.capture
+	if candidate.invalidReason != "" {
+		capture = normalizeInvalidProjectCapture(capture, candidate.invalidReason)
+	}
+	if previous != nil {
+		run.merged[app] = &mergedProject{
+			app: app, capture: capture,
+			evidence: &ProjectEvidence{
+				Run: cloneRunProvenance(previous.Run), Retained: true, Reason: retentionReasonForCapture(capture),
+			},
+			baseline: cloneBaseline(previous.Baseline), state: previous,
+		}
+		return
+	}
+	if capture.Status != "" {
+		run.merged[app] = &mergedProject{
+			app: app, capture: capture, evidence: nil, baseline: cloneBaseline(candidate.baseline),
+		}
+	}
+}
+
+func (run *visualRetentionRun) mergeValidCandidate(app string, candidate *projectCandidate, previous *retainedProject) {
+	if previous != nil && orderBefore(candidate.run, previous.Run) {
+		run.merged[app] = &mergedProject{
+			app: app, capture: candidate.capture,
+			evidence: &ProjectEvidence{
+				Run: cloneRunProvenance(previous.Run), Retained: true, Reason: retentionReasonNewerEvidence,
+			},
+			baseline: cloneBaseline(previous.Baseline), state: previous,
+		}
+		return
+	}
+	run.merged[app] = &mergedProject{
+		app: app, capture: candidate.capture,
+		evidence: &ProjectEvidence{
+			Run: cloneRunProvenance(candidate.run), Retained: false, Refreshed: "captured",
+		},
+		baseline:  cloneBaseline(candidate.baseline),
+		state:     retainedStateFromCandidate(app, candidate, run.nowRFC),
+		refreshed: true,
+	}
+}
+
+func retainedStateFromCandidate(app string, candidate *projectCandidate, nowRFC string) *retainedProject {
+	return &retainedProject{
+		App: app, UpdatedAt: nowRFC,
+		CapturedAt: capturedAtForCandidate(candidate, nowRFC),
+		Run:        cloneRunProvenance(candidate.run),
+		Baseline:   cloneBaseline(candidate.baseline),
+		Entries:    cloneEntries(candidate.entries),
+		Expected:   append([]ExpectedScenario(nil), candidate.expected...),
+		Assets:     append([]stateAsset(nil), candidate.assets...),
+	}
+}
+
+func (run *visualRetentionRun) applyRetiredFilter() {
+	for app := range run.previousRetired {
+		delete(run.merged, app)
+	}
+}
+
+func (run *visualRetentionRun) expireProjects() map[string]bool {
+	expired := map[string]bool{}
+	cutoff := run.now.Add(-time.Duration(run.maxAgeDays) * 24 * time.Hour)
+	for app, project := range run.merged {
+		if projectExpired(project, cutoff) {
+			expired[app] = true
+			delete(run.merged, app)
+		}
+	}
+	return expired
+}
+
+func projectExpired(project *mergedProject, cutoff time.Time) bool {
+	if project.state == nil {
+		return false
+	}
+	when, ok := evidenceTimestamp(project.state)
+	return ok && when.Before(cutoff)
+}
+
+func (run *visualRetentionRun) pruneProjects() map[string]bool {
+	pruned := map[string]bool{}
+	if len(run.merged) <= run.maxProjects {
+		return pruned
+	}
+	ordered := sortedMergedProjects(run.merged)
+	for _, project := range ordered[run.maxProjects:] {
+		pruned[project.app] = true
+		delete(run.merged, project.app)
+	}
+	return pruned
+}
+
+func sortedMergedProjects(merged map[string]*mergedProject) []*mergedProject {
+	ordered := make([]*mergedProject, 0, len(merged))
+	for _, project := range merged {
+		ordered = append(ordered, project)
+	}
+	sort.Slice(ordered, func(i, j int) bool {
+		return mergedProjectNewer(ordered[i], ordered[j])
+	})
+	return ordered
+}
+
+func mergedProjectNewer(left, right *mergedProject) bool {
+	leftOrder, leftOK := orderFromProvenance(left.stateRun())
+	rightOrder, rightOK := orderFromProvenance(right.stateRun())
+	if leftOK && rightOK {
+		if cmp := comparePublicationOrder(leftOrder, rightOrder); cmp != 0 {
+			return cmp > 0
+		}
+	} else if leftOK != rightOK {
+		return leftOK
+	}
+	leftTime, _ := evidenceTimestamp(left.state)
+	rightTime, _ := evidenceTimestamp(right.state)
+	if !leftTime.Equal(rightTime) {
+		return leftTime.After(rightTime)
+	}
+	return left.app < right.app
+}
+
+func activeMergedProjects(merged map[string]*mergedProject) []*mergedProject {
+	active := make([]*mergedProject, 0, len(merged))
+	for _, project := range merged {
+		active = append(active, project)
+	}
+	sort.Slice(active, func(i, j int) bool { return active[i].app < active[j].app })
+	return active
+}
+
+func (run *visualRetentionRun) copyAssets() ([]*mergedProject, error) {
+	active := activeMergedProjects(run.merged)
+	protectedAssets := map[string]string{}
+	for _, project := range active {
+		collectProtectedAssets(project, protectedAssets)
+	}
+	for _, project := range active {
+		if err := run.copyProjectAssets(project, protectedAssets); err != nil {
+			return nil, err
+		}
+	}
+	return active, nil
+}
+
+func collectProtectedAssets(project *mergedProject, protected map[string]string) {
+	if !project.refreshed || project.state == nil {
+		return
+	}
+	for _, asset := range project.state.Assets {
+		protected[asset.Path] = asset.SHA256
+	}
+}
+
+func (run *visualRetentionRun) copyProjectAssets(project *mergedProject, protected map[string]string) error {
+	if project.refreshed || project.state == nil {
+		return nil
+	}
+	for _, asset := range project.state.Assets {
+		if err := copyRetainedAsset(run.previousTarget, run.stagingDir, asset, protected); err != nil {
+			return err
+		}
+		protected[asset.Path] = asset.SHA256
+	}
+	return nil
 }
 
 func (project *mergedProject) stateRun() *RunProvenance {
@@ -448,9 +569,33 @@ func loadPreviousVisualState(previousTarget string) (*visualState, bool, error) 
 	return &state, true, nil
 }
 
+type validationProblems struct {
+	problems []string
+}
+
+func (validator *validationProblems) add(format string, args ...any) {
+	validator.problems = append(validator.problems, fmt.Sprintf(format, args...))
+}
+
+func (validator *validationProblems) err() error {
+	if len(validator.problems) == 0 {
+		return nil
+	}
+	return errors.New(strings.Join(validator.problems, "; "))
+}
+
 func validateVisualState(state *visualState, root string) error {
-	var problems []string
-	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
+	validator := &validationProblems{}
+	validateVisualStateMetadata(state, validator.add)
+	seenApps := map[string]bool{}
+	for index := range state.Projects {
+		validateRetainedProject(state, root, index, seenApps, validator.add)
+	}
+	validateRetiredProjects(state.RetiredProjects, validator.add)
+	return validator.err()
+}
+
+func validateVisualStateMetadata(state *visualState, add func(string, ...any)) {
 	if state.SchemaVersion != VisualStateSchema {
 		add("visual-state schemaVersion must be %d", VisualStateSchema)
 	}
@@ -458,59 +603,84 @@ func validateVisualState(state *visualState, root string) error {
 		add("visual-state updatedAt must be an RFC3339 timestamp")
 	}
 	validateRunProvenance("visual-state.sourceRun", state.SourceRun, add)
-	seenApps := map[string]bool{}
-	for index := range state.Projects {
-		project := &state.Projects[index]
-		prefix := fmt.Sprintf("visual-state.projects[%d]", index)
-		if strings.TrimSpace(project.App) == "" || strings.ContainsAny(project.App, `/\`) {
-			add("%s.app is invalid", prefix)
-			continue
-		}
-		if seenApps[project.App] {
-			add("%s duplicates app %s", prefix, project.App)
-		}
-		seenApps[project.App] = true
-		if _, err := time.Parse(time.RFC3339, project.UpdatedAt); err != nil {
-			add("%s.updatedAt must be an RFC3339 timestamp", prefix)
-		}
-		if project.CapturedAt != "" {
-			if _, err := time.Parse(time.RFC3339, project.CapturedAt); err != nil {
-				add("%s.capturedAt must be an RFC3339 timestamp", prefix)
-			}
-		}
-		validateRunProvenance(prefix+".run", project.Run, add)
-		validateBaselineShape(prefix+".baseline", project.Baseline, add)
-		if project.Entries == nil {
-			add("%s.entries must be an array", prefix)
-		}
-		manifest := Manifest{
-			SchemaVersion: SchemaVersion,
-			GeneratedAt:   state.UpdatedAt,
-			Entries:       project.Entries,
-			Summary:       SummaryForEntries(project.Entries),
-		}
-		for _, problem := range manifestProblems(manifest) {
-			add("%s: %s", prefix, problem)
-		}
-		for _, entry := range project.Entries {
-			if entry.App != project.App {
-				add("%s entry app %s does not match project", prefix, entry.App)
-			}
-		}
-		validateExpectedScenarios(project.Expected, add)
-		for _, scenario := range project.Expected {
-			if scenario.App != project.App {
-				add("%s expected scenario app %s does not match project", prefix, scenario.App)
-			}
-		}
-		if err := validateStateAssets(root, project, add, prefix); err != nil {
-			add("%s assets: %v", prefix, err)
+}
+
+func validVisualApp(app string) bool {
+	return strings.TrimSpace(app) != "" && !strings.ContainsAny(app, `/\`)
+}
+
+func validateRetainedProject(
+	state *visualState,
+	root string,
+	index int,
+	seenApps map[string]bool,
+	add func(string, ...any),
+) {
+	project := &state.Projects[index]
+	prefix := fmt.Sprintf("visual-state.projects[%d]", index)
+	if !validVisualApp(project.App) {
+		add("%s.app is invalid", prefix)
+		return
+	}
+	if seenApps[project.App] {
+		add("%s duplicates app %s", prefix, project.App)
+	}
+	seenApps[project.App] = true
+	validateRetainedProjectFields(project, prefix, add)
+	validateRetainedProjectEntries(project, state.UpdatedAt, prefix, add)
+	validateRetainedProjectExpected(project, prefix, add)
+	if err := validateStateAssets(root, project, add, prefix); err != nil {
+		add("%s assets: %v", prefix, err)
+	}
+}
+
+func validateRetainedProjectFields(project *retainedProject, prefix string, add func(string, ...any)) {
+	if _, err := time.Parse(time.RFC3339, project.UpdatedAt); err != nil {
+		add("%s.updatedAt must be an RFC3339 timestamp", prefix)
+	}
+	if project.CapturedAt != "" {
+		if _, err := time.Parse(time.RFC3339, project.CapturedAt); err != nil {
+			add("%s.capturedAt must be an RFC3339 timestamp", prefix)
 		}
 	}
+	validateRunProvenance(prefix+".run", project.Run, add)
+	validateBaselineShape(prefix+".baseline", project.Baseline, add)
+	if project.Entries == nil {
+		add("%s.entries must be an array", prefix)
+	}
+}
+
+func validateRetainedProjectEntries(project *retainedProject, updatedAt, prefix string, add func(string, ...any)) {
+	manifest := Manifest{
+		SchemaVersion: SchemaVersion,
+		GeneratedAt:   updatedAt,
+		Entries:       project.Entries,
+		Summary:       SummaryForEntries(project.Entries),
+	}
+	for _, problem := range manifestProblems(manifest) {
+		add("%s: %s", prefix, problem)
+	}
+	for _, entry := range project.Entries {
+		if entry.App != project.App {
+			add("%s entry app %s does not match project", prefix, entry.App)
+		}
+	}
+}
+
+func validateRetainedProjectExpected(project *retainedProject, prefix string, add func(string, ...any)) {
+	validateExpectedScenarios(project.Expected, add)
+	for _, scenario := range project.Expected {
+		if scenario.App != project.App {
+			add("%s expected scenario app %s does not match project", prefix, scenario.App)
+		}
+	}
+}
+
+func validateRetiredProjects(retiredProjects []retiredVisualProject, add func(string, ...any)) {
 	seenRetired := map[string]bool{}
-	for index, retired := range state.RetiredProjects {
+	for index, retired := range retiredProjects {
 		prefix := fmt.Sprintf("visual-state.retiredProjects[%d]", index)
-		if strings.TrimSpace(retired.App) == "" || strings.ContainsAny(retired.App, `/\`) {
+		if !validVisualApp(retired.App) {
 			add("%s.app is invalid", prefix)
 		}
 		if seenRetired[retired.App] {
@@ -522,32 +692,43 @@ func validateVisualState(state *visualState, root string) error {
 		}
 		validateRunProvenance(prefix+".run", retired.Run, add)
 	}
-	if len(problems) > 0 {
-		return errors.New(strings.Join(problems, "; "))
-	}
-	return nil
 }
 
 func validateStateAssets(root string, project *retainedProject, add func(string, ...any), prefix string) error {
+	assetByPath := validateAssetDeclarations(project.Assets, prefix, add)
+	referenced := validateAssetReferences(project.Entries, assetByPath, prefix, add)
+	validateAssetFiles(root, assetByPath, referenced, prefix, add)
+	return nil
+}
+
+func validateAssetDeclarations(assets []stateAsset, prefix string, add func(string, ...any)) map[string]stateAsset {
 	assetByPath := map[string]stateAsset{}
-	for index, asset := range project.Assets {
+	for index, asset := range assets {
 		if !safeRelativePath(asset.Path) {
 			add("%s.assets[%d].path is unsafe: %s", prefix, index, asset.Path)
 			continue
 		}
-		if asset.SHA256 == "" || len(asset.SHA256) != 64 {
-			add("%s.assets[%d].sha256 is invalid", prefix, index)
-		}
-		if asset.Size < 0 {
-			add("%s.assets[%d].size is invalid", prefix, index)
-		}
+		validateAssetMetadata(asset, index, prefix, add)
 		if _, exists := assetByPath[asset.Path]; exists {
 			add("%s.assets duplicates %s", prefix, asset.Path)
 		}
 		assetByPath[asset.Path] = asset
 	}
+	return assetByPath
+}
+
+func validateAssetMetadata(asset stateAsset, index int, prefix string, add func(string, ...any)) {
+	if asset.SHA256 == "" || len(asset.SHA256) != 64 {
+		add("%s.assets[%d].sha256 is invalid", prefix, index)
+	}
+	if asset.Size < 0 {
+		add("%s.assets[%d].size is invalid", prefix, index)
+	}
+}
+
+func validateAssetReferences(entries []Entry, assetByPath map[string]stateAsset, prefix string, add func(string, ...any)) map[string]bool {
 	referenced := map[string]bool{}
-	for _, entry := range project.Entries {
+	for _, entry := range entries {
 		for _, field := range []string{entry.Images.Current, entry.Images.Previous, entry.Images.Diff} {
 			if field == "" {
 				continue
@@ -558,46 +739,88 @@ func validateStateAssets(root string, project *retainedProject, add func(string,
 			}
 		}
 	}
-	for path := range assetByPath {
+	return referenced
+}
+
+func validateAssetFiles(
+	root string,
+	assetByPath map[string]stateAsset,
+	referenced map[string]bool,
+	prefix string,
+	add func(string, ...any),
+) {
+	for path, asset := range assetByPath {
 		if !referenced[path] {
 			add("%s.assets contains unreferenced asset %s", prefix, path)
 		}
-		fullPath := filepath.Join(root, filepath.FromSlash(path))
-		info, err := os.Lstat(fullPath)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			add("%s.asset is not a regular non-symlink file: %s", prefix, path)
-			continue
-		}
-		sum, size, err := hashFile(fullPath)
-		if err != nil {
-			add("%s.asset cannot be read: %s", prefix, path)
-			continue
-		}
-		asset := assetByPath[path]
-		if sum != asset.SHA256 || size != asset.Size {
-			add("%s.asset checksum mismatch: %s", prefix, path)
-		}
-		if strings.HasSuffix(strings.ToLower(path), ".png") {
-			if err := validateScreenshotPNG(fullPath, path); err != nil {
-				add("%s.asset is not a valid PNG: %s", prefix, path)
-			}
+		validateAssetFile(root, path, asset, prefix, add)
+	}
+}
+
+func validateAssetFile(root, path string, asset stateAsset, prefix string, add func(string, ...any)) {
+	fullPath := filepath.Join(root, filepath.FromSlash(path))
+	info, err := os.Lstat(fullPath)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		add("%s.asset is not a regular non-symlink file: %s", prefix, path)
+		return
+	}
+	sum, size, err := hashFile(fullPath)
+	if err != nil {
+		add("%s.asset cannot be read: %s", prefix, path)
+		return
+	}
+	if sum != asset.SHA256 || size != asset.Size {
+		add("%s.asset checksum mismatch: %s", prefix, path)
+	}
+	if strings.HasSuffix(strings.ToLower(path), ".png") {
+		if err := validateScreenshotPNG(fullPath, path); err != nil {
+			add("%s.asset is not a valid PNG: %s", prefix, path)
 		}
 	}
-	return nil
 }
 
 func loadLegacyVisualState(previousTarget string) (*visualState, bool, error) {
+	manifest, found, err := loadLegacyManifest(previousTarget)
+	if err != nil || !found {
+		return nil, found, err
+	}
+	state := &visualState{
+		SchemaVersion: VisualStateSchema,
+		UpdatedAt:     manifest.GeneratedAt,
+		SourceRun:     legacySourceRun(previousTarget, manifest),
+		Projects:      []retainedProject{},
+	}
+	if len(manifest.Entries) == 0 {
+		return state, true, nil
+	}
+	index := indexManifestProjects(manifest)
+	for app, entries := range index.entriesByApp {
+		project, err := legacyRetainedProject(previousTarget, app, entries, manifest, index, state.SourceRun)
+		if err != nil {
+			return nil, false, fmt.Errorf("legacy snapshot asset validation for %s: %w", app, err)
+		}
+		state.Projects = append(state.Projects, *project)
+	}
+	sort.Slice(state.Projects, func(i, j int) bool { return state.Projects[i].App < state.Projects[j].App })
+	return state, true, nil
+}
+
+func loadLegacyManifest(previousTarget string) (Manifest, bool, error) {
 	manifestPath := filepath.Join(previousTarget, ManifestFileName)
 	if _, err := os.Lstat(manifestPath); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, false, nil
+			return Manifest{}, false, nil
 		}
-		return nil, false, err
+		return Manifest{}, false, err
 	}
 	manifest, err := LoadManifest(manifestPath)
 	if err != nil {
-		return nil, false, err
+		return Manifest{}, false, err
 	}
+	return manifest, true, nil
+}
+
+func legacySourceRun(previousTarget string, manifest Manifest) *RunProvenance {
 	sourceRun := cloneRunProvenance(manifest.Current)
 	if sourceRun == nil && manifest.Capture != nil {
 		sourceRun = cloneRunProvenance(manifest.Capture.Run)
@@ -607,68 +830,69 @@ func loadLegacyVisualState(previousTarget string) (*visualState, bool, error) {
 			sourceRun = runProvenanceFromDashboardMeta(meta)
 		}
 	}
-	state := &visualState{
-		SchemaVersion: VisualStateSchema,
-		UpdatedAt:     manifest.GeneratedAt,
-		SourceRun:     sourceRun,
-		Projects:      []retainedProject{},
+	return sourceRun
+}
+
+func legacyRetainedProject(
+	previousTarget, app string,
+	entries []Entry,
+	manifest Manifest,
+	index manifestCurrentIndex,
+	sourceRun *RunProvenance,
+) (*retainedProject, error) {
+	project := retainedProject{
+		App:        app,
+		UpdatedAt:  manifest.GeneratedAt,
+		CapturedAt: manifest.GeneratedAt,
+		Entries:    cloneEntries(entries),
+		Expected:   append([]ExpectedScenario(nil), index.expectedByApp[app]...),
 	}
-	if len(manifest.Entries) == 0 {
-		return state, true, nil
+	if projectVisual, ok := index.projectByApp[app]; ok {
+		applyLegacyProjectVisual(&project, projectVisual)
 	}
-	projectByApp := map[string]ProjectVisual{}
-	for _, project := range manifest.Projects {
-		projectByApp[project.App] = project
+	resolveLegacyProjectRun(&project, manifest, sourceRun)
+	resolveLegacyProjectBaseline(&project, manifest, app)
+	assets, err := assetsForEntries(previousTarget, entries)
+	if err != nil {
+		return nil, err
 	}
-	entriesByApp := map[string][]Entry{}
-	for _, entry := range manifest.Entries {
-		entriesByApp[entry.App] = append(entriesByApp[entry.App], entry)
+	project.Assets = assets
+	return &project, nil
+}
+
+func applyLegacyProjectVisual(project *retainedProject, visual ProjectVisual) {
+	if visual.Evidence != nil {
+		project.Run = cloneRunProvenance(visual.Evidence.Run)
 	}
-	expectedByApp := map[string][]ExpectedScenario{}
-	for _, scenario := range manifest.Expected {
-		expectedByApp[scenario.App] = append(expectedByApp[scenario.App], scenario)
+	if project.Run == nil {
+		project.Run = cloneRunProvenance(visual.Capture.Run)
 	}
-	for app, entries := range entriesByApp {
-		project := retainedProject{
-			App:        app,
-			UpdatedAt:  manifest.GeneratedAt,
-			CapturedAt: manifest.GeneratedAt,
-			Entries:    cloneEntries(entries),
-			Expected:   append([]ExpectedScenario(nil), expectedByApp[app]...),
-		}
-		if projectVisual, ok := projectByApp[app]; ok {
-			if projectVisual.Evidence != nil {
-				project.Run = cloneRunProvenance(projectVisual.Evidence.Run)
-			}
-			if project.Run == nil {
-				project.Run = cloneRunProvenance(projectVisual.Capture.Run)
-			}
-			project.Baseline = cloneBaseline(projectVisual.Baseline)
-			if project.Run != nil && project.Run.CapturedAt != "" {
-				project.CapturedAt = project.Run.CapturedAt
-			}
-		}
-		if project.Run == nil {
-			project.Run = cloneRunProvenance(manifest.Current)
-		}
-		if project.Run == nil && manifest.Capture != nil {
-			project.Run = cloneRunProvenance(manifest.Capture.Run)
-		}
-		if project.Run == nil {
-			project.Run = cloneRunProvenance(state.SourceRun)
-		}
-		if project.Baseline == nil {
-			project.Baseline = baselineForApp(manifest, app)
-		}
-		assets, err := assetsForEntries(previousTarget, entries)
-		if err != nil {
-			return nil, false, fmt.Errorf("legacy snapshot asset validation for %s: %w", app, err)
-		}
-		project.Assets = assets
-		state.Projects = append(state.Projects, project)
+	project.Baseline = cloneBaseline(visual.Baseline)
+	if project.Run != nil && project.Run.CapturedAt != "" {
+		project.CapturedAt = project.Run.CapturedAt
 	}
-	sort.Slice(state.Projects, func(i, j int) bool { return state.Projects[i].App < state.Projects[j].App })
-	return state, true, nil
+}
+
+func resolveLegacyProjectRun(project *retainedProject, manifest Manifest, sourceRun *RunProvenance) {
+	if project.Run != nil {
+		return
+	}
+	if current := cloneRunProvenance(manifest.Current); current != nil {
+		project.Run = current
+		return
+	}
+	if manifest.Capture != nil {
+		project.Run = cloneRunProvenance(manifest.Capture.Run)
+	}
+	if project.Run == nil {
+		project.Run = cloneRunProvenance(sourceRun)
+	}
+}
+
+func resolveLegacyProjectBaseline(project *retainedProject, manifest Manifest, app string) {
+	if project.Baseline == nil {
+		project.Baseline = baselineForApp(manifest, app)
+	}
 }
 
 func assetsForEntries(root string, entries []Entry) ([]stateAsset, error) {
@@ -712,12 +936,56 @@ func assetsForEntries(root string, entries []Entry) ([]stateAsset, error) {
 	return assets, nil
 }
 
+type manifestCurrentIndex struct {
+	projectByApp  map[string]ProjectVisual
+	entriesByApp  map[string][]Entry
+	expectedByApp map[string][]ExpectedScenario
+}
+
+func indexManifestProjects(manifest Manifest) manifestCurrentIndex {
+	index := manifestCurrentIndex{
+		projectByApp:  map[string]ProjectVisual{},
+		entriesByApp:  map[string][]Entry{},
+		expectedByApp: map[string][]ExpectedScenario{},
+	}
+	for _, project := range manifest.Projects {
+		index.projectByApp[project.App] = project
+	}
+	for _, entry := range manifest.Entries {
+		index.entriesByApp[entry.App] = append(index.entriesByApp[entry.App], entry)
+	}
+	for _, scenario := range manifest.Expected {
+		index.expectedByApp[scenario.App] = append(index.expectedByApp[scenario.App], scenario)
+	}
+	return index
+}
+
 func extractCurrentCandidates(
 	stagingDir string,
 	manifest Manifest,
 	hasManifest bool,
 	dashboardDoc map[string]any,
 ) (map[string]*projectCandidate, string, string, map[string]bool, bool, error) {
+	globalStatus, globalScope, globalComplete := currentCandidateCaptureState(manifest, hasManifest, dashboardDoc)
+	affected, affectedKnown := affectedProjectsFromDashboard(dashboardDoc)
+	candidates := map[string]*projectCandidate{}
+	if !hasManifest {
+		return candidates, globalStatus, globalScope, affected, affectedKnown, nil
+	}
+	index := indexManifestProjects(manifest)
+	for app := range candidateApps(index) {
+		candidates[app] = newProjectCandidate(
+			stagingDir, app, manifest, index, globalStatus, globalScope, globalComplete,
+		)
+	}
+	return candidates, globalStatus, globalScope, affected, affectedKnown, nil
+}
+
+func currentCandidateCaptureState(
+	manifest Manifest,
+	hasManifest bool,
+	dashboardDoc map[string]any,
+) (string, string, *bool) {
 	globalStatus := CaptureStatusUnknown
 	globalScope := "unknown"
 	var globalComplete *bool
@@ -729,125 +997,162 @@ func extractCurrentCandidates(
 			globalScope = manifest.Capture.Scope
 		}
 		globalComplete = manifest.Capture.Complete
-	} else if visual := dashboardVisualMap(dashboardDoc); visual != nil {
-		if capture, ok := visual["capture"].(map[string]any); ok {
-			if status, ok := capture["status"].(string); ok && status != "" {
-				globalStatus = status
-			}
-			if scope, ok := capture["scope"].(string); ok && scope != "" {
-				globalScope = scope
-			}
-			if complete, ok := capture["complete"].(bool); ok {
-				globalComplete = &complete
-			}
-		}
+		return globalStatus, globalScope, globalComplete
 	}
-	affected, affectedKnown := affectedProjectsFromDashboard(dashboardDoc)
-	candidates := map[string]*projectCandidate{}
-	if !hasManifest {
-		return candidates, globalStatus, globalScope, affected, affectedKnown, nil
+	if visual := dashboardVisualMap(dashboardDoc); visual != nil {
+		globalStatus, globalScope, globalComplete = dashboardCaptureState(visual, globalStatus, globalScope, globalComplete)
 	}
-	projectByApp := map[string]ProjectVisual{}
-	for _, project := range manifest.Projects {
-		projectByApp[project.App] = project
+	return globalStatus, globalScope, globalComplete
+}
+
+func dashboardCaptureState(
+	visual map[string]any,
+	status, scope string,
+	complete *bool,
+) (string, string, *bool) {
+	capture, ok := visual["capture"].(map[string]any)
+	if !ok {
+		return status, scope, complete
 	}
-	entriesByApp := map[string][]Entry{}
-	for _, entry := range manifest.Entries {
-		entriesByApp[entry.App] = append(entriesByApp[entry.App], entry)
+	if value, ok := capture["status"].(string); ok && value != "" {
+		status = value
 	}
-	expectedByApp := map[string][]ExpectedScenario{}
-	for _, scenario := range manifest.Expected {
-		expectedByApp[scenario.App] = append(expectedByApp[scenario.App], scenario)
+	if value, ok := capture["scope"].(string); ok && value != "" {
+		scope = value
 	}
+	if value, ok := capture["complete"].(bool); ok {
+		complete = &value
+	}
+	return status, scope, complete
+}
+
+func candidateApps(index manifestCurrentIndex) map[string]bool {
 	apps := map[string]bool{}
-	for app := range projectByApp {
+	for app := range index.projectByApp {
 		apps[app] = true
 	}
-	for app := range entriesByApp {
+	for app := range index.entriesByApp {
 		apps[app] = true
 	}
-	for app := range apps {
-		project := &projectCandidate{
-			app:      app,
-			entries:  cloneEntries(entriesByApp[app]),
-			expected: append([]ExpectedScenario(nil), expectedByApp[app]...),
+	return apps
+}
+
+func newProjectCandidate(
+	stagingDir, app string,
+	manifest Manifest,
+	index manifestCurrentIndex,
+	globalStatus, globalScope string,
+	globalComplete *bool,
+) *projectCandidate {
+	project := &projectCandidate{
+		app:      app,
+		entries:  cloneEntries(index.entriesByApp[app]),
+		expected: append([]ExpectedScenario(nil), index.expectedByApp[app]...),
+	}
+	if projectVisual, ok := index.projectByApp[app]; ok {
+		project.capture = projectVisual.Capture
+		project.baseline = cloneBaseline(projectVisual.Baseline)
+		if projectVisual.Evidence != nil {
+			project.run = cloneRunProvenance(projectVisual.Evidence.Run)
 		}
-		if projectVisual, ok := projectByApp[app]; ok {
-			project.capture = projectVisual.Capture
-			project.baseline = cloneBaseline(projectVisual.Baseline)
-			if projectVisual.Evidence != nil {
-				project.run = cloneRunProvenance(projectVisual.Evidence.Run)
-			}
+	}
+	normalizeCandidateCapture(project, manifest, globalStatus, globalScope, globalComplete)
+	normalizeCandidateProvenance(project, manifest, app)
+	populateCandidateEvidence(stagingDir, project, globalStatus)
+	return project
+}
+
+func normalizeCandidateCapture(
+	project *projectCandidate,
+	manifest Manifest,
+	globalStatus, globalScope string,
+	globalComplete *bool,
+) {
+	if project.capture.Status == "" {
+		status := globalStatus
+		if manifest.Capture == nil && len(project.entries) > 0 {
+			status = CaptureStatusSucceeded
 		}
-		if project.capture.Status == "" {
-			status := globalStatus
-			if manifest.Capture == nil && len(project.entries) > 0 {
-				status = CaptureStatusSucceeded
-			}
-			project.capture = ProjectCaptureInfo{
-				Status:   status,
-				Scope:    globalScope,
-				Complete: globalComplete,
-				Run:      cloneRunProvenance(manifest.Current),
-			}
+		project.capture = ProjectCaptureInfo{
+			Status:   status,
+			Scope:    globalScope,
+			Complete: globalComplete,
+			Run:      cloneRunProvenance(manifest.Current),
 		}
-		if project.capture.Run == nil {
-			project.capture.Run = cloneRunProvenance(manifest.Current)
-		}
-		if project.run == nil {
-			project.run = cloneRunProvenance(manifest.Current)
-		}
-		if project.run == nil {
-			project.run = cloneRunProvenance(project.capture.Run)
-		}
-		if project.baseline == nil {
-			project.baseline = baselineForApp(manifest, app)
-		}
-		if project.run == nil && len(project.entries) > 0 {
-			// Legacy capture provenance is still projected from manifest current/capture.
-			project.run = cloneRunProvenance(manifest.Current)
-		}
-		candidateValid := globalStatus != CaptureStatusFailed &&
-			project.capture.Status == CaptureStatusSucceeded &&
-			(project.capture.Complete == nil || *project.capture.Complete) &&
-			len(project.entries) > 0
-		if candidateValid {
-			assets, err := assetsForEntries(stagingDir, project.entries)
-			if err != nil {
-				project.valid = false
-				project.invalidReason = retentionReasonInvalidEvidence
-				candidates[app] = project
-				continue
-			}
-			project.assets = assets
-			project.valid = true
-			project.invalidReason = ""
-		} else {
+	}
+	if project.capture.Run == nil {
+		project.capture.Run = cloneRunProvenance(manifest.Current)
+	}
+}
+
+func normalizeCandidateProvenance(project *projectCandidate, manifest Manifest, app string) {
+	if project.run == nil {
+		project.run = cloneRunProvenance(manifest.Current)
+	}
+	if project.run == nil {
+		project.run = cloneRunProvenance(project.capture.Run)
+	}
+	if project.baseline == nil {
+		project.baseline = baselineForApp(manifest, app)
+	}
+}
+
+func populateCandidateEvidence(stagingDir string, project *projectCandidate, globalStatus string) {
+	if candidateIsValid(project, globalStatus) {
+		assets, err := assetsForEntries(stagingDir, project.entries)
+		if err != nil {
 			project.valid = false
-			switch {
-			case project.capture.Status == CaptureStatusFailed:
-				project.invalidReason = retentionReasonCaptureFailed
-			case project.capture.Status == CaptureStatusPartial:
-				project.invalidReason = retentionReasonCapturePartial
-			case project.capture.Status == CaptureStatusNotRun:
-				project.invalidReason = retentionReasonCaptureSkipped
-			case project.capture.Status == CaptureStatusNotAffected:
-				project.invalidReason = retentionReasonNotAffected
-			case project.capture.Status == CaptureStatusUnknown:
-				project.invalidReason = retentionReasonCaptureUnknown
-			case globalStatus == CaptureStatusFailed:
-				project.invalidReason = retentionReasonCaptureFailed
-			case len(project.entries) == 0 && project.capture.Status == CaptureStatusSucceeded:
-				project.invalidReason = retentionReasonEmptyCapture
-			case project.capture.Status == CaptureStatusSucceeded && project.capture.Complete != nil && !*project.capture.Complete:
-				project.invalidReason = retentionReasonCapturePartial
-			default:
-				project.invalidReason = retentionReasonCaptureUnknown
-			}
+			project.invalidReason = retentionReasonInvalidEvidence
+			return
 		}
-		candidates[app] = project
+		project.assets = assets
+		project.valid = true
+		project.invalidReason = ""
+		return
 	}
-	return candidates, globalStatus, globalScope, affected, affectedKnown, nil
+	project.valid = false
+	project.invalidReason = invalidCandidateReason(project, globalStatus)
+}
+
+func candidateIsValid(project *projectCandidate, globalStatus string) bool {
+	return globalStatus != CaptureStatusFailed &&
+		project.capture.Status == CaptureStatusSucceeded &&
+		(project.capture.Complete == nil || *project.capture.Complete) &&
+		len(project.entries) > 0
+}
+
+func invalidCandidateReason(project *projectCandidate, globalStatus string) string {
+	if reason := candidateStatusReason(project.capture.Status); reason != "" {
+		return reason
+	}
+	if globalStatus == CaptureStatusFailed {
+		return retentionReasonCaptureFailed
+	}
+	if len(project.entries) == 0 && project.capture.Status == CaptureStatusSucceeded {
+		return retentionReasonEmptyCapture
+	}
+	if project.capture.Status == CaptureStatusSucceeded &&
+		project.capture.Complete != nil && !*project.capture.Complete {
+		return retentionReasonCapturePartial
+	}
+	return retentionReasonCaptureUnknown
+}
+
+func candidateStatusReason(status string) string {
+	switch status {
+	case CaptureStatusFailed:
+		return retentionReasonCaptureFailed
+	case CaptureStatusPartial:
+		return retentionReasonCapturePartial
+	case CaptureStatusNotRun:
+		return retentionReasonCaptureSkipped
+	case CaptureStatusNotAffected:
+		return retentionReasonNotAffected
+	case CaptureStatusUnknown:
+		return retentionReasonCaptureUnknown
+	default:
+		return ""
+	}
 }
 
 func captureForMissingProject(
@@ -859,7 +1164,7 @@ func captureForMissingProject(
 	status := globalStatus
 	var complete *bool = boolPtr(false)
 	switch {
-	case affectedKnown && !affected[app]:
+	case affectedKnown && !affected[app], status == CaptureStatusNotAffected:
 		status = CaptureStatusNotAffected
 		reason = retentionReasonNotAffected
 	case affectedKnown && affected[app] && status == CaptureStatusSucceeded:
@@ -879,9 +1184,6 @@ func captureForMissingProject(
 		reason = retentionReasonCaptureFailed
 	case status == CaptureStatusPartial:
 		reason = retentionReasonCapturePartial
-	case status == CaptureStatusNotAffected:
-		status = CaptureStatusNotAffected
-		reason = retentionReasonNotAffected
 	default:
 		status = CaptureStatusUnknown
 		complete = nil
@@ -896,51 +1198,52 @@ func captureForMissingProject(
 // and not-affected classifications distinctly while recording successful
 // captures with invalid or incomplete evidence as partial or failed.
 func normalizeInvalidProjectCapture(capture ProjectCaptureInfo, invalidReason string) ProjectCaptureInfo {
-	result := capture
-	switch result.Status {
+	switch capture.Status {
 	case CaptureStatusFailed:
-		if result.Reason == "" {
-			result.Reason = nonEmptyValue(invalidReason, retentionReasonCaptureFailed)
-		}
-		result.Complete = boolPtr(false)
+		return normalizeEndedInvalidCapture(capture, invalidReason, retentionReasonCaptureFailed)
 	case CaptureStatusPartial:
-		if result.Reason == "" {
-			result.Reason = nonEmptyValue(invalidReason, retentionReasonCapturePartial)
-		}
-		result.Complete = boolPtr(false)
+		return normalizeEndedInvalidCapture(capture, invalidReason, retentionReasonCapturePartial)
 	case CaptureStatusNotRun:
-		if result.Reason == "" {
-			result.Reason = nonEmptyValue(invalidReason, retentionReasonCaptureSkipped)
-		}
-		result.Complete = boolPtr(false)
+		return normalizeEndedInvalidCapture(capture, invalidReason, retentionReasonCaptureSkipped)
 	case CaptureStatusNotAffected:
-		if result.Reason == "" {
-			result.Reason = nonEmptyValue(invalidReason, retentionReasonNotAffected)
-		}
-		result.Complete = boolPtr(false)
+		return normalizeEndedInvalidCapture(capture, invalidReason, retentionReasonNotAffected)
 	case CaptureStatusUnknown:
-		if result.Reason == "" {
-			result.Reason = nonEmptyValue(invalidReason, retentionReasonCaptureUnknown)
-		}
+		return normalizeUnknownInvalidCapture(capture, invalidReason)
 	case CaptureStatusSucceeded:
-		if result.Complete != nil && !*result.Complete {
-			result.Status = CaptureStatusPartial
-			result.Reason = nonEmptyValue(invalidReason, retentionReasonCapturePartial)
-			result.Complete = boolPtr(false)
-		} else {
-			// A capture that claimed success but produced invalid/empty evidence is
-			// an operational failure with an explicit diagnostic.
-			result.Status = CaptureStatusFailed
-			result.Reason = nonEmptyValue(invalidReason, retentionReasonInvalidEvidence)
-			result.Complete = boolPtr(false)
-		}
+		return normalizeSucceededInvalidCapture(capture, invalidReason)
 	default:
-		result.Status = CaptureStatusUnknown
-		if result.Reason == "" {
-			result.Reason = nonEmptyValue(invalidReason, retentionReasonCaptureUnknown)
-		}
+		capture = normalizeUnknownInvalidCapture(capture, invalidReason)
+		capture.Status = CaptureStatusUnknown
+		return capture
 	}
-	return result
+}
+
+func normalizeEndedInvalidCapture(capture ProjectCaptureInfo, invalidReason, fallbackReason string) ProjectCaptureInfo {
+	if capture.Reason == "" {
+		capture.Reason = nonEmptyValue(invalidReason, fallbackReason)
+	}
+	capture.Complete = boolPtr(false)
+	return capture
+}
+
+func normalizeUnknownInvalidCapture(capture ProjectCaptureInfo, invalidReason string) ProjectCaptureInfo {
+	if capture.Reason == "" {
+		capture.Reason = nonEmptyValue(invalidReason, retentionReasonCaptureUnknown)
+	}
+	return capture
+}
+
+func normalizeSucceededInvalidCapture(capture ProjectCaptureInfo, invalidReason string) ProjectCaptureInfo {
+	if capture.Complete != nil && !*capture.Complete {
+		capture.Status = CaptureStatusPartial
+		capture.Reason = nonEmptyValue(invalidReason, retentionReasonCapturePartial)
+		capture.Complete = boolPtr(false)
+		return capture
+	}
+	capture.Status = CaptureStatusFailed
+	capture.Reason = nonEmptyValue(invalidReason, retentionReasonInvalidEvidence)
+	capture.Complete = boolPtr(false)
+	return capture
 }
 
 func retainedCapture(capture ProjectCaptureInfo) ProjectCaptureInfo {
@@ -968,26 +1271,44 @@ func retentionReasonForCapture(capture ProjectCaptureInfo) string {
 	}
 }
 
-func buildMergedManifestAndState(
-	current Manifest,
-	hasManifest bool,
-	active []*mergedProject,
-	previousState *visualState,
-	previousRetired map[string]retiredVisualProject,
-	newRetired map[string]RetiredProject,
-	expired, pruned map[string]bool,
-	incomingRun *RunProvenance,
-	incomingOrder publicationOrder,
-	globalStatus, globalScope string,
-	maxProjects, maxAgeDays int,
-	now time.Time,
-	nowRFC string,
-	dashboard *dashboardMeta,
-) (Manifest, *visualState, error) {
-	manifest := Manifest{
-		SchemaVersion: SchemaVersion,
-		GeneratedAt:   nowRFC,
-	}
+type mergedManifestInput struct {
+	current         Manifest
+	hasManifest     bool
+	active          []*mergedProject
+	previousState   *visualState
+	previousRetired map[string]retiredVisualProject
+	newRetired      map[string]RetiredProject
+	expired, pruned map[string]bool
+	incomingRun     *RunProvenance
+	globalStatus    string
+	globalScope     string
+	maxProjects     int
+	maxAgeDays      int
+	nowRFC          string
+	dashboard       *dashboardMeta
+}
+
+func buildMergedManifestAndState(input mergedManifestInput) (Manifest, *visualState, error) {
+	manifest := initializeMergedManifest(input.current, input.hasManifest, input.nowRFC)
+	projectBaselines, retainedProjects := appendMergedProjects(&manifest, input.active)
+	sort.Slice(manifest.Entries, func(i, j int) bool {
+		return entryLess(manifest.Entries[i], manifest.Entries[j])
+	})
+	sort.Slice(manifest.Projects, func(i, j int) bool { return manifest.Projects[i].App < manifest.Projects[j].App })
+	sort.Strings(retainedProjects)
+	manifest.Summary = SummaryForEntries(manifest.Entries)
+	applyMergedManifestDefaults(&manifest, input)
+	manifest.Baseline = mergeTopLevelBaseline(manifest, input.active, projectBaselines)
+	manifest.Expected = mergeManifestExpected(input.current.Expected, input.active, input.previousRetired)
+	retiredList := retiredProjectList(input.newRetired)
+	expiredList := mapKeys(input.expired)
+	prunedList := mapKeys(input.pruned)
+	manifest.Retention = buildRetentionInfo(input, retainedProjects, retiredList, expiredList, prunedList)
+	return manifest, buildVisualState(input, manifest), nil
+}
+
+func initializeMergedManifest(current Manifest, hasManifest bool, nowRFC string) Manifest {
+	manifest := Manifest{SchemaVersion: SchemaVersion, GeneratedAt: nowRFC}
 	if hasManifest {
 		manifest = current
 	}
@@ -996,208 +1317,225 @@ func buildMergedManifestAndState(
 	}
 	manifest.SchemaVersion = SchemaVersion
 	manifest.Entries = []Entry{}
-	manifest.Projects = make([]ProjectVisual, 0, len(active))
+	manifest.Projects = []ProjectVisual{}
 	manifest.Expected = nil
+	return manifest
+}
+
+func appendMergedProjects(manifest *Manifest, active []*mergedProject) ([]*Baseline, []string) {
 	projectBaselines := make([]*Baseline, 0, len(active))
 	retainedProjects := []string{}
 	for _, project := range active {
-		if project.state == nil {
-			manifest.Projects = append(manifest.Projects, ProjectVisual{
-				App: project.app, Capture: project.capture, Evidence: project.evidence,
-				Baseline: cloneBaseline(project.baseline),
-			})
-			projectBaselines = append(projectBaselines, cloneBaseline(project.baseline))
-			continue
+		if project.state != nil {
+			manifest.Entries = append(manifest.Entries, cloneEntries(project.state.Entries)...)
 		}
-		manifest.Entries = append(manifest.Entries, cloneEntries(project.state.Entries)...)
-		projectVisual := ProjectVisual{
+		manifest.Projects = append(manifest.Projects, ProjectVisual{
 			App: project.app, Capture: project.capture, Evidence: project.evidence,
 			Baseline: cloneBaseline(project.baseline),
-		}
-		manifest.Projects = append(manifest.Projects, projectVisual)
+		})
 		projectBaselines = append(projectBaselines, cloneBaseline(project.baseline))
-		if project.evidence != nil && project.evidence.Retained {
+		if project.state != nil && project.evidence != nil && project.evidence.Retained {
 			retainedProjects = append(retainedProjects, project.app)
 		}
 	}
-	sort.Slice(manifest.Entries, func(i, j int) bool {
-		return entryLess(manifest.Entries[i], manifest.Entries[j])
-	})
-	sort.Slice(manifest.Projects, func(i, j int) bool { return manifest.Projects[i].App < manifest.Projects[j].App })
-	sort.Strings(retainedProjects)
-	manifest.Summary = SummaryForEntries(manifest.Entries)
+	return projectBaselines, retainedProjects
+}
 
+func applyMergedManifestDefaults(manifest *Manifest, input mergedManifestInput) {
 	if manifest.Current == nil {
-		manifest.Current = cloneRunProvenance(incomingRun)
+		manifest.Current = cloneRunProvenance(input.incomingRun)
 	}
 	if manifest.Current == nil {
-		manifest.Current = runProvenanceFromDashboardMeta(dashboard)
+		manifest.Current = runProvenanceFromDashboardMeta(input.dashboard)
 	}
 	if manifest.Capture == nil {
-		manifest.Capture = &CaptureInfo{Status: globalStatus, Scope: globalScope, Complete: boolPtr(false)}
+		manifest.Capture = &CaptureInfo{Status: input.globalStatus, Scope: input.globalScope, Complete: boolPtr(false)}
 	}
-	manifest.Baseline = mergeTopLevelBaseline(manifest, active, projectBaselines)
+}
 
-	expectedSeen := map[string]bool{}
-	mergedExpected := make([]ExpectedScenario, 0)
+func mergeManifestExpected(
+	currentExpected []ExpectedScenario,
+	active []*mergedProject,
+	previousRetired map[string]retiredVisualProject,
+) []ExpectedScenario {
+	seen := map[string]bool{}
+	merged := make([]ExpectedScenario, 0)
 	retiredApps := map[string]bool{}
 	for app := range previousRetired {
 		retiredApps[app] = true
 	}
-	for _, scenario := range current.Expected {
+	for _, scenario := range currentExpected {
 		if retiredApps[scenario.App] {
 			continue
 		}
-		key := expectedScenarioKey(scenario)
-		if expectedSeen[key] {
-			continue
-		}
-		expectedSeen[key] = true
-		mergedExpected = append(mergedExpected, scenario)
+		merged = appendUniqueExpectedScenario(merged, seen, scenario)
 	}
 	for _, project := range active {
 		if project.state == nil {
 			continue
 		}
 		for _, scenario := range project.state.Expected {
-			key := expectedScenarioKey(scenario)
-			if expectedSeen[key] {
-				continue
-			}
-			expectedSeen[key] = true
-			mergedExpected = append(mergedExpected, scenario)
+			merged = appendUniqueExpectedScenario(merged, seen, scenario)
 		}
 	}
-	manifest.Expected = mergedExpected
+	return merged
+}
 
-	retiredList := make([]RetiredProject, 0, len(newRetired))
-	for _, retired := range newRetired {
-		retiredList = append(retiredList, retired)
+func appendUniqueExpectedScenario(
+	merged []ExpectedScenario,
+	seen map[string]bool,
+	scenario ExpectedScenario,
+) []ExpectedScenario {
+	key := expectedScenarioKey(scenario)
+	if seen[key] {
+		return merged
 	}
-	sort.Slice(retiredList, func(i, j int) bool { return retiredList[i].App < retiredList[j].App })
-	expiredList := mapKeys(expired)
-	prunedList := mapKeys(pruned)
-	retentionStatus := RetentionStatusNone
-	retentionReason := RetentionReasonFirstRun
+	seen[key] = true
+	return append(merged, scenario)
+}
+
+func retiredProjectList(newRetired map[string]RetiredProject) []RetiredProject {
+	list := make([]RetiredProject, 0, len(newRetired))
+	for _, retired := range newRetired {
+		list = append(list, retired)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].App < list[j].App })
+	return list
+}
+
+func buildRetentionInfo(
+	input mergedManifestInput,
+	retainedProjects []string,
+	retiredList []RetiredProject,
+	expiredList, prunedList []string,
+) *RetentionInfo {
+	status := RetentionStatusNone
+	reason := RetentionReasonFirstRun
 	if len(retainedProjects) > 0 || len(retiredList) > 0 || len(expiredList) > 0 || len(prunedList) > 0 {
-		retentionStatus = RetentionStatusApplied
-		retentionReason = retentionReasonExistingState
+		status = RetentionStatusApplied
+		reason = retentionReasonExistingState
 	}
 	var snapshotRun *RunProvenance
-	if previousState != nil {
-		snapshotRun = cloneRunProvenance(previousState.SourceRun)
+	if input.previousState != nil {
+		snapshotRun = cloneRunProvenance(input.previousState.SourceRun)
 	}
-	if snapshotRun == nil && hasManifest {
-		snapshotRun = cloneRunProvenance(current.Current)
+	if snapshotRun == nil && input.hasManifest {
+		snapshotRun = cloneRunProvenance(input.current.Current)
 	}
-	manifest.Retention = &RetentionInfo{
-		Status:           retentionStatus,
-		Reason:           retentionReason,
+	return &RetentionInfo{
+		Status:           status,
+		Reason:           reason,
 		RetainedProjects: retainedProjects,
 		RetiredProjects:  retiredList,
 		ExpiredProjects:  expiredList,
 		PrunedProjects:   prunedList,
-		MaxProjects:      maxProjects,
-		MaxAgeDays:       maxAgeDays,
+		MaxProjects:      input.maxProjects,
+		MaxAgeDays:       input.maxAgeDays,
 		SnapshotRun:      snapshotRun,
 	}
+}
 
+func buildVisualState(input mergedManifestInput, manifest Manifest) *visualState {
 	state := &visualState{
 		SchemaVersion:   VisualStateSchema,
-		UpdatedAt:       nowRFC,
-		SourceRun:       cloneRunProvenance(incomingRun),
-		Projects:        make([]retainedProject, 0, len(active)),
-		RetiredProjects: make([]retiredVisualProject, 0, len(previousRetired)),
+		UpdatedAt:       input.nowRFC,
+		SourceRun:       cloneRunProvenance(input.incomingRun),
+		Projects:        make([]retainedProject, 0, len(input.active)),
+		RetiredProjects: make([]retiredVisualProject, 0, len(input.previousRetired)),
 	}
 	if state.SourceRun == nil {
 		state.SourceRun = cloneRunProvenance(manifest.Current)
 	}
-	for _, project := range active {
+	for _, project := range input.active {
 		if project.state != nil {
 			state.Projects = append(state.Projects, *cloneRetainedProject(project.state))
 		}
 	}
 	sort.Slice(state.Projects, func(i, j int) bool { return state.Projects[i].App < state.Projects[j].App })
-	for _, retired := range previousRetired {
+	for _, retired := range input.previousRetired {
 		state.RetiredProjects = append(state.RetiredProjects, retired)
 	}
 	sort.Slice(state.RetiredProjects, func(i, j int) bool { return state.RetiredProjects[i].App < state.RetiredProjects[j].App })
-	return manifest, state, nil
+	return state
 }
 
 func mergeTopLevelBaseline(manifest Manifest, active []*mergedProject, baselines []*Baseline) *Baseline {
 	if len(active) == 0 {
-		if manifest.Baseline != nil {
-			return stripBaselineProjects(manifest.Baseline)
-		}
-		return manifest.Baseline
+		return stripBaselineProjects(manifest.Baseline)
 	}
-	allSame := true
+	if first, allSame := sharedTopLevelBaseline(baselines); allSame && first != nil {
+		return stripBaselineProjects(first)
+	}
+	projects := make([]ProjectBaseline, 0, len(active))
+	for _, project := range active {
+		projects = append(projects, projectBaselineEntry(project))
+	}
+	return &Baseline{Label: baselineScopedMixedLabel, Reason: "mixed-baselines", Projects: projects}
+}
+
+func sharedTopLevelBaseline(baselines []*Baseline) (*Baseline, bool) {
 	var first *Baseline
 	for _, baseline := range baselines {
 		if baseline == nil {
-			allSame = false
-			break
+			return nil, false
 		}
 		if first == nil {
 			first = baseline
 			continue
 		}
 		if baselineIdentity(first) != baselineIdentity(baseline) {
-			allSame = false
-			break
+			return nil, false
 		}
 	}
-	if allSame && first != nil {
-		return stripBaselineProjects(first)
-	}
-	projects := make([]ProjectBaseline, 0, len(active))
-	for _, project := range active {
-		baseline := project.baseline
-		status := BaselineStatusUnavailable
-		label := "unavailable (baseline provenance unavailable)"
-		reason := BaselineReasonNoBaseline
-		item := ProjectBaseline{App: project.app, Status: status, Label: label, Reason: reason}
-		if baseline != nil {
-			label = baseline.Label
-			reason = baseline.Reason
-			switch {
-			case strings.HasPrefix(strings.TrimSpace(label), "none "):
-				status = BaselineStatusAwaiting
-			case label == "" || strings.HasPrefix(strings.TrimSpace(label), "unavailable "):
-				status = BaselineStatusUnavailable
-			default:
-				status = BaselineStatusAvailable
-			}
-			item = ProjectBaseline{
-				App: project.app, Status: status, Label: label, Reason: reason,
-				Workflow: baseline.Workflow, ArtifactName: baseline.ArtifactName,
-				ArtifactID: baseline.ArtifactID, Run: cloneRunProvenance(baseline.Run),
-			}
-			if status == BaselineStatusAvailable {
-				item.Reason = ""
-			}
+	return first, true
+}
+
+func projectBaselineEntry(project *mergedProject) ProjectBaseline {
+	if project.baseline == nil {
+		return ProjectBaseline{
+			App: project.app, Status: BaselineStatusUnavailable,
+			Label: "unavailable (baseline provenance unavailable)", Reason: BaselineReasonNoBaseline,
 		}
-		projects = append(projects, item)
 	}
-	return &Baseline{Label: baselineScopedMixedLabel, Reason: "mixed-baselines", Projects: projects}
+	baseline := project.baseline
+	status := baselineStatusForProjectLabel(baseline.Label)
+	item := ProjectBaseline{
+		App: project.app, Status: status, Label: baseline.Label, Reason: baseline.Reason,
+		Workflow: baseline.Workflow, ArtifactName: baseline.ArtifactName,
+		ArtifactID: baseline.ArtifactID, Run: cloneRunProvenance(baseline.Run),
+	}
+	if status == BaselineStatusAvailable {
+		item.Reason = ""
+	}
+	return item
+}
+
+func baselineStatusForProjectLabel(label string) string {
+	trimmed := strings.TrimSpace(label)
+	switch {
+	case strings.HasPrefix(trimmed, "none "):
+		return BaselineStatusAwaiting
+	case label == "" || strings.HasPrefix(trimmed, baselineUnavailablePrefix):
+		return BaselineStatusUnavailable
+	default:
+		return BaselineStatusAvailable
+	}
 }
 
 func baselineIdentity(baseline *Baseline) string {
 	if baseline == nil {
 		return ""
 	}
-	run := baseline.Run
 	runID := any(nil)
 	attempt := 0
 	commit := ""
-	if run != nil {
-		runID = run.RunID
-		attempt = run.Attempt
-		commit = run.Commit
+	if baseline.Run != nil {
+		runID = baseline.Run.RunID
+		attempt = baseline.Run.Attempt
+		commit = baseline.Run.Commit
 	}
 	reason := baseline.Reason
-	if strings.HasPrefix(strings.TrimSpace(baseline.Label), "unavailable ") &&
+	if strings.HasPrefix(strings.TrimSpace(baseline.Label), baselineUnavailablePrefix) &&
 		strings.Contains(strings.ToLower(baseline.Label), "unavailable") {
 		// Unavailable baselines are equivalent only when their reason/label match.
 	} else if reason == BaselineReasonAvailable {
@@ -1661,7 +1999,7 @@ func dashboardBaselineStatus(baseline *Baseline) (string, string) {
 	switch {
 	case strings.HasPrefix(label, "none "):
 		return "awaiting", nonEmptyValue(baseline.Reason, "no prior compatible baseline")
-	case label == "" || strings.HasPrefix(label, "unavailable "):
+	case label == "" || strings.HasPrefix(label, baselineUnavailablePrefix):
 		return "unavailable", nonEmptyValue(baseline.Reason, "baseline unavailable")
 	default:
 		return "valid", ""

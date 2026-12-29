@@ -718,12 +718,7 @@ func writeReportCard(builder *strings.Builder, href, title string, meta ReportMe
 	statusText, statusClass := reportStatusPill(meta)
 	builder.WriteString("      <article class=\"report-card\">\n")
 	builder.WriteString("        <header class=\"report-card__header\">\n")
-	fmt.Fprintf(
-		builder,
-		"          <h3><a href=\"%s\">%s</a></h3>\n",
-		escapedHref,
-		html.EscapeString(title),
-	)
+	fmt.Fprintf(builder, "          <h3><a href=\"%s\">%s</a></h3>\n", escapedHref, html.EscapeString(title))
 	fmt.Fprintf(
 		builder,
 		"          <span class=\"status-pill %s\">%s</span>\n",
@@ -732,44 +727,68 @@ func writeReportCard(builder *strings.Builder, href, title string, meta ReportMe
 	)
 	builder.WriteString("        </header>\n")
 	builder.WriteString("        <div class=\"report-card__meta\">\n")
-	candidateSha := strings.TrimSpace(meta.CandidateSha)
-	if candidateSha != "" {
-		short := candidateSha
-		if len([]rune(short)) > 12 {
-			short = string([]rune(short)[:12])
-		}
-		fmt.Fprintf(
-			builder,
-			"        <span class=\"meta-item\"><span class=\"meta-label\">Candidate</span> <code title=\"%s\">%s</code></span>\n",
-			html.EscapeString(candidateSha),
-			html.EscapeString(short),
-		)
-		if short != candidateSha {
-			fmt.Fprintf(
-				builder,
-				"        <details class=\"meta-details\"><summary>Full candidate SHA</summary><code>%s</code></details>\n",
-				html.EscapeString(candidateSha),
-			)
-		}
-	}
-	if ref := strings.TrimSpace(meta.CandidateRef); ref != "" {
-		fmt.Fprintf(
-			builder,
-			"        <span class=\"meta-item\"><span class=\"meta-label\">Ref</span> <code>%s</code></span>\n",
-			html.EscapeString(ref),
-		)
-	}
-	if meta.RunAttempt > 0 {
-		fmt.Fprintf(
-			builder,
-			"        <span class=\"meta-item\"><span class=\"meta-label\">Attempt</span> %d</span>\n",
-			meta.RunAttempt,
-		)
-	}
+	writeReportCardCandidate(builder, meta.CandidateSha)
+	writeReportCardRef(builder, meta.CandidateRef)
+	writeReportCardAttempt(builder, meta.RunAttempt)
 	writeTimestampItem(builder, "Updated", meta.UpdatedAt)
 	if meta.GeneratedAt != "" && meta.GeneratedAt != meta.UpdatedAt {
 		writeTimestampItem(builder, "Generated", meta.GeneratedAt)
 	}
+	writeReportCardScreenshots(builder, meta)
+	writeReportCardRetention(builder, meta)
+	builder.WriteString("        </div>\n")
+	writeReportCardFooter(builder, escapedHref, meta)
+}
+
+func writeReportCardCandidate(builder *strings.Builder, candidateSha string) {
+	candidateSha = strings.TrimSpace(candidateSha)
+	if candidateSha == "" {
+		return
+	}
+	short := candidateSha
+	if len([]rune(short)) > 12 {
+		short = string([]rune(short)[:12])
+	}
+	fmt.Fprintf(
+		builder,
+		"        <span class=\"meta-item\"><span class=\"meta-label\">Candidate</span> <code title=\"%s\">%s</code></span>\n",
+		html.EscapeString(candidateSha),
+		html.EscapeString(short),
+	)
+	if short == candidateSha {
+		return
+	}
+	fmt.Fprintf(
+		builder,
+		"        <details class=\"meta-details\"><summary>Full candidate SHA</summary><code>%s</code></details>\n",
+		html.EscapeString(candidateSha),
+	)
+}
+
+func writeReportCardRef(builder *strings.Builder, candidateRef string) {
+	ref := strings.TrimSpace(candidateRef)
+	if ref == "" {
+		return
+	}
+	fmt.Fprintf(
+		builder,
+		"        <span class=\"meta-item\"><span class=\"meta-label\">Ref</span> <code>%s</code></span>\n",
+		html.EscapeString(ref),
+	)
+}
+
+func writeReportCardAttempt(builder *strings.Builder, attempt int) {
+	if attempt <= 0 {
+		return
+	}
+	fmt.Fprintf(
+		builder,
+		"        <span class=\"meta-item\"><span class=\"meta-label\">Attempt</span> %d</span>\n",
+		attempt,
+	)
+}
+
+func writeReportCardScreenshots(builder *strings.Builder, meta ReportMeta) {
 	if meta.HasScreenshots {
 		fmt.Fprintf(
 			builder,
@@ -780,9 +799,14 @@ func writeReportCard(builder *strings.Builder, href, title string, meta ReportMe
 			meta.Summary.Unchanged,
 			meta.Summary.Total,
 		)
-	} else if meta.Title != "" || meta.Status != "" || meta.Conclusion != "" {
+		return
+	}
+	if meta.Title != "" || meta.Status != "" || meta.Conclusion != "" {
 		builder.WriteString("        <span class=\"meta-item\"><span class=\"meta-label\">Screenshots</span> unavailable</span>\n")
 	}
+}
+
+func writeReportCardRetention(builder *strings.Builder, meta ReportMeta) {
 	if len(meta.RetainedProjects) > 0 {
 		fmt.Fprintf(
 			builder,
@@ -793,10 +817,13 @@ func writeReportCard(builder *strings.Builder, href, title string, meta ReportMe
 	if meta.RetentionStatus == RetentionStatusUnavailable {
 		builder.WriteString("        <span class=\"meta-item\"><span class=\"meta-label\">Retained visual evidence</span> unavailable</span>\n")
 	}
-	builder.WriteString("        </div>\n")
+}
+
+func writeReportCardFooter(builder *strings.Builder, escapedHref string, meta ReportMeta) {
 	builder.WriteString("        <footer class=\"report-card__links\">\n")
 	fmt.Fprintf(builder, "          <a href=\"%s\">Open report</a>\n", escapedHref)
-	if runURL := strings.TrimSpace(meta.RunURL); runURL != "" {
+	runURL := strings.TrimSpace(meta.RunURL)
+	if runURL != "" {
 		runLabel := "Workflow run"
 		if meta.RunID > 0 {
 			runLabel = fmt.Sprintf("Workflow run #%d", meta.RunID)
