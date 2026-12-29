@@ -403,17 +403,46 @@ func incompleteCurrentApps(
 	currentFiles map[string]screenshotFile,
 	expected []ExpectedScenario,
 ) map[string]bool {
+	requiredByApp := expectedRequirementsByApp(expected)
+	actualByApp := currentScreenshotsByApp(currentFiles)
+	incomplete := map[string]bool{}
+	for app, required := range requiredByApp {
+		actual := actualByApp[app]
+		if len(actual) > 0 && missingExpectedScenario(required, actual) {
+			incomplete[app] = true
+		}
+	}
+	return incomplete
+}
+
+func expectedRequirementsByApp(expected []ExpectedScenario) map[string]map[string]bool {
 	requiredByApp := map[string]map[string]bool{}
 	for _, scenario := range expected {
-		switch scenario.Outcome {
-		case "not-applicable", "unsupported", "not-run", "unknown":
+		if !scenarioRequiresCapture(scenario) {
 			continue
 		}
 		if requiredByApp[scenario.App] == nil {
 			requiredByApp[scenario.App] = map[string]bool{}
 		}
-		requiredByApp[scenario.App][scenario.App+"/"+scenario.Device+"/"+scenario.State] = true
+		requiredByApp[scenario.App][scenarioKey(scenario)] = true
 	}
+	return requiredByApp
+}
+
+func scenarioRequiresCapture(scenario ExpectedScenario) bool {
+	switch scenario.Outcome {
+	case "not-applicable", "unsupported", "not-run", "unknown":
+		return false
+	default:
+		return true
+	}
+}
+
+func scenarioKey(scenario ExpectedScenario) string {
+	return scenario.App + "/" + scenario.Device + "/" + scenario.State
+}
+
+func currentScreenshotsByApp(currentFiles map[string]screenshotFile) map[string]map[string]bool {
 	actualByApp := map[string]map[string]bool{}
 	for key, file := range currentFiles {
 		if actualByApp[file.app] == nil {
@@ -421,20 +450,16 @@ func incompleteCurrentApps(
 		}
 		actualByApp[file.app][key] = true
 	}
-	incomplete := map[string]bool{}
-	for app, required := range requiredByApp {
-		actual := actualByApp[app]
-		if len(actual) == 0 {
-			continue
-		}
-		for key := range required {
-			if !actual[key] {
-				incomplete[app] = true
-				break
-			}
+	return actualByApp
+}
+
+func missingExpectedScenario(required, actual map[string]bool) bool {
+	for key := range required {
+		if !actual[key] {
+			return true
 		}
 	}
-	return incomplete
+	return false
 }
 
 func collectComparison(

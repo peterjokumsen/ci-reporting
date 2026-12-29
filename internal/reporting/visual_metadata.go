@@ -63,10 +63,11 @@ func GenerateVisualMetadata(opts VisualOptions) (VisualEvidence, screenshotrepor
 		overallReason = captureDetail
 	}
 	baselineManifest := convertBaselineSelection(baseline, baselineLabel, baselineReason)
-	projects, evidenceProjects := deriveProjectVisuals(
-		context, baseline, baselineManifest, baselineLabel, baselineReason,
-		captureStatus, captureDetail, expected, expectedAvailable, actualByApp,
-	)
+	projects, evidenceProjects := deriveProjectVisuals(projectVisualInput{
+		context: context, baseline: baseline, baselineManifest: baselineManifest,
+		captureStatus: captureStatus, captureDetail: captureDetail,
+		expected: expected, expectedAvailable: expectedAvailable, actualByApp: actualByApp,
+	})
 	evidence = VisualEvidence{
 		Status: overallStatus,
 		Scope:  "full",
@@ -366,20 +367,20 @@ func projectBaselineFromSelection(
 	return nil
 }
 
-func deriveProjectVisuals(
-	context Context,
-	baseline screenshotreport.BaselineSelection,
-	baselineManifest *screenshotreport.Baseline,
-	baselineLabel string,
-	baselineReason string,
-	captureStatus string,
-	captureDetail *string,
-	expected []screenshotreport.ExpectedScenario,
-	expectedAvailable bool,
-	actualByApp map[string]map[string]bool,
-) ([]screenshotreport.ProjectVisual, []VisualProject) {
+type projectVisualInput struct {
+	context           Context
+	baseline          screenshotreport.BaselineSelection
+	baselineManifest  *screenshotreport.Baseline
+	captureStatus     string
+	captureDetail     *string
+	expected          []screenshotreport.ExpectedScenario
+	expectedAvailable bool
+	actualByApp       map[string]map[string]bool
+}
+
+func deriveProjectVisuals(input projectVisualInput) ([]screenshotreport.ProjectVisual, []VisualProject) {
 	expectedByApp := map[string]map[string]bool{}
-	for _, scenario := range expected {
+	for _, scenario := range input.expected {
 		if !expectedScenarioRequiresCapture(scenario) {
 			continue
 		}
@@ -389,7 +390,7 @@ func deriveProjectVisuals(
 		expectedByApp[scenario.App][scenario.App+"/"+scenario.Device+"/"+scenario.State] = true
 	}
 	apps := map[string]bool{}
-	for app := range actualByApp {
+	for app := range input.actualByApp {
 		apps[app] = true
 	}
 	for app := range expectedByApp {
@@ -403,15 +404,15 @@ func deriveProjectVisuals(
 	projects := make([]screenshotreport.ProjectVisual, 0, len(ordered))
 	evidenceProjects := make([]VisualProject, 0, len(ordered))
 	for _, app := range ordered {
-		actual := actualByApp[app]
+		actual := input.actualByApp[app]
 		expectedKeys := expectedByApp[app]
 		status, complete, reason := projectCaptureOutcome(
-			app, captureStatus, captureDetail, expectedAvailable, len(expectedKeys), actual, expectedKeys,
+			app, input.captureStatus, input.captureDetail, input.expectedAvailable, len(expectedKeys), actual, expectedKeys,
 		)
 		if status == "" {
 			continue
 		}
-		currentRun := convertCurrentContext(context, status)
+		currentRun := convertCurrentContext(input.context, status)
 		project := screenshotreport.ProjectVisual{
 			App: app,
 			Capture: screenshotreport.ProjectCaptureInfo{
@@ -422,7 +423,7 @@ func deriveProjectVisuals(
 				Run:      currentRun,
 			},
 		}
-		project.Baseline = projectBaselineFromSelection(app, baseline, baselineManifest)
+		project.Baseline = projectBaselineFromSelection(app, input.baseline, input.baselineManifest)
 		if len(actual) > 0 {
 			project.Evidence = &screenshotreport.ProjectEvidence{
 				Run:       currentRun,
@@ -453,8 +454,6 @@ func deriveProjectVisuals(
 		}
 		evidenceProjects = append(evidenceProjects, visualProject)
 	}
-	_ = baselineLabel
-	_ = baselineReason
 	return projects, evidenceProjects
 }
 
@@ -463,8 +462,7 @@ func projectCaptureOutcome(
 	detail *string,
 	expectedAvailable bool,
 	expectedCount int,
-	actual map[string]bool,
-	expectedKeys map[string]bool,
+	actual, expectedKeys map[string]bool,
 ) (string, *bool, string) {
 	reason := ""
 	if detail != nil {

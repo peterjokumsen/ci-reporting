@@ -16,6 +16,11 @@ import (
 	"github.com/peterjokumsen/ci-reporting/internal/visualdiff"
 )
 
+const (
+	expectedCoverageFlag = "expected-coverage"
+	repositoryFlagUsage  = "GitHub repository owner/name"
+)
+
 func main() {
 	if len(os.Args) < 2 {
 		usage()
@@ -60,7 +65,7 @@ func runBuild(args []string) {
 	appDir := fs.String("app-dir", "", "report viewer app dir")
 	output := fs.String("output", "dist/ci-report/report", "report output dir")
 	baselineLabel := fs.String("baseline-label", "", "baseline label")
-	expectedCoverage := fs.String("expected-coverage", "", "expected coverage scenarios JSON file")
+	expectedCoverage := fs.String(expectedCoverageFlag, "", "expected coverage scenarios JSON file")
 	metadataPath := fs.String("metadata", "", "report provenance metadata JSON file")
 	fs.Parse(args)
 	var expected []screenshotreport.ExpectedScenario
@@ -143,7 +148,7 @@ func runCompare(args []string) {
 	results := fs.String("results", "", "visual diff results JSON output path")
 	baselineLabel := fs.String("baseline-label", "", "baseline label")
 	baselineProjects := fs.String("baseline-projects", "", "comma-separated project/app identities with a compatible baseline")
-	expectedCoverage := fs.String("expected-coverage", "", "expected screenshot coverage JSON for incomplete-capture suppression")
+	expectedCoverage := fs.String(expectedCoverageFlag, "", "expected screenshot coverage JSON for incomplete-capture suppression")
 	fs.Parse(args)
 	var projects []string
 	if strings.TrimSpace(*baselineProjects) != "" {
@@ -196,7 +201,7 @@ func runBaseline(args []string) {
 	maxRuns := fs.Int("max-runs", 30, "max runs per workflow to inspect")
 	current := fs.String("current", "", "current screenshots dir used to scope compatible per-project baseline selection")
 	projectsFlag := fs.String("projects", "", "comma-separated project/app identities for compatible baseline selection")
-	expectedCoveragePath := fs.String("expected-coverage", "", "expected screenshot coverage JSON used to validate historical baseline completeness")
+	expectedCoveragePath := fs.String(expectedCoverageFlag, "", "expected screenshot coverage JSON used to validate historical baseline completeness")
 	output := fs.String("output", "", "write selection JSON to path")
 	fs.Parse(args)
 
@@ -280,7 +285,7 @@ func loadReportConfig(path string) *reporting.Config {
 
 func runCollect(args []string) {
 	fs := flag.NewFlagSet("collect", flag.ExitOnError)
-	repository := fs.String("repository", os.Getenv("GITHUB_REPOSITORY"), "GitHub repository owner/name")
+	repository := fs.String("repository", os.Getenv("GITHUB_REPOSITORY"), repositoryFlagUsage)
 	runID := fs.Int64("run-id", 0, "source workflow run id")
 	runAttempt := fs.Int("run-attempt", 0, "source workflow run attempt (defaults to latest attempt)")
 	outputDir := fs.String("output-dir", "evidence", "evidence output directory")
@@ -331,7 +336,7 @@ func runDashboard(args []string) {
 	output := fs.String("output", "dashboard.json", "dashboard.json output path")
 	configPath := fs.String("config", "", "reporting config JSON file")
 	extensionPath := fs.String("extension", "", "extra dashboard JSON object file")
-	repository := fs.String("repository", os.Getenv("GITHUB_REPOSITORY"), "GitHub repository owner/name")
+	repository := fs.String("repository", os.Getenv("GITHUB_REPOSITORY"), repositoryFlagUsage)
 	lane := fs.String("lane", "source", "reporting lane")
 	releaseTag := fs.String("release-tag", "", "verified release tag for released lane")
 	generatedAt := fs.String("generated-at", "", "RFC3339 generation timestamp (defaults to now)")
@@ -383,7 +388,7 @@ func runDashboard(args []string) {
 func runVisual(args []string) {
 	fs := flag.NewFlagSet("visual", flag.ExitOnError)
 	baselineSelection := fs.String("baseline-selection", "", "baseline selection JSON from ci-report baseline")
-	expectedCoverage := fs.String("expected-coverage", "", "expected coverage JSON")
+	expectedCoverage := fs.String(expectedCoverageFlag, "", "expected coverage JSON")
 	screenshots := fs.String("screenshots", "", "captured screenshot directory")
 	contextPath := fs.String("context", "", "workflow context JSON")
 	jobsPath := fs.String("jobs", "", "jobs evidence JSON")
