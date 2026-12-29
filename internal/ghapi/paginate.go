@@ -27,8 +27,7 @@ type Runner func(ctx context.Context, args ...string) ([]byte, error)
 func Paginate[T any](
 	ctx context.Context,
 	runner func(context.Context, ...string) ([]byte, error),
-	description string,
-	endpoint string,
+	description, endpoint string,
 	query url.Values,
 	maxPages int,
 	decode func([]byte) ([]T, int, error),
