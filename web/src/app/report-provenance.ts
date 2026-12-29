@@ -61,7 +61,7 @@ const COMPARISON_NOTICES: Partial<Record<ComparisonStatus, ReportNotice>> = {
   unavailable: {
     tone: 'warning',
     title: 'Comparison unavailable',
-    body: 'The baseline artifact was missing or expired, so screenshot differences were not compared.',
+    body: 'The baseline artifact was unavailable, so screenshot differences were not compared.',
   },
   failed: {
     tone: 'error',

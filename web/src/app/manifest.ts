@@ -22,6 +22,7 @@ export type CaptureScope = (typeof CAPTURE_SCOPES)[number];
 
 export interface ScreenshotRunProvenance {
   runId?: string | number;
+  attempt?: number;
   runUrl?: string;
   commit?: string;
   branch?: string;
@@ -47,6 +48,7 @@ export interface ScreenshotComparisonInfo {
 
 export interface ScreenshotBaseline {
   label: string;
+  reason?: string;
   run?: ScreenshotRunProvenance;
 }
 
@@ -436,6 +438,15 @@ function validateRunProvenance(
     errors,
   );
   if (runId !== undefined) result.runId = runId;
+  const attempt = readOptional(
+    value,
+    'attempt',
+    prefix,
+    isPositiveInteger,
+    'attempt must be a positive integer',
+    errors,
+  );
+  if (attempt !== undefined) result.attempt = attempt;
   const runUrl = readOptional(
     value,
     'runUrl',
@@ -591,6 +602,15 @@ function validateBaseline(value: unknown, errors: string[]): ScreenshotBaseline 
     return undefined;
   }
   const baseline: ScreenshotBaseline = { label: value['label'] };
+  const reason = readOptional(
+    value,
+    'reason',
+    'baseline',
+    isNonEmptyString,
+    'reason must be a non-empty string',
+    errors,
+  );
+  if (reason !== undefined) baseline.reason = reason;
   if (value['run'] !== undefined) {
     const run = validateRunProvenance('baseline.run', value['run'], errors);
     if (run) baseline.run = run;

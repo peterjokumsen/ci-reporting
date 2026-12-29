@@ -1,7 +1,10 @@
 package screenshotreport
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -18,26 +21,56 @@ type fakeDownload struct {
 	pngs         int
 	topLevelOnly bool
 	corrupt      bool
+	corruptData  bool
+	truncated    bool
 	err          error
 }
 
-func writeTinyPNG(path string) error {
+func encodeTinyPNG() ([]byte, error) {
 	img := image.NewNRGBA(image.Rect(0, 0, 1, 1))
 	img.SetNRGBA(0, 0, color.NRGBA{R: 255, G: 255, B: 255, A: 255})
-	file, err := os.Create(path)
+	var buffer bytes.Buffer
+	if err := png.Encode(&buffer, img); err != nil {
+		return nil, err
+	}
+	return buffer.Bytes(), nil
+}
+
+func writeTinyPNG(path string) error {
+	data, err := encodeTinyPNG()
 	if err != nil {
 		return err
 	}
-	if err := png.Encode(file, img); err != nil {
-		_ = file.Close()
-		return err
+	return os.WriteFile(path, data, 0o644)
+}
+
+func corruptPNGData() ([]byte, error) {
+	data, err := encodeTinyPNG()
+	if err != nil {
+		return nil, err
 	}
-	return file.Close()
+	if len(data) <= 42 {
+		return nil, errors.New("encoded PNG too small")
+	}
+	data[41] ^= 0xff
+	return data, nil
+}
+
+func truncatedPNGData() ([]byte, error) {
+	data, err := encodeTinyPNG()
+	if err != nil {
+		return nil, err
+	}
+	if len(data) <= 16 {
+		return nil, errors.New("encoded PNG too small")
+	}
+	return data[:len(data)-12], nil
 }
 
 type fakeGh struct {
 	runs       map[string]string
 	artifacts  map[string]string
+	attempts   map[string]string
 	downloads  map[string]fakeDownload
 	calls      []string
 	runnerFail map[string]error
@@ -64,48 +97,126 @@ func (fake *fakeGh) runner(ctx context.Context, args ...string) ([]byte, error) 
 		}
 		return []byte(body), nil
 	case args[0] == "api":
-		matches := regexp.MustCompile(`runs/([0-9]+)/artifacts`).FindStringSubmatch(args[1])
-		if len(matches) != 2 {
-			return nil, fmt.Errorf("unexpected api path %q", args[1])
-		}
-		body, ok := fake.artifacts[matches[1]]
-		if !ok {
-			return []byte(`{"artifacts":[]}`), nil
-		}
-		return []byte(body), nil
-	case len(args) >= 3 && args[0] == "run" && args[1] == "download":
-		runID := args[2]
-		dir := flagValue(args, "--dir")
-		download := fake.downloads[runID]
-		if download.err != nil {
-			return nil, download.err
-		}
-		for index := range download.pngs {
-			path := filepath.Join(dir, "consumer-dashboard", "desktop-chrome", fmt.Sprintf("state-%d.png", index))
-			if download.topLevelOnly {
-				path = filepath.Join(dir, fmt.Sprintf("state-%d.png", index))
-			}
-			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-				return nil, err
-			}
-			if download.corrupt {
-				if err := os.WriteFile(path, []byte("not-a-png"), 0o644); err != nil {
-					return nil, err
-				}
-				continue
-			}
-			if err := writeTinyPNG(path); err != nil {
-				return nil, err
-			}
-		}
-		return nil, nil
+		return fake.api(args[1])
 	default:
 		return nil, fmt.Errorf("unexpected gh args %v", args)
 	}
 }
 
+func (fake *fakeGh) api(rawPath string) ([]byte, error) {
+	endpoint := strings.SplitN(rawPath, "?", 2)[0]
+	if matches := regexp.MustCompile(`/actions/artifacts/([0-9]+)/zip$`).FindStringSubmatch(endpoint); len(matches) == 2 {
+		return fake.downloadZip(matches[1])
+	}
+	if matches := regexp.MustCompile(`runs/([0-9]+)/artifacts$`).FindStringSubmatch(endpoint); len(matches) == 2 {
+		body, ok := fake.artifacts[matches[1]]
+		if !ok {
+			return []byte(`{"artifacts":[]}`), nil
+		}
+		return []byte(body), nil
+	}
+	if matches := regexp.MustCompile(`runs/([0-9]+)/attempts/([0-9]+)$`).FindStringSubmatch(endpoint); len(matches) == 3 {
+		attempt := 0
+		if _, err := fmt.Sscanf(matches[2], "%d", &attempt); err != nil {
+			return nil, err
+		}
+		return fake.attemptMetadata(matches[1], attempt)
+	}
+	if matches := regexp.MustCompile(`runs/([0-9]+)$`).FindStringSubmatch(endpoint); len(matches) == 2 {
+		return fake.attemptMetadata(matches[1], 0)
+	}
+	return nil, fmt.Errorf("unexpected api path %q", rawPath)
+}
+
+func (fake *fakeGh) attemptMetadata(runID string, attempt int) ([]byte, error) {
+	key := runID
+	if attempt > 0 {
+		key = fmt.Sprintf("%s:%d", runID, attempt)
+	}
+	if body, ok := fake.attempts[key]; ok {
+		return []byte(body), nil
+	}
+	type listedRun struct {
+		DatabaseID int64  `json:"databaseId"`
+		Attempt    int    `json:"attempt"`
+		CreatedAt  string `json:"createdAt"`
+		HeadSha    string `json:"headSha"`
+		Conclusion string `json:"conclusion"`
+	}
+	for _, body := range fake.runs {
+		var listed []listedRun
+		if err := json.Unmarshal([]byte(body), &listed); err != nil {
+			continue
+		}
+		for _, run := range listed {
+			if fmt.Sprintf("%d", run.DatabaseID) != runID {
+				continue
+			}
+			latest := run.Attempt
+			if latest <= 0 {
+				latest = 1
+			}
+			if attempt > 0 && attempt != latest {
+				return nil, fmt.Errorf("unexpected attempt %d for run %s", attempt, runID)
+			}
+			return json.Marshal(map[string]any{
+				"id":             run.DatabaseID,
+				"run_attempt":    latest,
+				"head_sha":       run.HeadSha,
+				"run_started_at": run.CreatedAt,
+				"conclusion":     run.Conclusion,
+			})
+		}
+	}
+	return nil, fmt.Errorf("unexpected run metadata request %q", key)
+}
+
+func (fake *fakeGh) downloadZip(artifactID string) ([]byte, error) {
+	download, ok := fake.downloads[artifactID]
+	if !ok {
+		return nil, fmt.Errorf("unexpected artifact download %s", artifactID)
+	}
+	if download.err != nil {
+		return nil, download.err
+	}
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	for index := range download.pngs {
+		path := filepath.Join("consumer-dashboard", "desktop-chrome", fmt.Sprintf("state-%d.png", index))
+		if download.topLevelOnly {
+			path = fmt.Sprintf("state-%d.png", index)
+		}
+		var data []byte
+		var err error
+		switch {
+		case download.truncated:
+			data, err = truncatedPNGData()
+		case download.corruptData:
+			data, err = corruptPNGData()
+		case download.corrupt:
+			data = []byte("not-a-png")
+		default:
+			data, err = encodeTinyPNG()
+		}
+		if err != nil {
+			return nil, err
+		}
+		entry, err := writer.Create(filepath.ToSlash(path))
+		if err != nil {
+			return nil, err
+		}
+		if _, err := entry.Write(data); err != nil {
+			return nil, err
+		}
+	}
+	if err := writer.Close(); err != nil {
+		return nil, err
+	}
+	return buffer.Bytes(), nil
+}
+
 func flagValue(args []string, name string) string {
-	for index := 0; index < len(args)-1; index++ {
+	for index := range len(args) - 1 {
 		if args[index] == name {
 			return args[index+1]
 		}
@@ -138,11 +249,11 @@ func TestSelectBaselineChoosesLatestValidAcrossWorkflows(t *testing.T) {
 		},
 		artifacts: map[string]string{
 			"200": `{"artifacts":[{"id":1,"name":"web-screenshots","expired":true,"created_at":"2026-12-22T10:01:00Z","expires_at":"2026-03-22T10:00:00Z"}]}`,
-			"201": `{"artifacts":[{"id":2,"name":"web-screenshots","expired":false}]}`,
+			"201": `{"artifacts":[{"id":2,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T11:01:00Z"}]}`,
 			"100": `{"artifacts":[{"id":3,"name":"playwright-report-web"},{"id":4,"name":"web-screenshots","expired":false,"created_at":"2026-12-21T18:01:00Z","expires_at":"2027-03-21T18:00:00Z"}]}`,
 		},
 		downloads: map[string]fakeDownload{
-			"100": {pngs: 3},
+			"4": {pngs: 3},
 		},
 	}
 	selection, err := SelectBaseline(context.Background(), BaselineOptions{
@@ -188,8 +299,95 @@ func TestSelectBaselineChoosesLatestValidAcrossWorkflows(t *testing.T) {
 		!strings.Contains(joinedCalls, "api repos/org/repo/actions/runs/100/artifacts") {
 		t.Fatalf("expected newest successful runs to be inspected first: %s", joinedCalls)
 	}
+	if !strings.Contains(joinedCalls, "api repos/org/repo/actions/artifacts/4/zip") {
+		t.Fatalf("expected exact attempt artifact download by id: %s", joinedCalls)
+	}
 	if strings.Contains(joinedCalls, "runs/101/artifacts") {
 		t.Fatalf("should stop after selecting valid latest artifact: %s", joinedCalls)
+	}
+}
+
+func TestSelectBaselineScopesArtifactToRecordedAttempt(t *testing.T) {
+	fake := &fakeGh{
+		runs: map[string]string{
+			"nightly-e2e.yml": `[
+				{"databaseId":700,"attempt":2,"conclusion":"success","createdAt":"2026-12-22T09:00:00Z","headSha":"sha-700","url":"https://example.test/runs/700"}
+			]`,
+		},
+		attempts: map[string]string{
+			"700": `{"id":700,"run_attempt":2,"head_sha":"sha-700","run_started_at":"2026-12-22T10:00:00Z","conclusion":"success"}`,
+		},
+		artifacts: map[string]string{
+			"700": `{"artifacts":[
+				{"id":70,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T09:30:00Z"},
+				{"id":71,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T10:01:00Z"}
+			]}`,
+		},
+		downloads: map[string]fakeDownload{
+			"71": {pngs: 2},
+		},
+	}
+	selection, err := SelectBaseline(context.Background(), BaselineOptions{
+		Workflows:   []string{"nightly-e2e.yml"},
+		Destination: filepath.Join(t.TempDir(), "baseline"),
+		Repository:  "org/repo",
+		Runner:      fake.runner,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selection.Status != BaselineStatusAvailable || selection.Run == nil ||
+		selection.Run.RunID != int64(700) || selection.Run.Attempt != 2 || selection.PNGCount != 2 {
+		t.Fatalf("selection = %+v run = %+v", selection, selection.Run)
+	}
+	joinedCalls := strings.Join(fake.calls, "\n")
+	if !strings.Contains(joinedCalls, "api repos/org/repo/actions/artifacts/71/zip") {
+		t.Fatalf("expected latest attempt artifact download: %s", joinedCalls)
+	}
+	if strings.Contains(joinedCalls, "actions/artifacts/70/zip") {
+		t.Fatalf("older attempt artifact must not be downloaded: %s", joinedCalls)
+	}
+}
+
+func TestSelectBaselineFallsBackPastPartialRerunArtifact(t *testing.T) {
+	fake := &fakeGh{
+		runs: map[string]string{
+			"nightly-e2e.yml": `[
+				{"databaseId":800,"attempt":2,"conclusion":"success","createdAt":"2026-12-22T09:00:00Z","headSha":"rerun-sha","url":"https://example.test/runs/800"},
+				{"databaseId":799,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T08:00:00Z","headSha":"older-sha","url":"https://example.test/runs/799"}
+			]`,
+		},
+		attempts: map[string]string{
+			"800": `{"id":800,"run_attempt":2,"head_sha":"rerun-sha","run_started_at":"2026-12-22T10:00:00Z","conclusion":"success"}`,
+		},
+		artifacts: map[string]string{
+			"800": `{"artifacts":[{"id":80,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T09:30:00Z"}]}`,
+			"799": `{"artifacts":[{"id":79,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T08:30:00Z"}]}`,
+		},
+		downloads: map[string]fakeDownload{
+			"79": {pngs: 1},
+		},
+	}
+	selection, err := SelectBaseline(context.Background(), BaselineOptions{
+		Workflows:   []string{"nightly-e2e.yml"},
+		Destination: filepath.Join(t.TempDir(), "baseline"),
+		Repository:  "org/repo",
+		Runner:      fake.runner,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selection.Status != BaselineStatusAvailable || selection.Run == nil ||
+		selection.Run.RunID != int64(799) || selection.Run.Attempt != 1 ||
+		selection.Run.Commit != "older-sha" || selection.PNGCount != 1 {
+		t.Fatalf("selection = %+v run = %+v", selection, selection.Run)
+	}
+	joinedCalls := strings.Join(fake.calls, "\n")
+	if strings.Contains(joinedCalls, "actions/artifacts/80/zip") {
+		t.Fatalf("partial rerun artifact from attempt 1 must not be attributed to attempt 2: %s", joinedCalls)
+	}
+	if !strings.Contains(joinedCalls, "actions/artifacts/79/zip") {
+		t.Fatalf("expected older valid run artifact download: %s", joinedCalls)
 	}
 }
 
@@ -198,26 +396,28 @@ func TestSelectBaselineSkipsCurrentRunAndFallsBackPastBadArtifacts(t *testing.T)
 	fake := &fakeGh{
 		runs: map[string]string{
 			"nightly-e2e.yml": `[
-				{"databaseId":400,"conclusion":"success","createdAt":"2026-12-22T12:00:00Z","headSha":"current","url":"https://example.test/runs/400"},
-				{"databaseId":399,"conclusion":"success","createdAt":"2026-12-22T11:00:00Z","headSha":"empty","url":"https://example.test/runs/399"},
-				{"databaseId":398,"conclusion":"success","createdAt":"2026-12-22T10:00:00Z","headSha":"download-fail","url":"https://example.test/runs/398"},
-				{"databaseId":397,"conclusion":"success","createdAt":"2026-12-22T09:00:00Z","headSha":"corrupt","url":"https://example.test/runs/397"},
-				{"databaseId":396,"conclusion":"success","createdAt":"2026-12-22T08:00:00Z","headSha":"valid","url":"https://example.test/runs/396"}
+				{"databaseId":400,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T12:00:00Z","headSha":"current","url":"https://example.test/runs/400"},
+				{"databaseId":399,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T11:00:00Z","headSha":"empty","url":"https://example.test/runs/399"},
+				{"databaseId":398,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T10:00:00Z","headSha":"download-fail","url":"https://example.test/runs/398"},
+				{"databaseId":397,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T09:00:00Z","headSha":"truncated","url":"https://example.test/runs/397"},
+				{"databaseId":396,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T08:00:00Z","headSha":"corrupt","url":"https://example.test/runs/396"},
+				{"databaseId":395,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T07:00:00Z","headSha":"valid","url":"https://example.test/runs/395"}
 			]`,
 		},
 		artifacts: map[string]string{
-			"400": `{"artifacts":[{"id":1,"name":"web-screenshots","expired":false}]}`,
-			"399": `{"artifacts":[{"id":2,"name":"web-screenshots","expired":false}]}`,
-			"398": `{"artifacts":[{"id":3,"name":"web-screenshots","expired":false}]}`,
+			"400": `{"artifacts":[{"id":1,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T12:01:00Z"}]}`,
+			"399": `{"artifacts":[{"id":2,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T11:01:00Z"}]}`,
+			"398": `{"artifacts":[{"id":3,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T10:01:00Z"}]}`,
 			"397": `{"artifacts":[{"id":4,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T09:01:00Z"}]}`,
-			"396": `{"artifacts":[{"id":5,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T08:01:00Z"}]}`,
+			"396": `{"artifacts":[{"id":6,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T08:01:00Z"}]}`,
+			"395": `{"artifacts":[{"id":5,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T07:01:00Z"}]}`,
 		},
 		downloads: map[string]fakeDownload{
-			"400": {pngs: 0},
-			"399": {pngs: 2, topLevelOnly: true},
-			"398": {err: errors.New("download failed")},
-			"397": {pngs: 1, corrupt: true},
-			"396": {pngs: 1},
+			"2": {pngs: 2, topLevelOnly: true},
+			"3": {err: errors.New("download failed")},
+			"4": {pngs: 1, truncated: true},
+			"6": {pngs: 1, corruptData: true},
+			"5": {pngs: 1},
 		},
 	}
 	selection, err := SelectBaseline(context.Background(), BaselineOptions{
@@ -257,10 +457,10 @@ func TestSelectBaselineDistinguishesFirstRunMissingAndUnavailable(t *testing.T) 
 			name: "successful run without screenshot artifact is unavailable",
 			fake: &fakeGh{
 				runs: map[string]string{
-					"nightly-e2e.yml": `[{"databaseId":10,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"a","url":"https://example.test/10"}]`,
+					"nightly-e2e.yml": `[{"databaseId":10,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"a","url":"https://example.test/10"}]`,
 				},
 				artifacts: map[string]string{
-					"10": `{"artifacts":[{"id":1,"name":"playwright-report-web","expired":false}]}`,
+					"10": `{"artifacts":[{"id":1,"name":"playwright-report-web","expired":false,"created_at":"2026-12-22T03:01:00Z"}]}`,
 				},
 			},
 			wantStatus: BaselineStatusUnavailable,
@@ -271,10 +471,10 @@ func TestSelectBaselineDistinguishesFirstRunMissingAndUnavailable(t *testing.T) 
 			name: "expired screenshot artifact is unavailable",
 			fake: &fakeGh{
 				runs: map[string]string{
-					"nightly-e2e.yml": `[{"databaseId":11,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"b","url":"https://example.test/11"}]`,
+					"nightly-e2e.yml": `[{"databaseId":11,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"b","url":"https://example.test/11"}]`,
 				},
 				artifacts: map[string]string{
-					"11": `{"artifacts":[{"id":2,"name":"web-screenshots","expired":true}]}`,
+					"11": `{"artifacts":[{"id":2,"name":"web-screenshots","expired":true,"created_at":"2026-12-22T03:01:00Z"}]}`,
 				},
 			},
 			wantStatus: BaselineStatusUnavailable,
@@ -285,46 +485,95 @@ func TestSelectBaselineDistinguishesFirstRunMissingAndUnavailable(t *testing.T) 
 			name: "corrupt screenshot artifact is unavailable",
 			fake: &fakeGh{
 				runs: map[string]string{
-					"nightly-e2e.yml": `[{"databaseId":14,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"e","url":"https://example.test/14"}]`,
+					"nightly-e2e.yml": `[{"databaseId":14,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"e","url":"https://example.test/14"}]`,
 				},
 				artifacts: map[string]string{
-					"14": `{"artifacts":[{"id":5,"name":"web-screenshots","expired":false}]}`,
+					"14": `{"artifacts":[{"id":5,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T03:01:00Z"}]}`,
 				},
-				downloads: map[string]fakeDownload{"14": {pngs: 1, corrupt: true}},
+				downloads: map[string]fakeDownload{"5": {pngs: 1, corruptData: true}},
 			},
 			wantStatus: BaselineStatusUnavailable,
 			wantReason: BaselineReasonIncompatible,
-			wantLabel:  baselineUnavailableLabel,
+			wantLabel:  baselineIncompatibleLabel,
+		},
+		{
+			name: "truncated screenshot artifact is unavailable",
+			fake: &fakeGh{
+				runs: map[string]string{
+					"nightly-e2e.yml": `[{"databaseId":15,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"f","url":"https://example.test/15"}]`,
+				},
+				artifacts: map[string]string{
+					"15": `{"artifacts":[{"id":6,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T03:01:00Z"}]}`,
+				},
+				downloads: map[string]fakeDownload{"6": {pngs: 1, truncated: true}},
+			},
+			wantStatus: BaselineStatusUnavailable,
+			wantReason: BaselineReasonIncompatible,
+			wantLabel:  baselineIncompatibleLabel,
+		},
+		{
+			name: "artifact from previous attempt is incompatible",
+			fake: &fakeGh{
+				runs: map[string]string{
+					"nightly-e2e.yml": `[{"databaseId":16,"attempt":2,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"g","url":"https://example.test/16"}]`,
+				},
+				attempts: map[string]string{
+					"16": `{"id":16,"run_attempt":2,"head_sha":"g","run_started_at":"2026-12-22T04:00:00Z","conclusion":"success"}`,
+				},
+				artifacts: map[string]string{
+					"16": `{"artifacts":[{"id":7,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T03:30:00Z"}]}`,
+				},
+			},
+			wantStatus: BaselineStatusUnavailable,
+			wantReason: BaselineReasonIncompatible,
+			wantLabel:  baselineIncompatibleLabel,
+		},
+		{
+			name: "ambiguous duplicate artifacts are incompatible",
+			fake: &fakeGh{
+				runs: map[string]string{
+					"nightly-e2e.yml": `[{"databaseId":17,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"h","url":"https://example.test/17"}]`,
+				},
+				artifacts: map[string]string{
+					"17": `{"artifacts":[
+						{"id":8,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T03:01:00Z"},
+						{"id":9,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T03:02:00Z"}
+					]}`,
+				},
+			},
+			wantStatus: BaselineStatusUnavailable,
+			wantReason: BaselineReasonIncompatible,
+			wantLabel:  baselineIncompatibleLabel,
 		},
 		{
 			name: "download failure is unavailable",
 			fake: &fakeGh{
 				runs: map[string]string{
-					"nightly-e2e.yml": `[{"databaseId":12,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"c","url":"https://example.test/12"}]`,
+					"nightly-e2e.yml": `[{"databaseId":12,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"c","url":"https://example.test/12"}]`,
 				},
 				artifacts: map[string]string{
-					"12": `{"artifacts":[{"id":3,"name":"web-screenshots","expired":false}]}`,
+					"12": `{"artifacts":[{"id":3,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T03:01:00Z"}]}`,
 				},
-				downloads: map[string]fakeDownload{"12": {err: errors.New("network")}},
+				downloads: map[string]fakeDownload{"3": {err: errors.New("network")}},
 			},
 			wantStatus: BaselineStatusUnavailable,
 			wantReason: BaselineReasonDownloadFailed,
-			wantLabel:  baselineUnavailableLabel,
+			wantLabel:  baselineDownloadFailedLabel,
 		},
 		{
 			name: "artifact without valid screenshot paths is unavailable",
 			fake: &fakeGh{
 				runs: map[string]string{
-					"nightly-e2e.yml": `[{"databaseId":13,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"d","url":"https://example.test/13"}]`,
+					"nightly-e2e.yml": `[{"databaseId":13,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"d","url":"https://example.test/13"}]`,
 				},
 				artifacts: map[string]string{
-					"13": `{"artifacts":[{"id":4,"name":"web-screenshots","expired":false}]}`,
+					"13": `{"artifacts":[{"id":4,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T03:01:00Z"}]}`,
 				},
-				downloads: map[string]fakeDownload{"13": {pngs: 1, topLevelOnly: true}},
+				downloads: map[string]fakeDownload{"4": {pngs: 1, topLevelOnly: true}},
 			},
 			wantStatus: BaselineStatusUnavailable,
 			wantReason: BaselineReasonEmpty,
-			wantLabel:  baselineUnavailableLabel,
+			wantLabel:  baselineEmptyLabel,
 		},
 		{
 			name: "query failure is unavailable",
@@ -357,6 +606,10 @@ func TestSelectBaselineDistinguishesFirstRunMissingAndUnavailable(t *testing.T) 
 			}
 			if selection.PNGCount != test.wantPNG {
 				t.Fatalf("png count = %d, want %d", selection.PNGCount, test.wantPNG)
+			}
+			if test.wantReason == BaselineReasonIncompatible &&
+				strings.Contains(selection.Label, "missing or expired") {
+				t.Fatalf("incompatible label must not claim missing or expired: %q", selection.Label)
 			}
 		})
 	}
@@ -403,10 +656,10 @@ func TestSelectBaselineIgnoresFailedRunsAndValidatesOptions(t *testing.T) {
 func TestSelectBaselineIgnoresMainCiRunsWithoutScreenshotArtifacts(t *testing.T) {
 	fake := &fakeGh{
 		runs: map[string]string{
-			"ci.yml": `[{"databaseId":500,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"main-sha","url":"https://example.test/500"}]`,
+			"ci.yml": `[{"databaseId":500,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"main-sha","url":"https://example.test/500"}]`,
 		},
 		artifacts: map[string]string{
-			"500": `{"artifacts":[{"id":1,"name":"playwright-report-web","expired":false}]}`,
+			"500": `{"artifacts":[{"id":1,"name":"playwright-report-web","expired":false,"created_at":"2026-12-22T03:01:00Z"}]}`,
 		},
 	}
 	selection, err := SelectBaseline(context.Background(), BaselineOptions{
@@ -454,7 +707,7 @@ func TestWriteBaselineSelection(t *testing.T) {
 		Status: BaselineStatusAvailable,
 		Label:  "nightly-e2e.yml run #10",
 		Reason: BaselineReasonAvailable,
-		Run:    &RunProvenance{RunID: 10, Commit: "abc1234"},
+		Run:    &RunProvenance{RunID: 10, Attempt: 2, Commit: "abc1234"},
 	}
 	if err := WriteBaselineSelection(path, selection); err != nil {
 		t.Fatal(err)
@@ -464,12 +717,13 @@ func TestWriteBaselineSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(data)
-	for _, want := range []string{`"status": "available"`, `"runId": 10`, `"commit": "abc1234"`} {
+	for _, want := range []string{`"status": "available"`, `"runId": 10`, `"attempt": 2`, `"commit": "abc1234"`} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("baseline JSON missing %q: %s", want, text)
 		}
 	}
 }
+
 func TestCountValidScreenshotsRejectsCorruptAndNonRegularArtifacts(t *testing.T) {
 	root := t.TempDir()
 	valid := filepath.Join(root, "app", "desktop", "home.png")
@@ -495,12 +749,48 @@ func TestCountValidScreenshotsRejectsCorruptAndNonRegularArtifacts(t *testing.T)
 		t.Fatal(err)
 	}
 
-	corrupt := filepath.Join(root, "app", "desktop", "corrupt.png")
-	if err := os.WriteFile(corrupt, []byte("not-a-png"), 0o644); err != nil {
+	corruptHeader := filepath.Join(root, "app", "desktop", "corrupt.png")
+	if err := os.WriteFile(corruptHeader, []byte("not-a-png"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := countValidScreenshots(root); err == nil || !strings.Contains(err.Error(), "not a valid PNG") {
-		t.Fatalf("expected corrupt PNG error, got %v", err)
+		t.Fatalf("expected invalid header error, got %v", err)
+	}
+	if err := os.Remove(corruptHeader); err != nil {
+		t.Fatal(err)
+	}
+
+	corruptBody, err := corruptPNGData()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := png.DecodeConfig(bytes.NewReader(corruptBody)); err != nil {
+		t.Fatalf("fixture must have a valid PNG header: %v", err)
+	}
+	corruptValidHeader := filepath.Join(root, "app", "desktop", "corrupt-body.png")
+	if err := os.WriteFile(corruptValidHeader, corruptBody, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := countValidScreenshots(root); err == nil || !strings.Contains(err.Error(), "not a valid PNG") {
+		t.Fatalf("expected corrupt PNG body error, got %v", err)
+	}
+	if err := os.Remove(corruptValidHeader); err != nil {
+		t.Fatal(err)
+	}
+
+	truncatedBody, err := truncatedPNGData()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := png.DecodeConfig(bytes.NewReader(truncatedBody)); err != nil {
+		t.Fatalf("truncated fixture must have a valid PNG header: %v", err)
+	}
+	truncated := filepath.Join(root, "app", "desktop", "truncated.png")
+	if err := os.WriteFile(truncated, truncatedBody, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := countValidScreenshots(root); err == nil || !strings.Contains(err.Error(), "not a valid PNG") {
+		t.Fatalf("expected truncated PNG error, got %v", err)
 	}
 }
 
@@ -537,7 +827,7 @@ func TestSelectBaselineEstablishesFirstCaptureForNextRun(t *testing.T) {
 			"500": `{"artifacts":[{"id":10,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T03:01:00Z"}]}`,
 		},
 		downloads: map[string]fakeDownload{
-			"500": {pngs: 1},
+			"10": {pngs: 1},
 		},
 	}
 	second, err := SelectBaseline(context.Background(), BaselineOptions{
@@ -563,14 +853,14 @@ func TestSelectBaselineRetainsLegacyWorkflowFallback(t *testing.T) {
 		runs: map[string]string{
 			"nightly-e2e.yml": `[]`,
 			"nightly-web-screenshots.yml": `[
-				{"databaseId":320,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"legacy-sha","url":"https://example.test/runs/320"}
+				{"databaseId":320,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"legacy-sha","url":"https://example.test/runs/320"}
 			]`,
 		},
 		artifacts: map[string]string{
 			"320": `{"artifacts":[{"id":1,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T03:01:00Z"}]}`,
 		},
 		downloads: map[string]fakeDownload{
-			"320": {pngs: 2},
+			"1": {pngs: 2},
 		},
 	}
 	selection, err := SelectBaseline(context.Background(), BaselineOptions{

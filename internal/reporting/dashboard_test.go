@@ -531,6 +531,52 @@ func TestGenerateDashboardVisualEvidenceVariants(t *testing.T) {
 			},
 		},
 		{
+			name: "incompatible manifest baseline reason is preserved",
+			manifest: map[string]any{
+				"schemaVersion": 1, "generatedAt": "2026-12-28T10:03:00Z",
+				"baseline":   map[string]any{"label": "unavailable (baseline artifact incompatible)", "reason": "artifact-incompatible"},
+				"capture":    map[string]any{"status": "succeeded", "scope": "full", "complete": true},
+				"comparison": map[string]any{"status": "unavailable", "complete": false},
+				"summary":    map[string]any{"changed": 0, "new": 1, "removed": 0, "unchanged": 0, "total": 1},
+				"entries":    []any{},
+			},
+			check: func(t *testing.T, visual Visual) {
+				if visual.Baseline.Status != "unavailable" || visual.Baseline.Reason == nil ||
+					*visual.Baseline.Reason != "artifact-incompatible" ||
+					!strings.Contains(visual.Baseline.Label, "incompatible") {
+					t.Fatalf("baseline = %+v", visual.Baseline)
+				}
+			},
+		},
+		{
+			name: "incompatible visual evidence reason is preserved",
+			evidence: &VisualEvidence{
+				Status: "unavailable", Scope: "full", Reason: stringPtr("artifact-incompatible"),
+				Baseline: VisualBaseline{
+					Status: "unavailable", Label: "unavailable (baseline artifact incompatible)",
+					Reason: stringPtr("artifact-incompatible"),
+				},
+				Capture:    VisualCapture{Status: "succeeded", Scope: "full", Complete: boolPtr(true)},
+				Comparison: VisualComparison{Status: "unavailable", Complete: boolPtr(false), Comparable: boolPtr(false), Reason: stringPtr("artifact-incompatible")},
+			},
+			manifest: map[string]any{
+				"schemaVersion": 1, "generatedAt": "2026-12-28T10:03:00Z",
+				"baseline": map[string]any{"label": "unavailable (baseline artifact incompatible)", "reason": "artifact-incompatible"},
+				"capture":  map[string]any{"status": "succeeded", "scope": "full", "complete": true},
+				"summary":  map[string]any{"changed": 0, "new": 1, "removed": 0, "unchanged": 0, "total": 1},
+				"entries":  []any{},
+			},
+			check: func(t *testing.T, visual Visual) {
+				if visual.Baseline.Status != "unavailable" || visual.Baseline.Reason == nil ||
+					*visual.Baseline.Reason != "artifact-incompatible" {
+					t.Fatalf("baseline = %+v", visual.Baseline)
+				}
+				if visual.Comparison.Reason == nil || *visual.Comparison.Reason != "artifact-incompatible" {
+					t.Fatalf("comparison = %+v", visual.Comparison)
+				}
+			},
+		},
+		{
 			name: "explicit visual evidence overrides manifest",
 			evidence: &VisualEvidence{
 				Status: "partial", Scope: "full", Reason: stringPtr("partial capture"),

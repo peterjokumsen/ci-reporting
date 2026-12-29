@@ -36,8 +36,9 @@ const (
 
 // Baseline describes the comparison baseline used for a manifest.
 type Baseline struct {
-	Label string         `json:"label"`
-	Run   *RunProvenance `json:"run,omitempty"`
+	Label  string         `json:"label"`
+	Reason string         `json:"reason,omitempty"`
+	Run    *RunProvenance `json:"run,omitempty"`
 }
 
 // RunProvenance records verified source-run identifiers when available.

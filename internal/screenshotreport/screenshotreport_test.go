@@ -636,14 +636,15 @@ func TestBuildWebReportConsumesProvenanceMetadata(t *testing.T) {
 		Theme:    "light",
 	}}
 	cases := []struct {
-		name           string
-		files          map[string]bool
-		metadata       *ReportMetadata
-		wantBaseline   string
-		wantCapture    string
-		wantComplete   bool
-		wantComparison string
-		wantCompareAll bool
+		name               string
+		files              map[string]bool
+		metadata           *ReportMetadata
+		wantBaseline       string
+		wantBaselineReason string
+		wantCapture        string
+		wantComplete       bool
+		wantComparison     string
+		wantCompareAll     bool
 	}{
 		{
 			name:  "valid baseline with current and previous run provenance",
@@ -729,6 +730,24 @@ func TestBuildWebReportConsumesProvenanceMetadata(t *testing.T) {
 			wantComplete:   false,
 			wantComparison: "unavailable",
 		},
+		{
+			name:  "incompatible baseline reason propagates to manifest",
+			files: map[string]bool{},
+			metadata: &ReportMetadata{
+				Baseline: &Baseline{
+					Label:  baselineIncompatibleLabel,
+					Reason: BaselineReasonIncompatible,
+				},
+				Capture:    &CaptureInfo{Status: "failed", Scope: "full"},
+				Comparison: &ComparisonInfo{Status: "unavailable", Complete: boolPointer(false)},
+				Current:    &RunProvenance{RunID: 101, Status: "failed", Scope: "full"},
+			},
+			wantBaseline:       baselineIncompatibleLabel,
+			wantBaselineReason: BaselineReasonIncompatible,
+			wantCapture:        "failed",
+			wantComplete:       false,
+			wantComparison:     "unavailable",
+		},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -753,7 +772,8 @@ func TestBuildWebReportConsumesProvenanceMetadata(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if manifest.Baseline == nil || manifest.Baseline.Label != test.wantBaseline {
+			if manifest.Baseline == nil || manifest.Baseline.Label != test.wantBaseline ||
+				manifest.Baseline.Reason != test.wantBaselineReason {
 				t.Fatalf("baseline = %+v", manifest.Baseline)
 			}
 			if manifest.Capture == nil || manifest.Capture.Status != test.wantCapture ||
@@ -780,6 +800,9 @@ func TestBuildWebReportConsumesProvenanceMetadata(t *testing.T) {
 			text := string(raw)
 			if !strings.Contains(text, `"capture"`) || !strings.Contains(text, `"comparison"`) {
 				t.Fatalf("metadata missing from manifest: %s", text)
+			}
+			if test.wantBaselineReason != "" && !strings.Contains(text, `"reason": "`+test.wantBaselineReason+`"`) {
+				t.Fatalf("baseline reason missing from manifest: %s", text)
 			}
 		})
 	}

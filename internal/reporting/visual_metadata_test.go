@@ -184,6 +184,14 @@ func TestGenerateVisualMetadataBaselineStates(t *testing.T) {
 			wantVisual: "unavailable", wantReason: "artifact-expired",
 		},
 		{
+			name: "incompatible baseline",
+			selection: map[string]any{
+				"status": "unavailable", "label": "unavailable (baseline artifact incompatible)", "reason": "artifact-incompatible",
+			},
+			compareResult: "success", wantBaseline: "unavailable", wantComparison: "unavailable",
+			wantVisual: "unavailable", wantReason: "artifact-incompatible",
+		},
+		{
 			name: "empty status",
 			selection: map[string]any{
 				"status": "", "label": "", "reason": "",
@@ -210,8 +218,20 @@ func TestGenerateVisualMetadataBaselineStates(t *testing.T) {
 			if evidence.Comparison.Comparable == nil || *evidence.Comparison.Comparable {
 				t.Fatalf("baseline problems must not be comparable: %+v", evidence.Comparison)
 			}
-			if metadata.Comparison.Status != testCase.wantComparison || metadata.Baseline.Label == "" {
+			wantLabel, _ := testCase.selection["label"].(string)
+			if metadata.Comparison.Status != testCase.wantComparison || metadata.Baseline.Label == "" ||
+				(wantLabel != "" && metadata.Baseline.Label != wantLabel) ||
+				metadata.Baseline.Reason != testCase.wantReason {
 				t.Fatalf("metadata = %+v %+v", metadata.Baseline, metadata.Comparison)
+			}
+			if testCase.wantReason == "artifact-incompatible" {
+				if evidence.Baseline.Reason == nil || *evidence.Baseline.Reason != "artifact-incompatible" ||
+					evidence.Comparison.Reason == nil || *evidence.Comparison.Reason != "artifact-incompatible" {
+					t.Fatalf("incompatible reason did not propagate: baseline=%+v comparison=%+v", evidence.Baseline, evidence.Comparison)
+				}
+				if strings.Contains(evidence.Baseline.Label, "missing or expired") {
+					t.Fatalf("incompatible label is inaccurate: %q", evidence.Baseline.Label)
+				}
 			}
 		})
 	}

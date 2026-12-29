@@ -130,11 +130,17 @@ GitHub Actions.
 Missing required flags exit `2`; GitHub API/artifact validation errors exit `1`.
 Every `gh run list` query is scoped with `--repo` from `--repository`, so baseline
 selection works without a Git checkout. Selected provenance records the run ID,
-head commit SHA, run attempt, branch and capture timestamp. Selection statuses
+head commit SHA, run attempt, branch and capture timestamp. Artifacts are
+attributed to the selected run attempt from attempt metadata time windows and
+downloaded by exact artifact ID; partial reruns that do not upload an artifact
+for the recorded attempt and ambiguous duplicate or unattributable artifacts are
+treated as incompatible and skipped. Screenshot PNGs are fully decoded, so
+truncated, corrupt or non-regular files mark the artifact incompatible and
+selection falls back to the next older successful run. Selection statuses
 include available, awaiting baseline, and unavailable reasons (missing, expired,
-incompatible, download failed, empty, or query failed). Corrupt PNGs or
-non-regular files mark an artifact incompatible and selection falls back to the
-next older successful run. A first run with no prior trusted baseline returns
+incompatible, download failed, empty, or query failed) with distinct labels;
+the reason propagates into manifest metadata and dashboard visual provenance.
+A first run with no prior trusted baseline returns
 `awaiting-baseline`/`no-prior-baseline`; if `gh` cannot query runs because
 `GH_TOKEN`/`GITHUB_TOKEN` is missing or lacks access, the selector returns
 `unavailable` with reason `baseline-query-failed` instead of treating the

@@ -81,10 +81,15 @@ func GenerateVisualMetadata(opts VisualOptions) (VisualEvidence, screenshotrepor
 			Reason:     comparisonReason,
 		},
 	}
+	baselineManifestReason := ""
+	if baseline.Status != screenshotreport.BaselineStatusAvailable {
+		baselineManifestReason = baselineReason
+	}
 	metadata = screenshotreport.ReportMetadata{
 		Baseline: &screenshotreport.Baseline{
-			Label: baselineLabel,
-			Run:   baseline.Run,
+			Label:  baselineLabel,
+			Reason: baselineManifestReason,
+			Run:    baseline.Run,
 		},
 		Current:    convertCurrentContext(context, captureStatus),
 		Capture:    &screenshotreport.CaptureInfo{Status: captureStatus, Scope: "full", Complete: captureComplete},

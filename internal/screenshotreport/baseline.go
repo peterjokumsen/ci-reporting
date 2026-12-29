@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/peterjokumsen/ci-reporting/internal/artifactzip"
 )
 
 const (
@@ -29,6 +31,9 @@ const (
 	BaselineReasonQueryFailed    = "baseline-query-failed"
 	baselineAwaitingLabel        = "none (first run - no baseline yet)"
 	baselineUnavailableLabel     = "unavailable (baseline artifact missing or expired)"
+	baselineIncompatibleLabel    = "unavailable (baseline artifact incompatible)"
+	baselineDownloadFailedLabel  = "unavailable (baseline artifact download failed)"
+	baselineEmptyLabel           = "unavailable (baseline artifact empty)"
 	baselineQueryFailedLabel     = "unavailable (baseline selection failed)"
 )
 
@@ -89,6 +94,19 @@ type ghArtifact struct {
 
 type ghArtifactResponse struct {
 	Artifacts []ghArtifact `json:"artifacts"`
+}
+
+type ghRunAttempt struct {
+	ID           int64  `json:"id"`
+	RunAttempt   int    `json:"run_attempt"`
+	HeadSha      string `json:"head_sha"`
+	RunStartedAt string `json:"run_started_at"`
+	Conclusion   string `json:"conclusion"`
+}
+
+type attemptWindow struct {
+	start time.Time
+	end   *time.Time
 }
 
 type baselineOutcomes struct {
@@ -194,30 +212,25 @@ func tryBaselineRun(
 	if run.DatabaseID == opts.ExcludeRunID {
 		return nil, baselineOutcomeSkipped, nil
 	}
+	window, attempt, outcome := resolveBaselineAttemptWindow(ctx, opts, run)
+	if outcome != "" {
+		return nil, outcome, nil
+	}
+	run.Attempt = attempt
 	artifacts, err := listRunArtifacts(ctx, opts, run.DatabaseID)
 	if err != nil {
 		return nil, baselineOutcomeQueryFailed, nil
 	}
-	artifact, found := findArtifact(artifacts, opts.ArtifactName)
-	if !found {
-		// Main CI runs do not upload screenshot artifacts. Ignore those
-		// non-producer runs so first-run detection only reflects actual
-		// screenshot workflows, while still selecting a main run that does
-		// carry the artifact.
-		if run.workflow == "ci.yml" {
-			return nil, baselineOutcomeSkipped, nil
-		}
-		return nil, baselineOutcomeMissing, nil
-	}
-	if artifact.Expired {
-		return nil, baselineOutcomeExpired, nil
+	artifact, outcome := selectBaselineArtifact(artifacts, opts.ArtifactName, window, run.workflow)
+	if outcome != "" {
+		return nil, outcome, nil
 	}
 	tempDir, err := os.MkdirTemp("", "ci-report-baseline-*")
 	if err != nil {
 		return nil, "", err
 	}
 	defer removeAll(tempDir)
-	if err := downloadArtifact(ctx, opts, run.DatabaseID, tempDir); err != nil {
+	if err := downloadArtifact(ctx, opts, artifact.ID, tempDir); err != nil {
 		return nil, baselineOutcomeDownloadFailed, nil
 	}
 	pngCount, err := countValidScreenshots(tempDir)
@@ -232,6 +245,119 @@ func tryBaselineRun(
 	}
 	selection := buildBaselineSelection(opts, run, artifact, pngCount, destination)
 	return &selection, baselineOutcomeSelected, nil
+}
+
+func resolveBaselineAttemptWindow(ctx context.Context, opts BaselineOptions, run ghRun) (attemptWindow, int, string) {
+	latest, ok := fetchRunAttempt(ctx, opts, run.DatabaseID, 0)
+	if !ok || latest.ID != run.DatabaseID || latest.RunAttempt < 1 {
+		return attemptWindow{}, 0, baselineOutcomeQueryFailed
+	}
+	attempt := run.Attempt
+	if attempt <= 0 {
+		attempt = latest.RunAttempt
+	}
+	if attempt > latest.RunAttempt {
+		return attemptWindow{}, 0, baselineOutcomeIncompatible
+	}
+	target := latest
+	if attempt != latest.RunAttempt {
+		target, ok = fetchRunAttempt(ctx, opts, run.DatabaseID, attempt)
+		if !ok {
+			return attemptWindow{}, 0, baselineOutcomeQueryFailed
+		}
+	}
+	if target.ID != run.DatabaseID || target.RunAttempt != attempt {
+		return attemptWindow{}, 0, baselineOutcomeIncompatible
+	}
+	if run.HeadSha != "" && target.HeadSha != "" && !strings.EqualFold(run.HeadSha, target.HeadSha) {
+		return attemptWindow{}, 0, baselineOutcomeIncompatible
+	}
+	start, err := time.Parse(time.RFC3339, target.RunStartedAt)
+	if err != nil {
+		return attemptWindow{}, 0, baselineOutcomeQueryFailed
+	}
+	window := attemptWindow{start: start}
+	if attempt < latest.RunAttempt {
+		next, ok := fetchRunAttempt(ctx, opts, run.DatabaseID, attempt+1)
+		if !ok {
+			return attemptWindow{}, 0, baselineOutcomeQueryFailed
+		}
+		if next.ID != run.DatabaseID || next.RunAttempt != attempt+1 {
+			return attemptWindow{}, 0, baselineOutcomeIncompatible
+		}
+		nextStart, err := time.Parse(time.RFC3339, next.RunStartedAt)
+		if err != nil || nextStart.Before(start) {
+			return attemptWindow{}, 0, baselineOutcomeQueryFailed
+		}
+		window.end = &nextStart
+	}
+	return window, attempt, ""
+}
+
+func fetchRunAttempt(ctx context.Context, opts BaselineOptions, runID int64, attempt int) (ghRunAttempt, bool) {
+	path := fmt.Sprintf("repos/%s/actions/runs/%d", opts.Repository, runID)
+	if attempt > 0 {
+		path = fmt.Sprintf("%s/attempts/%d", path, attempt)
+	}
+	output, err := opts.Runner(ctx, "api", path)
+	if err != nil {
+		return ghRunAttempt{}, false
+	}
+	var metadata ghRunAttempt
+	if err := json.Unmarshal(output, &metadata); err != nil {
+		return ghRunAttempt{}, false
+	}
+	return metadata, true
+}
+
+func selectBaselineArtifact(artifacts []ghArtifact, name string, window attemptWindow, workflow string) (ghArtifact, string) {
+	var matches []ghArtifact
+	sawExpired := false
+	sawNamed := false
+	sawUnattributable := false
+	for _, artifact := range artifacts {
+		if artifact.Name != name {
+			continue
+		}
+		sawNamed = true
+		if artifact.ID <= 0 || artifact.CreatedAt == "" {
+			sawUnattributable = true
+			continue
+		}
+		created, err := time.Parse(time.RFC3339, artifact.CreatedAt)
+		if err != nil {
+			sawUnattributable = true
+			continue
+		}
+		if created.Before(window.start) || (window.end != nil && !created.Before(*window.end)) {
+			continue
+		}
+		if artifact.Expired {
+			sawExpired = true
+			continue
+		}
+		matches = append(matches, artifact)
+	}
+	if sawUnattributable || len(matches) > 1 {
+		return ghArtifact{}, baselineOutcomeIncompatible
+	}
+	if len(matches) == 1 {
+		return matches[0], ""
+	}
+	if sawExpired {
+		return ghArtifact{}, baselineOutcomeExpired
+	}
+	if sawNamed {
+		return ghArtifact{}, baselineOutcomeIncompatible
+	}
+	// Main CI runs do not upload screenshot artifacts. Ignore those
+	// non-producer runs so first-run detection only reflects actual
+	// screenshot workflows, while still selecting a main run that does
+	// carry the artifact.
+	if workflow == "ci.yml" {
+		return ghArtifact{}, baselineOutcomeSkipped
+	}
+	return ghArtifact{}, baselineOutcomeMissing
 }
 
 func buildBaselineSelection(
@@ -309,11 +435,11 @@ func (outcomes baselineOutcomes) unavailableReason() (string, string) {
 	case outcomes.missing:
 		return BaselineReasonMissing, baselineUnavailableLabel
 	case outcomes.incompatible:
-		return BaselineReasonIncompatible, baselineUnavailableLabel
+		return BaselineReasonIncompatible, baselineIncompatibleLabel
 	case outcomes.downloadFailed:
-		return BaselineReasonDownloadFailed, baselineUnavailableLabel
+		return BaselineReasonDownloadFailed, baselineDownloadFailedLabel
 	case outcomes.empty:
-		return BaselineReasonEmpty, baselineUnavailableLabel
+		return BaselineReasonEmpty, baselineEmptyLabel
 	case outcomes.queryFailed:
 		return BaselineReasonQueryFailed, baselineQueryFailedLabel
 	default:
@@ -401,24 +527,8 @@ func listRunArtifacts(ctx context.Context, opts BaselineOptions, runID int64) ([
 	return response.Artifacts, nil
 }
 
-func findArtifact(artifacts []ghArtifact, name string) (ghArtifact, bool) {
-	for _, artifact := range artifacts {
-		if artifact.Name == name {
-			return artifact, true
-		}
-	}
-	return ghArtifact{}, false
-}
-
-func downloadArtifact(ctx context.Context, opts BaselineOptions, runID int64, destination string) error {
-	_, err := opts.Runner(
-		ctx,
-		"run", "download", fmt.Sprintf("%d", runID),
-		"--name", opts.ArtifactName,
-		"--dir", destination,
-		"--repo", opts.Repository,
-	)
-	return err
+func downloadArtifact(ctx context.Context, opts BaselineOptions, artifactID int64, destination string) error {
+	return artifactzip.Download(ctx, opts.Runner, opts.Repository, artifactID, destination, artifactzip.DefaultMaxBytes)
 }
 
 func countValidScreenshots(root string) (int, error) {
@@ -450,7 +560,7 @@ func countValidScreenshots(root string) (int, error) {
 		if err != nil {
 			return err
 		}
-		_, decodeErr := png.DecodeConfig(file)
+		_, decodeErr := png.Decode(file)
 		closeErr := file.Close()
 		if decodeErr != nil {
 			return fmt.Errorf("baseline screenshot is not a valid PNG: %s", rel)

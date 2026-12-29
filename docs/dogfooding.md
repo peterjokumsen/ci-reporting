@@ -59,8 +59,9 @@ Baseline screenshots are not committed. The consumer workflow selects a
 baseline from the latest successful trusted `main` `ci.yml` run with
 `ci-report baseline --artifact-name viewer-screenshots --branch main
 --exclude-run-id <current-run>`, then compares with `ci-report compare` and
-passes metadata/results/diff assets to `ci-report build`. Missing, expired,
-failed or empty baselines are recorded honestly; the server-side view remains
+passes metadata/results/diff assets to `ci-report build`. Missing, expired, incompatible,
+failed or empty baselines are recorded honestly with distinct labels/reasons
+propagated to manifest metadata and the dashboard; the server-side view remains
 the production build.
 
 `ci-report baseline` invokes `gh`. Workflows must provide `GH_TOKEN` (jobs need
@@ -248,8 +249,10 @@ gallery/comparison layouts (merged on `main` for upcoming `v0.4.0`); see
   feasible; missing/cancelled evidence is reported as incomplete, never
   fabricated as success or zero counts.
 - Missing/expired/incompatible/failed baselines are reported honestly with no
-  silent fallback to old or untrusted runs; corrupt or non-regular screenshot
-  artifacts are skipped before selection continues to older successful runs.
+  silent fallback to old or untrusted runs; artifacts are attributed to the
+  recorded attempt and downloaded by ID, and truncated, corrupt or non-regular
+  screenshot artifacts are skipped before selection continues to older
+  successful runs.
 - Missing/expired previous Pages snapshots assemble a fresh `nightly/` snapshot
   without restoring.
 - To redeploy an earlier trusted `main` source run within retention, manually
