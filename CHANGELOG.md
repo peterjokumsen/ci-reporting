@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/peterjokumsen/ci-reporting/compare/v0.4.0...v0.4.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **baseline:** scope run listing and record attempt provenance ([#97](https://github.com/peterjokumsen/ci-reporting/issues/97)) ([570a4c6](https://github.com/peterjokumsen/ci-reporting/commit/570a4c69e0a0835fd6cf31ab58701ed0485399c3))
+
 ## [0.4.0](https://github.com/peterjokumsen/ci-reporting/compare/v0.3.0...v0.4.0) (2026-12-28)
 
 
