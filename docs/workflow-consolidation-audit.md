@@ -32,7 +32,7 @@
 | `workflow_dispatch` `lane=minimal` | `report-minimal` | No source/released/pages jobs |
 | `workflow_dispatch` `lane=rich` | `report-rich` | No source/released/pages/minimal jobs |
 
-`publish-pages` requires `needs.source-report.result == 'success'`, `report_state == 'built'`, trusted `main` push/schedule/dispatch and `github.ref == 'refs/heads/main'`. It has job-level `pages: write` and `id-token: write`; all other jobs are read-only. Workflow-level concurrency serializes per source run; `ci-report-pages-publish` serializes Pages publication. Trusted snapshot discovery accepts both `.github/workflows/dogfood.yml` and legacy `.github/workflows/dogfood-report.yml` runs so the rename does not break rollback history.
+`publish-pages` requires `needs.source-report.result == 'success'`, `report_state == 'built'`, trusted `main` push/schedule/dispatch and `github.ref == 'refs/heads/main'`. It has job-level `pages: write` and `id-token: write`; all other jobs are read-only. Workflow-level concurrency serializes per source run; `ci-report-pages-publish` serializes Pages publication. Trusted snapshot discovery queries only the `dogfood.yml` and legacy `dogfood-report.yml` workflow endpoints (with separate page budgets), requires an exact trusted workflow path (missing/mismatched identities rejected), tolerates missing legacy after rename, and accepts a trusted snapshot artifact from a run whose overall conclusion failed due to an unrelated lane.
 
 ## Security boundaries and regression tests
 

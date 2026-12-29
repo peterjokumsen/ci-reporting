@@ -247,13 +247,17 @@ gallery/comparison layouts (merged on `main` for upcoming `v0.4.0`); see
 - The trusted Pages job never checks out an event/PR ref; it uses default-branch
   tooling and the candidate CLI artifact from the trusted CI run for assembly.
 - The durable `ci-report-pages-snapshot` artifact is uploaded only by this job
-  with 14-day retention. Restore resolves only successful `main` runs of
-  `dogfood.yml` or the legacy `dogfood-report.yml` path on `push`, `schedule` or
-  `workflow_dispatch` (bounded to recent pages), ignoring the current/PR runs,
-  skipping expired snapshots and searching recent history for a non-expired
-  trusted snapshot. Missing or expired snapshots assemble cleanly from an empty
-  site; API failures, unexpected snapshot shape or deployment errors fail
-  closed.
+  with 14-day retention. Restore queries only the current `dogfood.yml` and
+  legacy `dogfood-report.yml` workflow endpoints, requires an exact matching
+  workflow path (missing or mismatched identities are rejected), and applies a
+  separate bounded page budget per workflow so unrelated workflow runs cannot
+  exhaust discovery. It considers trusted `main` runs on `push`, `schedule` or
+  `workflow_dispatch`, ignores the current/PR runs, skips expired snapshots and
+  can recover a non-expired snapshot artifact even when an unrelated dogfood
+  lane failed the overall workflow run. Missing legacy endpoints are tolerated
+  after the rename; other API failures, unexpected snapshot shape or deployment
+  errors fail closed. Missing or expired snapshots assemble cleanly from an
+  empty site.
 
 ### Bounded retention
 

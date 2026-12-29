@@ -45,48 +45,73 @@ found_artifact=""
 found_created=""
 saw_expired=false
 max_pages=5
-page=1
-while (( page <= max_pages )); do
-  if ! list="$(gh api "repos/${repo}/actions/runs?branch=main&per_page=50&page=${page}")"; then
-    echo "Failed to list workflow runs for trusted snapshot resolution." >&2
-    exit 1
-  fi
-  while IFS=$'\t' read -r id event conclusion head_branch workflow_path; do
-    [[ -n "$id" ]] || continue
-    [[ "$id" != "$current_run_id" ]] || continue
-    [[ "$conclusion" == "success" && "$head_branch" == "main" ]] || continue
-    case "$event" in
-      push|schedule|workflow_dispatch) ;;
-      *) continue ;;
-    esac
-    if [[ -n "$workflow_path" && "$workflow_path" != ".github/workflows/dogfood.yml" && "$workflow_path" != ".github/workflows/dogfood-report.yml" ]]; then
-      continue
+
+tmp_dir="$(mktemp -d)"
+trap 'rm -rf "$tmp_dir"' EXIT
+candidates="${tmp_dir}/runs.tsv"
+: >"$candidates"
+
+# Query only the current and legacy trusted dogfood workflow endpoints so
+# unrelated workflow runs cannot consume the per-workflow pagination budget.
+for workflow in "dogfood.yml" "dogfood-report.yml"; do
+  page=1
+  while (( page <= max_pages )); do
+    error_file="${tmp_dir}/error"
+    if ! list="$(gh api "repos/${repo}/actions/workflows/${workflow}/runs?branch=main&per_page=50&page=${page}" 2>"$error_file")"; then
+      # The legacy workflow file may no longer exist after the rename; treat a
+      # missing legacy workflow endpoint as no historical runs, but fail closed
+      # for any other API failure.
+      if [[ "$workflow" == "dogfood-report.yml" ]] && grep -q "HTTP 404" "$error_file"; then
+        break
+      fi
+      cat "$error_file" >&2
+      echo "Failed to list ${workflow} runs for trusted snapshot resolution." >&2
+      exit 1
     fi
-    if ! artifacts="$(gh api "repos/${repo}/actions/runs/${id}/artifacts?per_page=100")"; then
-      echo "warning: unable to read artifacts for trusted run ${id}" >&2
-      continue
+    jq -r '.workflow_runs[]? | [(.id | tostring), (.event // "-"), (.conclusion // "-"), (.head_branch // "-"), (.path // "-")] | @tsv' <<<"$list" >>"$candidates"
+    count="$(jq '.workflow_runs | length' <<<"$list")"
+    if (( count < 50 )); then
+      break
     fi
-    if jq -e --arg name "$artifact_name" \
-      '.artifacts[]? | select(.name == $name and .expired == true)' \
-      <<<"$artifacts" >/dev/null 2>&1; then
-      saw_expired=true
-    fi
-    while IFS=$'\t' read -r artifact_id created_at; do
-      [[ -n "$artifact_id" ]] || continue
-      found_run="$id"
-      found_artifact="$artifact_id"
-      found_created="$created_at"
-      break 2
-    done < <(jq -r --arg name "$artifact_name" \
-      '.artifacts[]? | select(.name == $name and (.expired | not)) | [(.id | tostring), (.created_at // "")] | @tsv' \
-      <<<"$artifacts")
-  done < <(jq -r '.workflow_runs[]? | [(.id | tostring), (.event // ""), (.conclusion // ""), (.head_branch // ""), (.path // "")] | @tsv' <<<"$list")
-  count="$(jq '.workflow_runs | length' <<<"$list")"
-  if (( count < 50 )); then
-    break
-  fi
-  page=$((page + 1))
+    page=$((page + 1))
+  done
 done
+
+while IFS=$'\t' read -r id event conclusion head_branch workflow_path; do
+  [[ -n "$id" ]] || continue
+  [[ "$id" != "$current_run_id" ]] || continue
+  [[ "$head_branch" == "main" ]] || continue
+  case "$event" in
+    push|schedule|workflow_dispatch) ;;
+    *) continue ;;
+  esac
+  # Require an exact trusted workflow identity. Missing or mismatched paths are
+  # rejected, including historical legacy dogfood runs from before the rename.
+  case "$workflow_path" in
+    ".github/workflows/dogfood.yml"|".github/workflows/dogfood-report.yml") ;;
+    *) continue ;;
+  esac
+  # Do not require overall workflow run success: an unrelated dogfood lane may
+  # fail while publish-pages still uploaded a valid trusted snapshot artifact.
+  if ! artifacts="$(gh api "repos/${repo}/actions/runs/${id}/artifacts?per_page=100")"; then
+    echo "warning: unable to read artifacts for trusted run ${id}" >&2
+    continue
+  fi
+  if jq -e --arg name "$artifact_name" \
+    '.artifacts[]? | select(.name == $name and .expired == true)' \
+    <<<"$artifacts" >/dev/null 2>&1; then
+    saw_expired=true
+  fi
+  while IFS=$'\t' read -r artifact_id created_at; do
+    [[ -n "$artifact_id" ]] || continue
+    found_run="$id"
+    found_artifact="$artifact_id"
+    found_created="$created_at"
+    break 2
+  done < <(jq -r --arg name "$artifact_name" \
+    '.artifacts[]? | select(.name == $name and (.expired | not)) | [(.id | tostring), (.created_at // "")] | @tsv' \
+    <<<"$artifacts")
+done < <(sort -t $'\t' -k1,1nr "$candidates" | awk -F $'\t' '!seen[$1]++')
 
 if [[ -n "$found_run" && -n "$found_artifact" ]]; then
   write_outputs "found" "$found_run" "$found_artifact" "$found_created" "trusted-snapshot-found"
