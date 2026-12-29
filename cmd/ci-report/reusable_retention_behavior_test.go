@@ -70,7 +70,7 @@ while [[ $# -gt 0 ]]; do
   if [[ "$1" == "--output" ]]; then out="$2"; shift 2; else shift; fi
 done
 cat > "$out" <<'JSON'
-{"status":"found","reason":"trusted-snapshot-found","runId":123,"attempt":2,"artifactId":456,"artifactName":"snapshot","createdAt":"2026-12-29T10:00:00Z"}
+{"status":"found","reason":"trusted-snapshot-found","runId":123,"attempt":2,"headSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","artifactId":456,"artifactName":"snapshot","createdAt":"2026-12-29T10:00:00Z","publicationJob":"report-minimal / report","publicationJobId":700,"publicationStartedAt":"2026-12-29T10:01:00Z","publicationCompletedAt":"2026-12-29T10:02:00Z"}
 JSON
 `
 	if err := os.WriteFile(cli, []byte(fakeCLI), 0o755); err != nil {
@@ -93,13 +93,15 @@ JSON
 		"snapshot_status": "found", "snapshot_reason": "trusted-snapshot-found",
 		"snapshot_run_id": "123", "snapshot_attempt": "2", "snapshot_artifact_id": "456",
 		"snapshot_artifact_name": "snapshot", "snapshot_created_at": "2026-12-29T10:00:00Z",
+		"snapshot_head_sha":        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"snapshot_publication_job": "report-minimal / report", "snapshot_publication_job_id": "700",
 	} {
 		if outputs[key] != want {
 			t.Errorf("output %s = %q, want %q", key, outputs[key], want)
 		}
 	}
 	args, _ := os.ReadFile(argsLog)
-	for _, want := range []string{"snapshot", "--repository acme/widgets", "--current-run-id 999", "--artifact-name snapshot", "--workflow-path .github/workflows/report.yml", "--branch main", "--max-pages 5"} {
+	for _, want := range []string{"snapshot", "--repository acme/widgets", "--current-run-id 999", "--artifact-name snapshot", "--workflow-path .github/workflows/report.yml", "--branch main", "--publication-job report", "--max-pages 5"} {
 		if !strings.Contains(string(args), want) {
 			t.Errorf("snapshot CLI args missing %q: %s", want, args)
 		}
@@ -123,66 +125,94 @@ JSON
 func TestReusableReportRestoreStepDiscoveryAndExpiredBehavior(t *testing.T) {
 	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
 	script := extractWorkflowStepScript(t, workflow, "Validate optional site snapshot restore scope")
-	run := func(t *testing.T, env map[string]string, runJSON string) (map[string]string, string, error) {
+	run := func(t *testing.T, env map[string]string) (map[string]string, string, error) {
 		dir := t.TempDir()
-		bin := filepath.Join(dir, "bin")
-		if err := os.MkdirAll(bin, 0o755); err != nil {
+		cli := filepath.Join(dir, "dist", "tooling", "cli", "ci-report")
+		if err := os.MkdirAll(filepath.Dir(cli), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		fakeGh := "#!/usr/bin/env bash\nset -euo pipefail\nprintf '%s\\n' '" + runJSON + "'\n"
-		if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(fakeGh), 0o755); err != nil {
+		fakeCLI := `#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" > "$CLI_ARGS_LOG"
+out="" ; run_id=123
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --output) out="$2"; shift 2 ;;
+    --run-id) run_id="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+sha="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+cat > "$out" <<JSON
+{"status":"found","reason":"trusted-snapshot-found","runId":$run_id,"attempt":2,"headSha":"$sha","artifactId":456,"artifactName":"snapshot","createdAt":"2026-12-29T10:05:00Z","workflowPath":".github/workflows/report.yml","branch":"main","publicationJob":"report-minimal / report","publicationJobId":700,"publicationStartedAt":"2026-12-29T10:02:00Z","publicationCompletedAt":"2026-12-29T10:06:00Z"}
+JSON
+`
+		if err := os.WriteFile(cli, []byte(fakeCLI), 0o755); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.MkdirAll(filepath.Join(dir, "dist"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		discovery := `{"status":"found","reason":"trusted-snapshot-found","runId":123,"attempt":2,"headSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","artifactId":456,"artifactName":"snapshot","createdAt":"2026-12-29T10:05:00Z","workflowPath":".github/workflows/report.yml","branch":"main","publicationJob":"report-minimal / report","publicationJobId":700,"publicationStartedAt":"2026-12-29T10:02:00Z","publicationCompletedAt":"2026-12-29T10:06:00Z"}`
+		if err := os.WriteFile(filepath.Join(dir, "dist", "snapshot-discovery.json"), []byte(discovery), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		argsLog := filepath.Join(dir, "args.log")
 		base := map[string]string{
 			"GITHUB_REPOSITORY":           "acme/widgets",
+			"CURRENT_WORKFLOW_RUN_ID":     "999",
 			"EXISTING_SITE_ARTIFACT_NAME": "snapshot",
 			"EXISTING_SITE_RUN_ID":        "",
 			"DISCOVER_EXISTING_SITE":      "true",
 			"DISCOVERED_SITE_STATUS":      "found",
 			"DISCOVERED_SITE_RUN_ID":      "123",
+			"DISCOVERED_SITE_HEAD_SHA":    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 			"DISCOVERED_SITE_REASON":      "trusted-snapshot-found",
 			"KIND":                        "nightly",
 			"SOURCE_EVENT":                "push",
 			"TRUSTED_BRANCH":              "main",
 			"CALLER_WORKFLOW_REF":         "acme/widgets/.github/workflows/report.yml@refs/heads/main",
-			"PATH":                        bin + string(os.PathListSeparator) + os.Getenv("PATH"),
+			"CLI_ARGS_LOG":                argsLog,
 		}
 		for key, value := range env {
 			base[key] = value
 		}
-		return runWorkflowStep(t, script, dir, base)
+		outputs, output, err := runWorkflowStep(t, script, dir, base)
+		if data, readErr := os.ReadFile(argsLog); readErr == nil {
+			output += "\n" + string(data)
+		}
+		return outputs, output, err
 	}
-	trusted := `{"repository":{"full_name":"acme/widgets"},"head_repository":{"full_name":"acme/widgets"},"path":".github/workflows/report.yml","head_branch":"main","status":"completed","conclusion":"success","event":"workflow_run"}`
-	outputs, output, err := run(t, map[string]string{}, trusted)
-	if err != nil || outputs["restore_site"] != "true" || outputs["effective_existing_site_run_id"] != "123" {
+	outputs, output, err := run(t, map[string]string{})
+	if err != nil || outputs["restore_site"] != "true" || outputs["effective_existing_site_run_id"] != "123" ||
+		outputs["snapshot_artifact_id"] != "456" || outputs["snapshot_head_sha"] != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" {
 		t.Fatalf("discovered restore = %v err=%v\n%s", outputs, err, output)
+	}
+	if !strings.Contains(output, "--verify-selection dist/snapshot-discovery.json") {
+		t.Fatalf("discovered restore must verify selection: %s", output)
 	}
 	outputs, output, err = run(t, map[string]string{
 		"DISCOVERED_SITE_STATUS": "none", "DISCOVERED_SITE_RUN_ID": "", "DISCOVERED_SITE_REASON": "expired-snapshot",
-	}, trusted)
+	})
 	if err != nil || outputs["restore_site"] != "false" || outputs["snapshot_unavailable_reason"] != "expired-snapshot" {
 		t.Fatalf("expired discovery = %v err=%v\n%s", outputs, err, output)
 	}
 	outputs, output, err = run(t, map[string]string{
 		"DISCOVERED_SITE_STATUS": "none", "DISCOVERED_SITE_RUN_ID": "", "DISCOVERED_SITE_REASON": "no-snapshot",
-	}, trusted)
+	})
 	if err != nil || outputs["restore_site"] != "false" || outputs["snapshot_unavailable_reason"] != "" {
 		t.Fatalf("empty discovery = %v err=%v\n%s", outputs, err, output)
 	}
 	for name, env := range map[string]map[string]string{
 		"pr report":          {"KIND": "pr"},
 		"pr source":          {"SOURCE_EVENT": "pull_request"},
-		"untrusted snapshot": {"DISCOVERED_SITE_RUN_ID": "not-a-run-id"},
+		"untrusted snapshot": {"DISCOVERED_SITE_RUN_ID": "999"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, output, err := run(t, env, trusted); err == nil {
+			if _, output, err := run(t, env); err == nil {
 				t.Fatalf("expected restore failure:\n%s", output)
 			}
 		})
-	}
-	untrusted := strings.Replace(trusted, `"conclusion":"success"`, `"conclusion":"failure"`, 1)
-	if _, output, err := run(t, map[string]string{}, untrusted); err == nil {
-		t.Fatalf("untrusted discovered run should fail:\n%s", output)
 	}
 }
 

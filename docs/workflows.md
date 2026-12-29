@@ -141,9 +141,13 @@ workflow. Progressive modes consume artifacts that CI already produces.
   successful run, source report provenance (`nightly/meta.json` run URL resolved
   to a successful trusted branch run), absence of `pr/` content, symlinks and
   non-regular files. `discover_existing_site` uses bounded 50-run/5-page
-  lookback, same-repository non-PR attempt-validated caller-workflow runs and
-  exact attempt-window snapshot artifacts; ambiguous, incomplete, expired or
-  unverifiable evidence never substitutes for a trusted snapshot. Callers
+  lookback, same-repository non-PR attempt-validated caller-workflow runs,
+  exact artifact run/attempt/commit binding, verified `report` publication-job
+  attempt windows, bounded complete artifact/job pagination and immediate
+  revalidation of the exact artifact ID before download; explicit
+  `existing_site_artifact_name`/`existing_site_run_id` references use the same
+  validation. Ambiguous, incomplete, expired, shifted or unverifiable evidence
+  never substitutes for a trusted snapshot. Callers
   enabling persistence must serialize restoration and publication with a
   concurrency group (for example one shared group per site artifact/branch);
   nightly assembly also rejects delayed older runs and lower attempts, and
@@ -278,9 +282,11 @@ The action validates `cli-version`, verifies `ci-report version`, then calls
   age bounds prune older evidence deterministically.
 - Restore an existing site artifact with `existing_site_artifact_name` plus
   `existing_site_run_id` to preserve reports across runs. `reusable-report.yml`
-  validates trusted snapshot provenance and optionally discovers the latest
-  trusted snapshot with `discover_existing_site`; `reusable-publish.yml`
-  accepts the caller-selected run ID. Callers must serialize snapshot
-  restoration/publication with a concurrency group.
+  validates trusted snapshot provenance (exact artifact ID/run/attempt/commit
+  and verified `report` publication-job window) and optionally discovers the
+  latest trusted snapshot with `discover_existing_site`, revalidating the
+  selection immediately before downloading that exact artifact ID;
+  `reusable-publish.yml` accepts the caller-selected run ID. Callers must
+  serialize snapshot restoration/publication with a concurrency group.
 - See [`examples/consumer-repo`](../examples/consumer-repo/README.md) for runnable
   configurations.

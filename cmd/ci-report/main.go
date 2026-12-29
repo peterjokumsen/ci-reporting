@@ -300,24 +300,50 @@ func runSnapshot(args []string) {
 	fs := flag.NewFlagSet("snapshot", flag.ExitOnError)
 	repository := fs.String("repository", "", "GitHub repository owner/name")
 	currentRunID := fs.Int64("current-run-id", 0, "current report workflow run id to exclude")
+	runID := fs.Int64("run-id", 0, "explicit trusted snapshot run id (skip bounded discovery)")
 	artifactName := fs.String("artifact-name", "", "trusted snapshot artifact name")
 	workflowPath := fs.String("workflow-path", "", "caller workflow path (.github/workflows/...)")
 	branch := fs.String("branch", "main", "trusted branch")
+	publicationJob := fs.String("publication-job", snapshot.DefaultPublicationJob, "publication job name (exact or reusable-workflow suffix)")
 	maxPages := fs.Int("max-pages", snapshot.DefaultMaxLookback, "maximum workflow run pages to inspect")
+	verifySelection := fs.String("verify-selection", "", "revalidate an exact previously verified selection JSON before download")
 	output := fs.String("output", "", "write selection JSON to path")
 	fs.Parse(args)
 	if *repository == "" || *artifactName == "" || *workflowPath == "" {
 		fmt.Fprintln(os.Stderr, "snapshot requires --repository, --artifact-name and --workflow-path")
 		os.Exit(2)
 	}
-	selection, err := snapshot.Resolve(context.Background(), snapshot.Options{
-		Repository:   *repository,
-		CurrentRunID: *currentRunID,
-		ArtifactName: *artifactName,
-		WorkflowPath: *workflowPath,
-		Branch:       *branch,
-		MaxPages:     *maxPages,
-	})
+	options := snapshot.Options{
+		Repository:     *repository,
+		CurrentRunID:   *currentRunID,
+		RunID:          *runID,
+		ArtifactName:   *artifactName,
+		WorkflowPath:   *workflowPath,
+		Branch:         *branch,
+		PublicationJob: *publicationJob,
+		MaxPages:       *maxPages,
+	}
+	var selection snapshot.Selection
+	var err error
+	if strings.TrimSpace(*verifySelection) != "" {
+		if *runID > 0 {
+			fmt.Fprintln(os.Stderr, "snapshot --verify-selection cannot be combined with --run-id")
+			os.Exit(2)
+		}
+		data, readErr := os.ReadFile(*verifySelection)
+		if readErr != nil {
+			fmt.Fprintln(os.Stderr, readErr)
+			os.Exit(1)
+		}
+		var expected snapshot.Selection
+		if err = json.Unmarshal(data, &expected); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		selection, err = snapshot.Verify(context.Background(), options, expected)
+	} else {
+		selection, err = snapshot.Resolve(context.Background(), options)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

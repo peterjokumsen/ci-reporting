@@ -281,20 +281,28 @@ metadata (`--metadata`) and dashboard visual evidence.
 ### `ci-report snapshot`
 
 Discovers the latest trusted successful caller-workflow snapshot artifact for
-nightly retention. It uses bounded workflow-run lookback, exact attempt
-metadata validation, same-repository non-PR provenance, attempt creation windows
-and bounded complete artifact pagination. Ambiguous, untrusted, incomplete or
+nightly retention. It uses bounded workflow-run lookback, exact attempt and
+commit validation, same-repository non-PR provenance, verified publication-job
+attempt windows, exact artifact-to-run/commit binding and bounded complete
+artifact/job pagination. Ambiguous, untrusted, incomplete, unverifiable or
 API-failing evidence fails closed; expired snapshots return a `none` selection
-with reason `expired-snapshot` rather than falling back silently.
+with reason `expired-snapshot` rather than falling back silently. `--run-id`
+resolves an explicit trusted run reference with the same validation, and
+`--verify-selection` revalidates a previously discovered selection immediately
+before download, failing closed if any run/attempt/commit/artifact/job
+provenance changed.
 
 | Flag | Default | Description |
 |---|---|---|
 | `--repository` | required | GitHub repository `owner/repo`. |
 | `--current-run-id` | required | Current report workflow run ID to exclude. |
+| `--run-id` | `0` | Optional explicit trusted run ID to resolve instead of bounded discovery. |
 | `--artifact-name` | required | Trusted snapshot artifact name. |
 | `--workflow-path` | required | Caller workflow path (`.github/workflows/...`). |
 | `--branch` | `main` | Trusted branch. |
+| `--publication-job` | `report` | Verified publication job name (exact or reusable-workflow job suffix). |
 | `--max-pages` | `5` | Maximum 50-run workflow pages to inspect (bounded at 10). |
+| `--verify-selection` | `""` | Revalidate an exact previously discovered selection JSON before download. |
 | `--output` | `""` | Optional path for selection JSON; otherwise prints JSON. |
 
 ## Exit codes
