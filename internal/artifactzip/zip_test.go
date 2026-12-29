@@ -151,4 +151,39 @@ func TestDownloadRejectsInvalidAndUntrustedArchives(t *testing.T) {
 			t.Fatalf("expected extracted tree symlink error, got %v", err)
 		}
 	})
+	t.Run("destination is a file", func(t *testing.T) {
+		destination := filepath.Join(t.TempDir(), "not-a-directory")
+		if err := os.WriteFile(destination, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		archive := buildTestZip(t, []zipTestEntry{{name: "nested/file.txt", content: "x"}})
+		err := Download(context.Background(), func(context.Context, ...string) ([]byte, error) {
+			return archive, nil
+		}, "acme/widgets", 42, destination, 1024)
+		if err == nil {
+			t.Fatal("expected destination directory error")
+		}
+	})
+	t.Run("pre-existing content exceeds limit", func(t *testing.T) {
+		target := t.TempDir()
+		if err := os.WriteFile(filepath.Join(target, "existing.bin"), []byte(strings.Repeat("x", 20)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		archive := buildTestZip(t, []zipTestEntry{{name: "file.txt", content: "ok"}})
+		err := Download(context.Background(), func(context.Context, ...string) ([]byte, error) {
+			return archive, nil
+		}, "acme/widgets", 42, target, 10)
+		if err == nil || !strings.Contains(err.Error(), "exceeds 10 bytes") {
+			t.Fatalf("expected extracted tree size error, got %v", err)
+		}
+	})
+	t.Run("missing destination for empty archive", func(t *testing.T) {
+		archive := buildTestZip(t, nil)
+		err := Download(context.Background(), func(context.Context, ...string) ([]byte, error) {
+			return archive, nil
+		}, "acme/widgets", 42, filepath.Join(t.TempDir(), "missing"), 1024)
+		if err == nil {
+			t.Fatal("expected walk error for missing destination")
+		}
+	})
 }

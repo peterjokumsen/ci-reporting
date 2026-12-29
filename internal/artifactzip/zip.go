@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 )
@@ -102,11 +101,7 @@ func safeZipEntryName(name string) (string, error) {
 			return "", fmt.Errorf("artifact contains unsafe path %q", name)
 		}
 	}
-	cleaned := path.Clean(trimmed)
-	if cleaned == "." || cleaned == ".." || path.IsAbs(cleaned) {
-		return "", fmt.Errorf("artifact contains unsafe path %q", name)
-	}
-	return cleaned, nil
+	return trimmed, nil
 }
 
 func validateExtractedArtifact(root string, maxBytes int64) error {

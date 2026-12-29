@@ -259,39 +259,64 @@ func resolveBaselineAttemptWindow(ctx context.Context, opts BaselineOptions, run
 	if attempt > latest.RunAttempt {
 		return attemptWindow{}, 0, baselineOutcomeIncompatible
 	}
-	target := latest
-	if attempt != latest.RunAttempt {
-		target, ok = fetchRunAttempt(ctx, opts, run.DatabaseID, attempt)
-		if !ok {
-			return attemptWindow{}, 0, baselineOutcomeQueryFailed
-		}
-	}
-	if target.ID != run.DatabaseID || target.RunAttempt != attempt {
-		return attemptWindow{}, 0, baselineOutcomeIncompatible
-	}
-	if run.HeadSha != "" && target.HeadSha != "" && !strings.EqualFold(run.HeadSha, target.HeadSha) {
-		return attemptWindow{}, 0, baselineOutcomeIncompatible
+	target, outcome := resolveRunAttemptMetadata(ctx, opts, run, latest, attempt)
+	if outcome != "" {
+		return attemptWindow{}, 0, outcome
 	}
 	start, err := time.Parse(time.RFC3339, target.RunStartedAt)
 	if err != nil {
 		return attemptWindow{}, 0, baselineOutcomeQueryFailed
 	}
-	window := attemptWindow{start: start}
-	if attempt < latest.RunAttempt {
-		next, ok := fetchRunAttempt(ctx, opts, run.DatabaseID, attempt+1)
-		if !ok {
-			return attemptWindow{}, 0, baselineOutcomeQueryFailed
-		}
-		if next.ID != run.DatabaseID || next.RunAttempt != attempt+1 {
-			return attemptWindow{}, 0, baselineOutcomeIncompatible
-		}
-		nextStart, err := time.Parse(time.RFC3339, next.RunStartedAt)
-		if err != nil || nextStart.Before(start) {
-			return attemptWindow{}, 0, baselineOutcomeQueryFailed
-		}
-		window.end = &nextStart
+	window, outcome := baselineAttemptWindow(ctx, opts, run.DatabaseID, attempt, latest.RunAttempt, start)
+	if outcome != "" {
+		return attemptWindow{}, 0, outcome
 	}
 	return window, attempt, ""
+}
+
+func resolveRunAttemptMetadata(ctx context.Context, opts BaselineOptions, run ghRun, latest ghRunAttempt, attempt int) (ghRunAttempt, string) {
+	target := latest
+	if attempt != latest.RunAttempt {
+		fetched, ok := fetchRunAttempt(ctx, opts, run.DatabaseID, attempt)
+		if !ok {
+			return ghRunAttempt{}, baselineOutcomeQueryFailed
+		}
+		target = fetched
+	}
+	if !runAttemptMatchesListedRun(run, target, attempt) {
+		return ghRunAttempt{}, baselineOutcomeIncompatible
+	}
+	return target, ""
+}
+
+func runAttemptMatchesListedRun(run ghRun, target ghRunAttempt, attempt int) bool {
+	if target.ID != run.DatabaseID || target.RunAttempt != attempt {
+		return false
+	}
+	if run.HeadSha != "" && target.HeadSha != "" && !strings.EqualFold(run.HeadSha, target.HeadSha) {
+		return false
+	}
+	return true
+}
+
+func baselineAttemptWindow(ctx context.Context, opts BaselineOptions, runID int64, attempt, latest int, start time.Time) (attemptWindow, string) {
+	window := attemptWindow{start: start}
+	if attempt >= latest {
+		return window, ""
+	}
+	next, ok := fetchRunAttempt(ctx, opts, runID, attempt+1)
+	if !ok {
+		return attemptWindow{}, baselineOutcomeQueryFailed
+	}
+	if next.ID != runID || next.RunAttempt != attempt+1 {
+		return attemptWindow{}, baselineOutcomeIncompatible
+	}
+	nextStart, err := time.Parse(time.RFC3339, next.RunStartedAt)
+	if err != nil || nextStart.Before(start) {
+		return attemptWindow{}, baselineOutcomeQueryFailed
+	}
+	window.end = &nextStart
+	return window, ""
 }
 
 func fetchRunAttempt(ctx context.Context, opts BaselineOptions, runID int64, attempt int) (ghRunAttempt, bool) {
@@ -310,54 +335,74 @@ func fetchRunAttempt(ctx context.Context, opts BaselineOptions, runID int64, att
 	return metadata, true
 }
 
+type baselineArtifactDisposition int
+
+const (
+	baselineArtifactOutside baselineArtifactDisposition = iota
+	baselineArtifactUnattributable
+	baselineArtifactExpired
+	baselineArtifactCandidate
+)
+
+type baselineArtifactMatches struct {
+	candidates     []ghArtifact
+	expired        bool
+	named          bool
+	unattributable bool
+}
+
 func selectBaselineArtifact(artifacts []ghArtifact, name string, window attemptWindow, workflow string) (ghArtifact, string) {
-	var matches []ghArtifact
-	sawExpired := false
-	sawNamed := false
-	sawUnattributable := false
+	state := inspectBaselineArtifacts(artifacts, name, window)
+	switch {
+	case state.unattributable || len(state.candidates) > 1:
+		return ghArtifact{}, baselineOutcomeIncompatible
+	case len(state.candidates) == 1:
+		return state.candidates[0], ""
+	case state.expired:
+		return ghArtifact{}, baselineOutcomeExpired
+	case state.named:
+		return ghArtifact{}, baselineOutcomeIncompatible
+	case workflow == "ci.yml":
+		return ghArtifact{}, baselineOutcomeSkipped
+	default:
+		return ghArtifact{}, baselineOutcomeMissing
+	}
+}
+
+func inspectBaselineArtifacts(artifacts []ghArtifact, name string, window attemptWindow) baselineArtifactMatches {
+	var state baselineArtifactMatches
 	for _, artifact := range artifacts {
 		if artifact.Name != name {
 			continue
 		}
-		sawNamed = true
-		if artifact.ID <= 0 || artifact.CreatedAt == "" {
-			sawUnattributable = true
-			continue
+		state.named = true
+		switch classifyBaselineArtifact(artifact, window) {
+		case baselineArtifactUnattributable:
+			state.unattributable = true
+		case baselineArtifactExpired:
+			state.expired = true
+		case baselineArtifactCandidate:
+			state.candidates = append(state.candidates, artifact)
 		}
-		created, err := time.Parse(time.RFC3339, artifact.CreatedAt)
-		if err != nil {
-			sawUnattributable = true
-			continue
-		}
-		if created.Before(window.start) || (window.end != nil && !created.Before(*window.end)) {
-			continue
-		}
-		if artifact.Expired {
-			sawExpired = true
-			continue
-		}
-		matches = append(matches, artifact)
 	}
-	if sawUnattributable || len(matches) > 1 {
-		return ghArtifact{}, baselineOutcomeIncompatible
+	return state
+}
+
+func classifyBaselineArtifact(artifact ghArtifact, window attemptWindow) baselineArtifactDisposition {
+	if artifact.ID <= 0 || artifact.CreatedAt == "" {
+		return baselineArtifactUnattributable
 	}
-	if len(matches) == 1 {
-		return matches[0], ""
+	created, err := time.Parse(time.RFC3339, artifact.CreatedAt)
+	if err != nil {
+		return baselineArtifactUnattributable
 	}
-	if sawExpired {
-		return ghArtifact{}, baselineOutcomeExpired
+	if created.Before(window.start) || (window.end != nil && !created.Before(*window.end)) {
+		return baselineArtifactOutside
 	}
-	if sawNamed {
-		return ghArtifact{}, baselineOutcomeIncompatible
+	if artifact.Expired {
+		return baselineArtifactExpired
 	}
-	// Main CI runs do not upload screenshot artifacts. Ignore those
-	// non-producer runs so first-run detection only reflects actual
-	// screenshot workflows, while still selecting a main run that does
-	// carry the artifact.
-	if workflow == "ci.yml" {
-		return ghArtifact{}, baselineOutcomeSkipped
-	}
-	return ghArtifact{}, baselineOutcomeMissing
+	return baselineArtifactCandidate
 }
 
 func buildBaselineSelection(
@@ -368,20 +413,14 @@ func buildBaselineSelection(
 	destination string,
 ) BaselineSelection {
 	provenance := &RunProvenance{
-		RunID:   run.DatabaseID,
-		Attempt: run.Attempt,
-		RunURL:  run.URL,
-		Commit:  run.HeadSha,
-		Branch:  opts.Branch,
-		Status:  "succeeded",
-		Scope:   "full",
-	}
-	capturedAt := artifact.CreatedAt
-	if capturedAt == "" {
-		capturedAt = run.CreatedAt
-	}
-	if isValidRFC3339(capturedAt) {
-		provenance.CapturedAt = capturedAt
+		RunID:      run.DatabaseID,
+		Attempt:    run.Attempt,
+		RunURL:     run.URL,
+		Commit:     run.HeadSha,
+		Branch:     opts.Branch,
+		CapturedAt: artifact.CreatedAt,
+		Status:     "succeeded",
+		Scope:      "full",
 	}
 	return BaselineSelection{
 		Status:      BaselineStatusAvailable,
@@ -572,14 +611,6 @@ func countValidScreenshots(root string) (int, error) {
 		return nil
 	})
 	return count, err
-}
-
-func isValidRFC3339(value string) bool {
-	if value == "" {
-		return false
-	}
-	_, err := time.Parse(time.RFC3339, value)
-	return err == nil
 }
 
 func removeAll(path string) {

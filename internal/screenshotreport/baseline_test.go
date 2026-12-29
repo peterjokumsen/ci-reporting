@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 type fakeDownload struct {
@@ -105,6 +106,9 @@ func (fake *fakeGh) runner(ctx context.Context, args ...string) ([]byte, error) 
 
 func (fake *fakeGh) api(rawPath string) ([]byte, error) {
 	endpoint := strings.SplitN(rawPath, "?", 2)[0]
+	if err := fake.runnerFail["api:"+endpoint]; err != nil {
+		return nil, err
+	}
 	if matches := regexp.MustCompile(`/actions/artifacts/([0-9]+)/zip$`).FindStringSubmatch(endpoint); len(matches) == 2 {
 		return fake.downloadZip(matches[1])
 	}
@@ -389,6 +393,261 @@ func TestSelectBaselineFallsBackPastPartialRerunArtifact(t *testing.T) {
 	if !strings.Contains(joinedCalls, "actions/artifacts/79/zip") {
 		t.Fatalf("expected older valid run artifact download: %s", joinedCalls)
 	}
+}
+
+func TestSelectBaselineUsesHistoricalListedAttemptWindow(t *testing.T) {
+	fake := &fakeGh{
+		runs: map[string]string{
+			"nightly-e2e.yml": `[
+				{"databaseId":900,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T09:00:00Z","headSha":"shared-sha","url":"https://example.test/runs/900"}
+			]`,
+		},
+		attempts: map[string]string{
+			"900":   `{"id":900,"run_attempt":2,"head_sha":"shared-sha","run_started_at":"2026-12-22T10:00:00Z","conclusion":"success"}`,
+			"900:1": `{"id":900,"run_attempt":1,"head_sha":"shared-sha","run_started_at":"2026-12-22T09:00:00Z","conclusion":"success"}`,
+			"900:2": `{"id":900,"run_attempt":2,"head_sha":"shared-sha","run_started_at":"2026-12-22T10:00:00Z","conclusion":"success"}`,
+		},
+		artifacts: map[string]string{
+			"900": `{"artifacts":[
+				{"id":90,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T09:30:00Z"},
+				{"id":91,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T10:30:00Z"}
+			]}`,
+		},
+		downloads: map[string]fakeDownload{
+			"90": {pngs: 1},
+		},
+	}
+	selection, err := SelectBaseline(context.Background(), BaselineOptions{
+		Workflows:   []string{"nightly-e2e.yml"},
+		Destination: filepath.Join(t.TempDir(), "baseline"),
+		Repository:  "org/repo",
+		Runner:      fake.runner,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selection.Status != BaselineStatusAvailable || selection.Run == nil ||
+		selection.Run.RunID != int64(900) || selection.Run.Attempt != 1 || selection.PNGCount != 1 {
+		t.Fatalf("selection = %+v run = %+v", selection, selection.Run)
+	}
+	joinedCalls := strings.Join(fake.calls, "\n")
+	if !strings.Contains(joinedCalls, "actions/runs/900/attempts/1") ||
+		!strings.Contains(joinedCalls, "actions/runs/900/attempts/2") ||
+		!strings.Contains(joinedCalls, "actions/artifacts/90/zip") ||
+		strings.Contains(joinedCalls, "actions/artifacts/91/zip") {
+		t.Fatalf("historical attempt window was not enforced: %s", joinedCalls)
+	}
+}
+
+func TestSelectBaselineRejectsMismatchedAttemptMetadata(t *testing.T) {
+	tests := []struct {
+		name       string
+		fake       *fakeGh
+		wantReason string
+		wantLabel  string
+	}{
+		{
+			name: "metadata API failure",
+			fake: &fakeGh{
+				runs:       map[string]string{"nightly-e2e.yml": `[{"databaseId":910,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"a","url":"https://example.test/910"}]`},
+				runnerFail: map[string]error{"api:repos/org/repo/actions/runs/910": errors.New("api failed")},
+			},
+			wantReason: BaselineReasonQueryFailed,
+			wantLabel:  baselineQueryFailedLabel,
+		},
+		{
+			name: "malformed run list",
+			fake: &fakeGh{
+				runs: map[string]string{"nightly-e2e.yml": `not-json`},
+			},
+			wantReason: BaselineReasonQueryFailed,
+			wantLabel:  baselineQueryFailedLabel,
+		},
+		{
+			name: "malformed attempt metadata",
+			fake: &fakeGh{
+				runs:     map[string]string{"nightly-e2e.yml": `[{"databaseId":911,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"a","url":"https://example.test/911"}]`},
+				attempts: map[string]string{"911": `not-json`},
+			},
+			wantReason: BaselineReasonQueryFailed,
+			wantLabel:  baselineQueryFailedLabel,
+		},
+		{
+			name: "metadata run id mismatch",
+			fake: &fakeGh{
+				runs:     map[string]string{"nightly-e2e.yml": `[{"databaseId":912,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"a","url":"https://example.test/912"}]`},
+				attempts: map[string]string{"912": `{"id":999,"run_attempt":1,"head_sha":"a","run_started_at":"2026-12-22T03:00:00Z"}`},
+			},
+			wantReason: BaselineReasonQueryFailed,
+			wantLabel:  baselineQueryFailedLabel,
+		},
+		{
+			name: "listed attempt exceeds latest",
+			fake: &fakeGh{
+				runs:     map[string]string{"nightly-e2e.yml": `[{"databaseId":913,"attempt":3,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"a","url":"https://example.test/913"}]`},
+				attempts: map[string]string{"913": `{"id":913,"run_attempt":2,"head_sha":"a","run_started_at":"2026-12-22T03:00:00Z"}`},
+			},
+			wantReason: BaselineReasonIncompatible,
+			wantLabel:  baselineIncompatibleLabel,
+		},
+		{
+			name: "attempt metadata mismatch",
+			fake: &fakeGh{
+				runs: map[string]string{"nightly-e2e.yml": `[{"databaseId":914,"attempt":2,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"a","url":"https://example.test/914"}]`},
+				attempts: map[string]string{
+					"914":   `{"id":914,"run_attempt":3,"head_sha":"a","run_started_at":"2026-12-22T04:00:00Z"}`,
+					"914:2": `{"id":914,"run_attempt":9,"head_sha":"a","run_started_at":"2026-12-22T03:00:00Z"}`,
+				},
+			},
+			wantReason: BaselineReasonIncompatible,
+			wantLabel:  baselineIncompatibleLabel,
+		},
+		{
+			name: "head sha mismatch",
+			fake: &fakeGh{
+				runs:     map[string]string{"nightly-e2e.yml": `[{"databaseId":915,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"aaa","url":"https://example.test/915"}]`},
+				attempts: map[string]string{"915": `{"id":915,"run_attempt":1,"head_sha":"bbb","run_started_at":"2026-12-22T03:00:00Z"}`},
+			},
+			wantReason: BaselineReasonIncompatible,
+			wantLabel:  baselineIncompatibleLabel,
+		},
+		{
+			name: "missing attempt start",
+			fake: &fakeGh{
+				runs:     map[string]string{"nightly-e2e.yml": `[{"databaseId":916,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"a","url":"https://example.test/916"}]`},
+				attempts: map[string]string{"916": `{"id":916,"run_attempt":1,"head_sha":"a","run_started_at":""}`},
+			},
+			wantReason: BaselineReasonQueryFailed,
+			wantLabel:  baselineQueryFailedLabel,
+		},
+		{
+			name: "next attempt query failure",
+			fake: &fakeGh{
+				runs: map[string]string{"nightly-e2e.yml": `[{"databaseId":917,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"a","url":"https://example.test/917"}]`},
+				attempts: map[string]string{
+					"917":   `{"id":917,"run_attempt":2,"head_sha":"a","run_started_at":"2026-12-22T04:00:00Z"}`,
+					"917:1": `{"id":917,"run_attempt":1,"head_sha":"a","run_started_at":"2026-12-22T03:00:00Z"}`,
+				},
+			},
+			wantReason: BaselineReasonQueryFailed,
+			wantLabel:  baselineQueryFailedLabel,
+		},
+		{
+			name: "next attempt metadata mismatch",
+			fake: &fakeGh{
+				runs: map[string]string{"nightly-e2e.yml": `[{"databaseId":918,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"a","url":"https://example.test/918"}]`},
+				attempts: map[string]string{
+					"918":   `{"id":918,"run_attempt":2,"head_sha":"a","run_started_at":"2026-12-22T04:00:00Z"}`,
+					"918:1": `{"id":918,"run_attempt":1,"head_sha":"a","run_started_at":"2026-12-22T03:00:00Z"}`,
+					"918:2": `{"id":918,"run_attempt":9,"head_sha":"a","run_started_at":"2026-12-22T04:00:00Z"}`,
+				},
+			},
+			wantReason: BaselineReasonIncompatible,
+			wantLabel:  baselineIncompatibleLabel,
+		},
+		{
+			name: "next attempt starts before current attempt",
+			fake: &fakeGh{
+				runs: map[string]string{"nightly-e2e.yml": `[{"databaseId":919,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"a","url":"https://example.test/919"}]`},
+				attempts: map[string]string{
+					"919":   `{"id":919,"run_attempt":2,"head_sha":"a","run_started_at":"2026-12-22T04:00:00Z"}`,
+					"919:1": `{"id":919,"run_attempt":1,"head_sha":"a","run_started_at":"2026-12-22T03:00:00Z"}`,
+					"919:2": `{"id":919,"run_attempt":2,"head_sha":"a","run_started_at":"2026-12-22T02:00:00Z"}`,
+				},
+			},
+			wantReason: BaselineReasonQueryFailed,
+			wantLabel:  baselineQueryFailedLabel,
+		},
+		{
+			name: "malformed artifact list",
+			fake: &fakeGh{
+				runs:      map[string]string{"nightly-e2e.yml": `[{"databaseId":920,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"a","url":"https://example.test/920"}]`},
+				artifacts: map[string]string{"920": `not-json`},
+			},
+			wantReason: BaselineReasonQueryFailed,
+			wantLabel:  baselineQueryFailedLabel,
+		},
+		{
+			name: "artifact missing timestamp",
+			fake: &fakeGh{
+				runs:      map[string]string{"nightly-e2e.yml": `[{"databaseId":921,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"a","url":"https://example.test/921"}]`},
+				artifacts: map[string]string{"921": `{"artifacts":[{"id":21,"name":"web-screenshots","expired":false}]}`},
+			},
+			wantReason: BaselineReasonIncompatible,
+			wantLabel:  baselineIncompatibleLabel,
+		},
+		{
+			name: "artifact invalid timestamp",
+			fake: &fakeGh{
+				runs:      map[string]string{"nightly-e2e.yml": `[{"databaseId":922,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"a","url":"https://example.test/922"}]`},
+				artifacts: map[string]string{"922": `{"artifacts":[{"id":22,"name":"web-screenshots","expired":false,"created_at":"not-a-time"}]}`},
+			},
+			wantReason: BaselineReasonIncompatible,
+			wantLabel:  baselineIncompatibleLabel,
+		},
+		{
+			name: "artifact missing id",
+			fake: &fakeGh{
+				runs:      map[string]string{"nightly-e2e.yml": `[{"databaseId":923,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"a","url":"https://example.test/923"}]`},
+				artifacts: map[string]string{"923": `{"artifacts":[{"id":0,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T03:01:00Z"}]}`},
+			},
+			wantReason: BaselineReasonIncompatible,
+			wantLabel:  baselineIncompatibleLabel,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			selection, err := SelectBaseline(context.Background(), BaselineOptions{
+				Workflows:    []string{"nightly-e2e.yml"},
+				Destination:  filepath.Join(t.TempDir(), "baseline"),
+				Repository:   "org/repo",
+				ExcludeRunID: 999,
+				Runner:       test.fake.runner,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if selection.Status != BaselineStatusUnavailable || selection.Reason != test.wantReason ||
+				selection.Label != test.wantLabel || selection.Run != nil {
+				t.Fatalf("selection = %+v", selection)
+			}
+		})
+	}
+}
+
+func TestSelectBaselineArtifactDispositions(t *testing.T) {
+	window := attemptWindow{start: mustParseTime(t, "2026-12-22T10:00:00Z"), end: ptrTime(mustParseTime(t, "2026-12-22T11:00:00Z"))}
+	if artifact, outcome := selectBaselineArtifact([]ghArtifact{
+		{ID: 1, Name: "other", CreatedAt: "2026-12-22T10:30:00Z"},
+	}, "web-screenshots", window, "nightly-e2e.yml"); outcome != baselineOutcomeMissing || artifact.ID != 0 {
+		t.Fatalf("missing = %+v %q", artifact, outcome)
+	}
+	if _, outcome := selectBaselineArtifact(nil, "web-screenshots", window, "ci.yml"); outcome != baselineOutcomeSkipped {
+		t.Fatalf("ci skip outcome = %q", outcome)
+	}
+	if _, outcome := selectBaselineArtifact([]ghArtifact{
+		{ID: 2, Name: "web-screenshots", CreatedAt: "2026-12-22T11:00:00Z"},
+	}, "web-screenshots", window, "nightly-e2e.yml"); outcome != baselineOutcomeIncompatible {
+		t.Fatalf("window-end artifact outcome = %q", outcome)
+	}
+	if _, outcome := selectBaselineArtifact([]ghArtifact{
+		{ID: 3, Name: "web-screenshots", CreatedAt: "2026-12-22T10:30:00Z", Expired: true},
+	}, "web-screenshots", window, "nightly-e2e.yml"); outcome != baselineOutcomeExpired {
+		t.Fatalf("expired outcome = %q", outcome)
+	}
+}
+
+func mustParseTime(t *testing.T, value string) time.Time {
+	t.Helper()
+	parsed, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parsed
+}
+
+func ptrTime(value time.Time) *time.Time {
+	return &value
 }
 
 func TestSelectBaselineSkipsCurrentRunAndFallsBackPastBadArtifacts(t *testing.T) {
