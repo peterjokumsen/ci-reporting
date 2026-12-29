@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "gate": {
+    "job": "ci-success",
+    "requiredJobs": [
+      {"id": "verify", "label": "Consumer verification"},
+      {"id": "ci-success", "label": "Required CI gate"}
+    ]
+  },
+  "artifacts": [
+    {"name": "unit-test-results", "file": "vitest-results.json", "target": "web-test.json"},
+    {"name": "coverage", "file": "lcov.info", "target": "lcov.info"},
+    {"name": "screenshots", "path": "screenshots"},
+    {"name": "expected-coverage", "file": "expected-coverage.json", "target": "expected-coverage.json"}
+  ],
+  "tests": [
+    {
+      "id": "web-unit",
+      "label": "Consumer web unit tests",
+      "platform": "node",
+      "producer": "verify",
+      "job": "verify",
+      "adapter": "vitest-json",
+      "path": "web-test.json"
+    }
+  ],
+  "coverage": [
+    {
+      "id": "web",
+      "label": "Consumer web",
+      "job": "verify",
+      "adapter": "lcov",
+      "path": "lcov.info",
+      "source": "coverage/lcov.info",
+      "reportName": "consumer-web"
+    }
+  ],
+  "sonar": {
+    "provider": "sonarcloud",
+    "job": "sonar",
+    "projectKey": "example-org_example-app"
+  },
+  "visual": {
+    "job": "e2e",
+    "artifactName": "screenshots",
+    "screenshotsPath": "screenshots",
+    "expectedCoveragePath": "expected-coverage.json",
+    "workflows": ["ci.yml"],
+    "branch": "main",
+    "scope": "affected",
+    "maxRuns": 30
+  },
+  "links": [
+    {
+      "label": "Repository documentation",
+      "url": "https://github.com/example-org/example-app#readme",
+      "kind": "docs"
+    }
+  ],
+  "producer": {"id": "consumer-report", "label": "Consumer CI report"},
+  "extension": {
+    "team": "platform",
+    "releaseTrain": "example"
+  }
+}

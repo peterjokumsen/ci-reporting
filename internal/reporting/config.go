@@ -118,6 +118,7 @@ type VisualConfig struct {
 	ExpectedCoveragePath string   `json:"expectedCoveragePath,omitempty"`
 	Workflows            []string `json:"workflows,omitempty"`
 	Branch               string   `json:"branch,omitempty"`
+	Scope                string   `json:"scope,omitempty"`
 	MaxRuns              int      `json:"maxRuns,omitempty"`
 }
 
@@ -463,10 +464,27 @@ func validateVisual(visual *VisualConfig) error {
 	if visual == nil {
 		return nil
 	}
+	normalizeVisualJob(visual)
+	if err := validateVisualArtifactAndPaths(visual); err != nil {
+		return err
+	}
+	if err := validateVisualScope(visual); err != nil {
+		return err
+	}
+	if err := validateVisualMaxRuns(visual); err != nil {
+		return err
+	}
+	return validateVisualWorkflows(visual)
+}
+
+func normalizeVisualJob(visual *VisualConfig) {
 	visual.Job = strings.TrimSpace(visual.Job)
 	if visual.Job == "" {
 		visual.Job = "e2e"
 	}
+}
+
+func validateVisualArtifactAndPaths(visual *VisualConfig) error {
 	visual.ArtifactName = strings.TrimSpace(visual.ArtifactName)
 	if !artifactNamePattern.MatchString(visual.ArtifactName) {
 		return fmt.Errorf("report config visual.artifactName is required and must be valid: %q", visual.ArtifactName)
@@ -482,15 +500,34 @@ func validateVisual(visual *VisualConfig) error {
 	if visual.ExpectedCoveragePath != "" && !safeConfigPath(visual.ExpectedCoveragePath) {
 		return errors.New("report config visual.expectedCoveragePath must be a safe relative path")
 	}
+	return nil
+}
+
+func validateVisualScope(visual *VisualConfig) error {
 	if visual.Branch == "" {
 		visual.Branch = "main"
 	}
+	visual.Scope = strings.TrimSpace(visual.Scope)
+	if visual.Scope == "" {
+		visual.Scope = "full"
+	}
+	if visual.Scope != "full" && visual.Scope != "affected" {
+		return fmt.Errorf("report config visual.scope must be full or affected (received: %q)", visual.Scope)
+	}
+	return nil
+}
+
+func validateVisualMaxRuns(visual *VisualConfig) error {
 	if visual.MaxRuns == 0 {
 		visual.MaxRuns = 30
 	}
 	if visual.MaxRuns < 1 || visual.MaxRuns > 100 {
 		return errors.New("report config visual.maxRuns must be between 1 and 100")
 	}
+	return nil
+}
+
+func validateVisualWorkflows(visual *VisualConfig) error {
 	if len(visual.Workflows) == 0 {
 		return errors.New("report config visual.workflows must contain at least one workflow file name")
 	}

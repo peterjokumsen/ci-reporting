@@ -436,7 +436,7 @@ func TestVisualHelpers(t *testing.T) {
 	if _, ok := parseRunIDValue(-1); ok {
 		t.Fatal("negative run id should not parse")
 	}
-	if convertCurrentContext(Context{}, "succeeded") != nil {
+	if convertCurrentContext(Context{}, "succeeded", "full") != nil {
 		t.Fatal("empty context should stay nil")
 	}
 	if stringPointerOrNil("") != nil || stringPointerOrNil("x") == nil {

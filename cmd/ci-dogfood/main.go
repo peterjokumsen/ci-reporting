@@ -81,6 +81,7 @@ func runVisual(args []string) {
 	jobsPath := fs.String("jobs", "", "jobs evidence JSON")
 	captureResult := fs.String("capture-result", "", "capture job result (success/failure/skipped/cancelled)")
 	compareResult := fs.String("compare-result", "", "comparison command result (success/failure/skipped)")
+	scope := fs.String("scope", "full", "visual capture scope (full or affected)")
 	metadataOutput := fs.String("metadata-output", "", "generic report metadata output path")
 	evidenceOutput := fs.String("evidence-output", "", "visual evidence JSON output path")
 	fs.Parse(args)
@@ -92,6 +93,7 @@ func runVisual(args []string) {
 		JobsPath:              *jobsPath,
 		CaptureResult:         *captureResult,
 		CompareResult:         *compareResult,
+		Scope:                 *scope,
 		MetadataOutputPath:    *metadataOutput,
 		EvidenceOutputPath:    *evidenceOutput,
 	})

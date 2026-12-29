@@ -157,6 +157,7 @@ func TestExampleConsumerFilesArePresentAndIndependent(t *testing.T) {
 		"examples/consumer-repo/.github/ci-report/expected-coverage.json",
 		"examples/consumer-repo/.github/ci-report/dashboard.json",
 		"examples/consumer-repo/.github/ci-report/report-config.json",
+		"examples/consumer-repo/.github/ci-report/retention-report-config.json",
 		"examples/consumer-repo/scripts/generate-example-screenshots.sh",
 		"examples/consumer-repo/README.md",
 	} {
@@ -193,6 +194,14 @@ func TestMinimalConsumerExampleAndProgressiveConfig(t *testing.T) {
 	}
 	if len(config.Artifacts) == 0 || len(config.Tests) == 0 || len(config.Coverage) == 0 || config.Sonar == nil || config.Visual == nil || len(config.Extension) == 0 {
 		t.Fatalf("example report config should demonstrate progressive features: %+v", config)
+	}
+	retentionConfigText := readContractFile(t, root, "examples/consumer-repo/.github/ci-report/retention-report-config.json")
+	retentionConfig, err := reporting.ParseConfig([]byte(retentionConfigText))
+	if err != nil {
+		t.Fatalf("example retention-report-config.json is invalid: %v", err)
+	}
+	if retentionConfig.Visual == nil || retentionConfig.Visual.Scope != "affected" {
+		t.Fatalf("retention example should demonstrate affected visual scope: %+v", retentionConfig.Visual)
 	}
 
 	exampleReadme := readContractFile(t, root, "examples/consumer-repo/README.md")

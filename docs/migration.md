@@ -76,7 +76,45 @@ Repositories with custom report builders can keep using `ci-report build` and
 The working advanced example is
 [`examples/consumer-repo/.github/workflows/ci-report.yml`](../examples/consumer-repo/.github/workflows/ci-report.yml).
 
-## 5. Versions, retention and failure modes
+## 5. Per-project visual retention migration
+
+The per-project `projects` and `retention` fields are optional additions to the
+existing manifest/dashboard `schemaVersion: 1`; no schema bump or consumer code
+change is required. Existing consumers/viewers ignore optional fields, and old
+manifests/snapshots remain valid. A pre-retention nightly snapshot without
+`visual-state.json` is migrated on the next retained nightly assembly after its
+manifest, PNG assets, checksums and provenance are validated.
+
+To adopt retention, opt into trusted snapshot restoration and retention on an
+exact release tag that contains the feature:
+
+```yaml
+jobs:
+  report:
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    concurrency:
+      group: ci-report-${{ github.repository }}-nightly
+      cancel-in-progress: false
+    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@<exact-release-tag>
+    with:
+      existing_site_artifact_name: ci-report-site
+      discover_existing_site: 'true'
+      retain_visual_evidence: 'true'
+      max_retained_projects: '50'
+      max_retained_age_days: '30'
+```
+
+Baseline selection and snapshot retention are separate operations: baseline
+selection chooses compatible historical baselines per project for current
+captures (`#118`), while retention preserves the latest valid per-project visual
+report when a later CI run skips or does not affect that project (`#124`/`#109`).
+For recovery/rollback steps and bounded cost measurements, see
+[workflows.md](workflows.md#trusted-snapshot-retention-recovery-and-cost-bounds).
+
+## 6. Versions, retention and failure modes
 
 - **Pinning/upgrades:** upgrade CLI and viewer together on exact tags.
   `reusable-report.yml` callers update only the pinned workflow reference;
@@ -90,8 +128,13 @@ The working advanced example is
 - **Artifacts/retention:** `reusable-report.yml` defaults to 14-day artifact
   retention (configurable 1–90 days) and `max_prs: 5` (1–100). Existing site
   snapshots can be preserved with `existing_site_artifact_name` +
-  `existing_site_run_id`; restore is nightly-only and requires trusted
-  provenance and caller-side concurrency serialization.
+  `existing_site_run_id`, or discovered safely on `trusted_branch` with
+  `discover_existing_site: 'true'`; restore is nightly-only and requires trusted
+  provenance and caller-side concurrency serialization. Nightly
+  `retain_visual_evidence` preserves the latest valid visual report per project
+  across skipped/affected-only runs (default 50 projects / 30 days; explicit
+  retirement and expiry/pruning diagnostics supported). PR reports are
+  artifact-only and never consume or write trusted snapshot state.
 - **Hosting:** reusable workflows never deploy or request Pages/OIDC
   credentials. Deployment remains consumer-managed.
 - **Failure modes:** missing/expired/invalid optional evidence yields an honest

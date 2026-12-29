@@ -202,6 +202,38 @@ exact tag with no `pre_release_tooling_run_id`, verify derived tag, checksums an
 native artifact outputs, and do not treat pre-release candidate runs as released
 consumer evidence. Never present an unpublished release as consumable.
 
+## Per-project visual retention (source dogfooding)
+
+The source lane uses compatible per-project baseline selection (`--current
+evidence/viewer-screenshots`) and trusted nightly snapshot publishing with
+per-project retention (`--retain-visual --max-retained-projects 50
+--max-retained-age-days 30`). On each trusted nightly publication:
+
+- The latest dashboard/run provenance always reflects the latest trusted source
+  run, even when that run skipped E2E and uploaded no screenshots.
+- Previously valid per-project screenshot evidence, current/previous/diff
+  assets, original run/attempt/commit, baseline artifact/run provenance and
+  comparison status remain intact and are labeled as retained/stale separately
+  from the current run's `not-run`/`not-affected`/failed/partial/unknown capture
+  status.
+- Expired snapshots (`expired-snapshot`) surface `retention.status=unavailable`
+  instead of silently restoring unverified data; corrupt state/checksums/path
+  collisions fail closed for retained evidence. Re-run the report with an
+  explicit valid snapshot run/artifact to recover.
+- PR source artifacts remain artifact-only and never read or write trusted
+  snapshot state; `publish-pages` serializes publication with its concurrency
+  group and rejects delayed older runs/lower attempts from overwriting newer
+  snapshots.
+- The released lane remains pinned to its exact published release tag until the
+  release containing per-project retention is published and verified; no
+  floating fallback is used.
+- Cost bounds remain R0: no new jobs/services/secrets/CI reruns; bounded
+  snapshot discovery (≤5 pages × 50 report runs), existing baseline lookback
+  (30 runs/workflow, ≤256 MiB artifact downloads), one latest snapshot per
+  project, default ≤50 projects/30 days, metadata state ≤16 MiB, with retained
+  assets copied only when needed. See
+  [workflows.md](workflows.md#trusted-snapshot-retention-recovery-and-cost-bounds).
+
 ## Trusted GitHub Pages publishing
 
 `publish-pages` lives in `dogfood.yml` as a separate privileged job from reusable workflow
@@ -269,6 +301,12 @@ gallery/comparison layouts (merged on `main` for upcoming `v0.4.0`); see
 
 ### Bounded retention
 
+Per-project visual retention stores one latest valid snapshot per project in
+`nightly/visual-state.json` (checksummed assets, default max 50 projects / 30
+days), with explicit retirement/expiry/pruning diagnostics and no extra paid
+storage or CI runs. See
+[workflows.md](workflows.md#trusted-snapshot-retention-recovery-and-cost-bounds).
+
 | Artifact | Retention | Notes |
 |---|---|---|
 | CI evidence (`go-*`, `web-*`, `e2e-results`, `dogfood-config`, candidate tools/viewer) | 14 days | `viewer-screenshots` 30 days for baselines |
@@ -280,6 +318,13 @@ gallery/comparison layouts (merged on `main` for upcoming `v0.4.0`); see
 | Published snapshots | current `nightly/` replaced; `max_prs: 5` in assembly | PR reports not hosted on Pages |
 
 ### Failure handling and rollback
+
+Retained visual failures fail closed: invalid/expired/corrupt snapshots never
+replace trusted evidence and surface `retention.status=unavailable`. Restore a
+known-good snapshot run explicitly (`existing_site_run_id` / explicit artifact
+download) and reassemble; state inside prior snapshot artifacts remains
+immutable. Explicitly retired projects are removed from retained evidence and
+recorded; delayed older runs/attempts cannot overwrite newer snapshots.
 
 - Failed/missing upstream jobs produce a truthful dashboard/report where
   feasible; missing/cancelled evidence is reported as incomplete, never

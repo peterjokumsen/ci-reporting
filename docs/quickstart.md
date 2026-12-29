@@ -91,6 +91,36 @@ symlinks, and needs caller-side concurrency serialization. Missing or expired
 optional evidence is reported as unavailable rather than fabricated; invalid
 config, unsafe artifacts, provenance errors and release mismatches fail closed.
 
+### Optional per-project visual retention
+
+For nightly reports that capture affected projects only, opt into trusted
+snapshot discovery/restoration with a caller concurrency group so skipped
+projects keep their latest valid visual report while the dashboard always
+reflects the latest run. Use the exact release tag containing the feature:
+
+```yaml
+jobs:
+  report:
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    concurrency:
+      group: ci-report-${{ github.repository }}-nightly
+      cancel-in-progress: false
+    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@<exact-release-tag>
+    with:
+      existing_site_artifact_name: ci-report-site
+      discover_existing_site: 'true'
+      retain_visual_evidence: 'true'
+```
+
+Retention defaults to one latest valid report per project, max 50 projects and
+30 days; use `retire_visual_projects`, `max_retained_projects` and
+`max_retained_age_days` to control it. PR reports never retain trusted state.
+See [workflows.md](workflows.md#trusted-snapshot-retention-recovery-and-cost-bounds)
+for provenance, recovery/rollback and R0 cost bounds.
+
 ## 3. Optional consumer-managed deployment
 
 The reusable workflow only produces artifacts; it never requests deployment
