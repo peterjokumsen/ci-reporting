@@ -226,6 +226,112 @@ func TestResolveRejectsAmbiguousUntrustedAndIncompleteEvidence(t *testing.T) {
 	}
 }
 
+func TestResolveRejectsUntrustedRunsAndReadFailures(t *testing.T) {
+	runs := map[string]any{"total_count": 3, "workflow_runs": []any{
+		func() map[string]any {
+			run := trustedRunJSON(40, 1, "push", "success", "main", ".github/workflows/report.yml", "2026-12-29T10:00:00Z")
+			run["pull_requests"] = []any{map[string]any{"number": 4}}
+			return run
+		}(),
+		trustedRunJSON(41, 1, "push", "success", "main", ".github/workflows/other.yml", "2026-12-29T09:00:00Z"),
+		func() map[string]any {
+			run := trustedRunJSON(42, 1, "push", "success", "main", ".github/workflows/report.yml", "2026-12-29T08:00:00Z")
+			run["head_repository"] = map[string]any{"full_name": "fork/repo"}
+			return run
+		}(),
+	}}
+	fake := &fakeGitHub{runs: map[string]string{"page1": writeJSON(t, "", runs)}}
+	selection, err := Resolve(context.Background(), Options{
+		Repository: "org/repo", CurrentRunID: 1, ArtifactName: "snapshot",
+		WorkflowPath: ".github/workflows/report.yml", Branch: "main", Runner: fake.runner,
+	})
+	if err != nil || selection.Status != StatusNone || selection.Reason != ReasonNoSnapshot {
+		t.Fatalf("untrusted runs should be ignored: %+v err=%v", selection, err)
+	}
+
+	fake.runs["page1"] = writeJSON(t, "", map[string]any{"total_count": 1, "workflow_runs": []any{
+		trustedRunJSON(43, 1, "push", "success", "main", ".github/workflows/report.yml", "2026-12-29T10:00:00Z"),
+	}})
+	fake.attempts = nil
+	if _, err := Resolve(context.Background(), Options{
+		Repository: "org/repo", CurrentRunID: 1, ArtifactName: "snapshot",
+		WorkflowPath: ".github/workflows/report.yml", Branch: "main", Runner: fake.runner,
+	}); err == nil {
+		t.Fatal("missing attempt metadata should fail closed")
+	}
+
+	dupRuns := make([]any, 50)
+	for i := range dupRuns {
+		dupRuns[i] = trustedRunJSON(int64(1000+i), 1, "push", "success", "main", ".github/workflows/other.yml", "2026-12-29T10:00:00Z")
+	}
+	duplicate := &fakeGitHub{runs: map[string]string{
+		"page1": writeJSON(t, "", map[string]any{"total_count": 51, "workflow_runs": dupRuns}),
+		"page2": writeJSON(t, "", map[string]any{"total_count": 51, "workflow_runs": []any{dupRuns[0]}}),
+	}}
+	if _, err := Resolve(context.Background(), Options{
+		Repository: "org/repo", CurrentRunID: 1, ArtifactName: "snapshot",
+		WorkflowPath: ".github/workflows/report.yml", Branch: "main", Runner: duplicate.runner, MaxPages: 2,
+	}); err == nil || !strings.Contains(err.Error(), "duplicate workflow run") {
+		t.Fatalf("duplicate run page should fail: %v", err)
+	}
+	badJSON := &fakeGitHub{runs: map[string]string{"page1": "not json"}}
+	if _, err := Resolve(context.Background(), Options{
+		Repository: "org/repo", CurrentRunID: 1, ArtifactName: "snapshot",
+		WorkflowPath: ".github/workflows/report.yml", Branch: "main", Runner: badJSON.runner,
+	}); err == nil {
+		t.Fatal("malformed runs page should fail")
+	}
+	fake.attempts = map[string]string{"43:1": writeJSON(t, "", trustedAttemptJSON(99, 1, "push", "success", "main", ".github/workflows/report.yml", "2026-12-29T10:00:00Z"))}
+	if _, err := Resolve(context.Background(), Options{
+		Repository: "org/repo", CurrentRunID: 1, ArtifactName: "snapshot",
+		WorkflowPath: ".github/workflows/report.yml", Branch: "main", Runner: fake.runner,
+	}); err == nil {
+		t.Fatal("attempt mismatch should fail")
+	}
+	fake.attempts = map[string]string{"43:1": "not json"}
+	if _, err := Resolve(context.Background(), Options{
+		Repository: "org/repo", CurrentRunID: 1, ArtifactName: "snapshot",
+		WorkflowPath: ".github/workflows/report.yml", Branch: "main", Runner: fake.runner,
+	}); err == nil {
+		t.Fatal("malformed attempt metadata should fail")
+	}
+	fake.attempts = map[string]string{"43:1": writeJSON(t, "", trustedAttemptJSON(43, 1, "pull_request", "success", "main", ".github/workflows/report.yml", "2026-12-29T10:00:00Z"))}
+	if _, err := Resolve(context.Background(), Options{
+		Repository: "org/repo", CurrentRunID: 1, ArtifactName: "snapshot",
+		WorkflowPath: ".github/workflows/report.yml", Branch: "main", Runner: fake.runner,
+	}); err == nil {
+		t.Fatal("unsupported attempt event should fail")
+	}
+	fake.attempts = map[string]string{"43:1": writeJSON(t, "", map[string]any{"id": 43, "run_attempt": 1, "event": "push", "status": "completed", "conclusion": "success",
+		"head_branch": "main", "path": ".github/workflows/report.yml", "run_started_at": "bad-time",
+		"repository": map[string]any{"full_name": "org/repo"}, "head_repository": map[string]any{"full_name": "org/repo"}})}
+	if _, err := Resolve(context.Background(), Options{
+		Repository: "org/repo", CurrentRunID: 1, ArtifactName: "snapshot",
+		WorkflowPath: ".github/workflows/report.yml", Branch: "main", Runner: fake.runner,
+	}); err == nil || !strings.Contains(err.Error(), "run_started_at") {
+		t.Fatalf("invalid attempt timestamp should fail: %v", err)
+	}
+	fake.attempts = map[string]string{"43:1": writeJSON(t, "", trustedAttemptJSON(43, 1, "push", "success", "main", ".github/workflows/report.yml", "2026-12-29T10:00:00Z"))}
+	fake.artifacts = map[string]string{"43": writeJSON(t, "", map[string]any{"total_count": 1, "artifacts": []any{
+		map[string]any{"id": 0, "name": "snapshot", "expired": false, "created_at": "2026-12-29T10:05:00Z"},
+	}})}
+	if _, err := Resolve(context.Background(), Options{
+		Repository: "org/repo", CurrentRunID: 1, ArtifactName: "snapshot",
+		WorkflowPath: ".github/workflows/report.yml", Branch: "main", Runner: fake.runner,
+	}); err == nil {
+		t.Fatal("invalid artifact id should fail")
+	}
+	fake.artifacts["43"] = writeJSON(t, "", map[string]any{"total_count": 1, "artifacts": []any{
+		map[string]any{"id": 431, "name": "snapshot", "expired": false, "created_at": "bad-time"},
+	}})
+	if _, err := Resolve(context.Background(), Options{
+		Repository: "org/repo", CurrentRunID: 1, ArtifactName: "snapshot",
+		WorkflowPath: ".github/workflows/report.yml", Branch: "main", Runner: fake.runner,
+	}); err == nil {
+		t.Fatal("invalid artifact timestamp should fail")
+	}
+}
+
 func TestResolveValidationAndPaginationBounds(t *testing.T) {
 	base := Options{Repository: "org/repo", CurrentRunID: 1, ArtifactName: "snapshot", WorkflowPath: ".github/workflows/report.yml", Branch: "main", Runner: (&fakeGitHub{}).runner}
 	for name, mutate := range map[string]func(*Options){
