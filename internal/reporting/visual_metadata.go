@@ -449,8 +449,7 @@ func expectedScenariosByApp(expected []screenshotreport.ExpectedScenario) map[st
 }
 
 func orderedProjectApps(
-	expectedByApp map[string]map[string]bool,
-	actualByApp map[string]map[string]bool,
+	expectedByApp, actualByApp map[string]map[string]bool,
 ) []string {
 	apps := map[string]bool{}
 	for app := range actualByApp {
