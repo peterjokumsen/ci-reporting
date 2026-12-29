@@ -438,7 +438,7 @@ func TestRetentionRetainsPreviousEvidenceOnFailedPartialEmptyAndCorruptCaptures(
 				projects:         []retentionProjectFixture{{app: "alpha", entryStatus: StatusChanged, baselineRun: 152, currentColor: testWhite}},
 				affectedProjects: []string{"alpha"},
 			},
-			wantStatus: CaptureStatusFailed, wantReason: "invalid-current-evidence",
+			wantStatus: CaptureStatusPartial, wantReason: "current-capture-partial",
 		},
 		{
 			name: "empty",
@@ -757,5 +757,157 @@ func TestAssembleLegacyVisualSnapshotRetainsWithoutStateFile(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(next, "nightly", VisualStateFileName)); err != nil {
 		t.Fatalf("state missing after legacy migration: %v", err)
+	}
+}
+
+func TestRetentionDistinguishesAffectedMissingFromUnaffected(t *testing.T) {
+	root := t.TempDir()
+	base := retentionReportFixture{
+		runID: 800, attempt: 1, sha: strings.Repeat("a", 40),
+		captureStatus: "succeeded", captureScope: "affected", captureComplete: true,
+		projects:         []retentionProjectFixture{{app: "alpha", entryStatus: StatusChanged, baselineRun: 750, currentColor: testBlack}},
+		affectedProjects: []string{"alpha"},
+	}
+	site, _ := assembleRetention(t, root, "", base, nil)
+
+	// beta is affected and captured; alpha is also affected but missing from the
+	// successful capture. It must be reported partial/affected-project-not-captured,
+	// not as unaffected.
+	missingAffected := retentionReportFixture{
+		runID: 801, attempt: 1, sha: strings.Repeat("b", 40),
+		captureStatus: "succeeded", captureScope: "affected", captureComplete: true,
+		projects:         []retentionProjectFixture{{app: "beta", entryStatus: StatusNew, baselineRun: 751, currentColor: testWhite}},
+		affectedProjects: []string{"alpha", "beta"},
+	}
+	site, _ = assembleRetention(t, root, site, missingAffected, nil)
+	manifest := loadManifestForTest(t, site)
+	alpha := assertProjectEvidence(t, manifest, "alpha", true, 800, "affected-project-not-captured")
+	if alpha.Capture.Status != CaptureStatusPartial || alpha.Capture.Reason != "affected-project-not-captured" {
+		t.Fatalf("affected missing capture = %+v", alpha.Capture)
+	}
+	beta := assertProjectEvidence(t, manifest, "beta", false, 801, "")
+	if beta.Capture.Status != CaptureStatusSucceeded {
+		t.Fatalf("captured beta status = %+v", beta.Capture)
+	}
+
+	// gamma is known to be unaffected and missing; it is retained as not-affected.
+	unaffected := retentionReportFixture{
+		runID: 802, attempt: 1, sha: strings.Repeat("c", 40),
+		captureStatus: "succeeded", captureScope: "affected", captureComplete: true,
+		projects:         []retentionProjectFixture{{app: "beta", entryStatus: StatusUnchanged, baselineRun: 752, currentColor: testWhite}},
+		affectedProjects: []string{"beta"},
+	}
+	next, _ := assembleRetention(t, root, site, unaffected, nil)
+	manifest = loadManifestForTest(t, next)
+	alpha = assertProjectEvidence(t, manifest, "alpha", true, 800, "current-capture-not-affected")
+	if alpha.Capture.Status != CaptureStatusNotAffected {
+		t.Fatalf("unaffected capture = %+v", alpha.Capture)
+	}
+}
+
+func TestRetentionPreservesDistinctCaptureStatuses(t *testing.T) {
+	cases := []struct {
+		name       string
+		capture    ProjectCaptureInfo
+		invalid    string
+		wantStatus string
+		wantReason string
+	}{
+		{"skipped", ProjectCaptureInfo{Status: CaptureStatusNotRun}, retentionReasonCaptureSkipped, CaptureStatusNotRun, retentionReasonCaptureSkipped},
+		{"failed", ProjectCaptureInfo{Status: CaptureStatusFailed}, retentionReasonCaptureFailed, CaptureStatusFailed, retentionReasonCaptureFailed},
+		{"partial", ProjectCaptureInfo{Status: CaptureStatusPartial}, retentionReasonCapturePartial, CaptureStatusPartial, retentionReasonCapturePartial},
+		{"unknown", ProjectCaptureInfo{Status: CaptureStatusUnknown}, retentionReasonCaptureUnknown, CaptureStatusUnknown, retentionReasonCaptureUnknown},
+		{"not-affected", ProjectCaptureInfo{Status: CaptureStatusNotAffected}, retentionReasonNotAffected, CaptureStatusNotAffected, retentionReasonNotAffected},
+		{"invalid-succeeded", ProjectCaptureInfo{Status: CaptureStatusSucceeded}, retentionReasonInvalidEvidence, CaptureStatusFailed, retentionReasonInvalidEvidence},
+		{"incomplete-succeeded", ProjectCaptureInfo{Status: CaptureStatusSucceeded, Complete: boolPtr(false)}, retentionReasonCapturePartial, CaptureStatusPartial, retentionReasonCapturePartial},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			got := normalizeInvalidProjectCapture(testCase.capture, testCase.invalid)
+			if got.Status != testCase.wantStatus || got.Reason != testCase.wantReason {
+				t.Fatalf("normalize = %+v, want status=%s reason=%s", got, testCase.wantStatus, testCase.wantReason)
+			}
+			if got.Status != CaptureStatusUnknown && (got.Complete == nil || *got.Complete) {
+				t.Fatalf("normalized %s capture must be incomplete: %+v", testCase.name, got)
+			}
+		})
+	}
+
+	// Missing project capture-status derivation keeps each status distinct.
+	missingCases := []struct {
+		name       string
+		global     string
+		scope      string
+		affected   map[string]bool
+		known      bool
+		app        string
+		wantStatus string
+		wantReason string
+	}{
+		{"affected-missing", CaptureStatusSucceeded, "affected", map[string]bool{"alpha": true}, true, "alpha", CaptureStatusPartial, "affected-project-not-captured"},
+		{"unaffected-missing", CaptureStatusSucceeded, "affected", map[string]bool{"beta": true}, true, "alpha", CaptureStatusNotAffected, retentionReasonNotAffected},
+		{"unknown-success-missing", CaptureStatusSucceeded, "full", nil, false, "alpha", CaptureStatusUnknown, retentionReasonProjectNotCapture},
+		{"skipped-missing", CaptureStatusNotRun, "unknown", nil, false, "alpha", CaptureStatusNotRun, retentionReasonCaptureSkipped},
+		{"failed-missing", CaptureStatusFailed, "affected", map[string]bool{"alpha": true}, true, "alpha", CaptureStatusFailed, retentionReasonCaptureFailed},
+		{"partial-missing", CaptureStatusPartial, "affected", map[string]bool{"alpha": true}, true, "alpha", CaptureStatusPartial, retentionReasonCapturePartial},
+		{"not-affected-missing", CaptureStatusNotAffected, "affected", nil, false, "alpha", CaptureStatusNotAffected, retentionReasonNotAffected},
+	}
+	for _, testCase := range missingCases {
+		t.Run("missing/"+testCase.name, func(t *testing.T) {
+			got := captureForMissingProject(testCase.app, testCase.global, testCase.scope, testCase.affected, testCase.known)
+			if got.Status != testCase.wantStatus || got.Reason != testCase.wantReason {
+				t.Fatalf("missing capture = %+v", got)
+			}
+		})
+	}
+}
+
+func TestRetentionInvalidPreviousStatePersistsFreshEvidenceRecovery(t *testing.T) {
+	root := t.TempDir()
+	site, _ := assembleRetention(t, root, "", retentionReportFixture{
+		runID: 900, attempt: 1, sha: strings.Repeat("a", 40),
+		captureStatus: "succeeded", captureScope: "affected", captureComplete: true,
+		projects:         []retentionProjectFixture{{app: "alpha", entryStatus: StatusChanged, baselineRun: 850, currentColor: testBlack}},
+		affectedProjects: []string{"alpha"},
+	}, nil)
+	statePath := filepath.Join(site, "nightly", VisualStateFileName)
+	if err := os.WriteFile(statePath, []byte("{not-json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Fresh valid evidence must be published and persisted even though the
+	// previous state was invalid; untrusted historical alpha is discarded.
+	recovered, _ := assembleRetention(t, root, site, retentionReportFixture{
+		runID: 901, attempt: 1, sha: strings.Repeat("b", 40),
+		captureStatus: "succeeded", captureScope: "affected", captureComplete: true,
+		projects:         []retentionProjectFixture{{app: "beta", entryStatus: StatusNew, baselineRun: 851, currentColor: testWhite}},
+		affectedProjects: []string{"beta"},
+	}, nil)
+	manifest := loadManifestForTest(t, recovered)
+	if manifest.Retention == nil || manifest.Retention.Reason != RetentionReasonInvalidState {
+		t.Fatalf("recovery diagnostic = %+v", manifest.Retention)
+	}
+	if len(manifest.Projects) != 1 || manifest.Projects[0].App != "beta" || len(manifest.Entries) != 1 {
+		t.Fatalf("fresh evidence not preserved or stale evidence restored: %+v entries=%+v", manifest.Projects, manifest.Entries)
+	}
+	if state, found, err := loadPreviousVisualState(filepath.Join(recovered, "nightly")); err != nil || !found || len(state.Projects) != 1 || state.Projects[0].App != "beta" {
+		t.Fatalf("fresh state not persisted: found=%v err=%v state=%+v", found, err, state)
+	}
+
+	// The next skipped capture must retain the fresh evidence from the recovery run.
+	next, _ := assembleRetention(t, root, recovered, retentionReportFixture{
+		runID: 902, attempt: 1, sha: strings.Repeat("c", 40),
+		captureStatus: "not-run", captureScope: "unknown", captureComplete: false,
+	}, nil)
+	manifest = loadManifestForTest(t, next)
+	if len(manifest.Projects) != 1 || manifest.Projects[0].App != "beta" {
+		t.Fatalf("fresh evidence lost after skipped capture: %+v", manifest.Projects)
+	}
+	beta := assertProjectEvidence(t, manifest, "beta", true, 901, "current-capture-skipped")
+	if beta.Capture.Status != CaptureStatusNotRun {
+		t.Fatalf("skipped capture status = %+v", beta.Capture)
+	}
+	if manifest.Retention.Status != RetentionStatusApplied || len(manifest.Retention.RetainedProjects) != 1 || manifest.Retention.RetainedProjects[0] != "beta" {
+		t.Fatalf("skipped retention = %+v", manifest.Retention)
 	}
 }

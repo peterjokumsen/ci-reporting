@@ -22,6 +22,7 @@ const (
 	retentionReasonCapturePartial    = "current-capture-partial"
 	retentionReasonCaptureUnknown    = "current-capture-unknown"
 	retentionReasonNotAffected       = "current-capture-not-affected"
+	retentionReasonAffectedMissing   = "affected-project-not-captured"
 	retentionReasonInvalidEvidence   = "invalid-current-evidence"
 	retentionReasonEmptyCapture      = "empty-capture"
 	retentionReasonNewerEvidence     = "newer-evidence-retained"
@@ -149,29 +150,12 @@ func applyVisualRetention(
 	incomingRun := runProvenanceFromDashboardMeta(dashboard)
 
 	previousState, previousFound, stateErr := loadPreviousVisualState(previousTarget)
-	if stateErr != nil {
-		// Fail closed for retained evidence and surface the diagnostic state while
-		// still allowing the latest CI dashboard and current evidence to publish.
-		merged := mergeWithoutRetention(current, hasManifest, &RetentionInfo{
-			Status:      RetentionStatusUnavailable,
-			Reason:      RetentionReasonInvalidState,
-			MaxProjects: maxProjects,
-			MaxAgeDays:  maxAgeDays,
-		})
-		if err := writeManifest(filepath.Join(stagingDir, ManifestFileName), merged); err != nil {
-			return Manifest{}, false, err
-		}
-		if err := updateDashboardVisualRetention(filepath.Join(stagingDir, DashboardFileName), merged); err != nil {
-			return Manifest{}, false, err
-		}
-		state := &visualState{SchemaVersion: VisualStateSchema, UpdatedAt: nowRFC, SourceRun: incomingRun, Projects: []retainedProject{}}
-		if err := writeVisualState(filepath.Join(stagingDir, VisualStateFileName), state); err != nil {
-			return Manifest{}, false, err
-		}
-		return merged, true, nil
-	}
-	if !previousFound {
+	stateInvalid := stateErr != nil
+	if stateInvalid || !previousFound {
+		// Invalid historical state is discarded (fail closed for retained evidence),
+		// but valid current evidence is still persisted into a fresh state below.
 		previousState = &visualState{SchemaVersion: VisualStateSchema, UpdatedAt: nowRFC, Projects: []retainedProject{}}
+		previousFound = false
 	}
 
 	candidates, globalStatus, globalScope, affected, affectedKnown, err := extractCurrentCandidates(
@@ -268,15 +252,15 @@ func applyVisualRetention(
 		}
 		capture := candidate.capture
 		if candidate.invalidReason != "" {
-			capture.Status = CaptureStatusFailed
-			capture.Complete = boolPtr(false)
-			capture.Reason = candidate.invalidReason
+			capture = normalizeInvalidProjectCapture(capture, candidate.invalidReason)
 		}
 		if previous != nil {
 			merged[app] = &mergedProject{
 				app: app, capture: capture,
 				evidence: &ProjectEvidence{
-					Run: cloneRunProvenance(previous.Run), Retained: true, Reason: retentionReasonForCapture(capture),
+					Run:      cloneRunProvenance(previous.Run),
+					Retained: true,
+					Reason:   retentionReasonForCapture(capture),
 				},
 				baseline: cloneBaseline(previous.Baseline), state: previous,
 			}
@@ -374,6 +358,13 @@ func applyVisualRetention(
 	)
 	if err != nil {
 		return Manifest{}, false, err
+	}
+	if stateInvalid {
+		if manifest.Retention == nil {
+			manifest.Retention = &RetentionInfo{MaxProjects: maxProjects, MaxAgeDays: maxAgeDays}
+		}
+		manifest.Retention.Status = RetentionStatusUnavailable
+		manifest.Retention.Reason = RetentionReasonInvalidState
 	}
 	if err := cleanupUnreferencedImages(stagingDir, manifest); err != nil {
 		return Manifest{}, false, err
@@ -834,16 +825,22 @@ func extractCurrentCandidates(
 		} else {
 			project.valid = false
 			switch {
-			case len(project.entries) == 0 && project.capture.Status == CaptureStatusSucceeded:
-				project.invalidReason = retentionReasonEmptyCapture
-			case project.capture.Status == CaptureStatusSucceeded && project.capture.Complete != nil && !*project.capture.Complete:
-				project.invalidReason = retentionReasonCapturePartial
 			case project.capture.Status == CaptureStatusFailed:
 				project.invalidReason = retentionReasonCaptureFailed
+			case project.capture.Status == CaptureStatusPartial:
+				project.invalidReason = retentionReasonCapturePartial
 			case project.capture.Status == CaptureStatusNotRun:
 				project.invalidReason = retentionReasonCaptureSkipped
 			case project.capture.Status == CaptureStatusNotAffected:
 				project.invalidReason = retentionReasonNotAffected
+			case project.capture.Status == CaptureStatusUnknown:
+				project.invalidReason = retentionReasonCaptureUnknown
+			case globalStatus == CaptureStatusFailed:
+				project.invalidReason = retentionReasonCaptureFailed
+			case len(project.entries) == 0 && project.capture.Status == CaptureStatusSucceeded:
+				project.invalidReason = retentionReasonEmptyCapture
+			case project.capture.Status == CaptureStatusSucceeded && project.capture.Complete != nil && !*project.capture.Complete:
+				project.invalidReason = retentionReasonCapturePartial
 			default:
 				project.invalidReason = retentionReasonCaptureUnknown
 			}
@@ -860,15 +857,21 @@ func captureForMissingProject(
 ) ProjectCaptureInfo {
 	reason := ""
 	status := globalStatus
+	var complete *bool = boolPtr(false)
 	switch {
 	case affectedKnown && !affected[app]:
 		status = CaptureStatusNotAffected
 		reason = retentionReasonNotAffected
-	case status == CaptureStatusSucceeded && globalScope == "affected":
-		status = CaptureStatusNotAffected
-		reason = retentionReasonNotAffected
+	case affectedKnown && affected[app] && status == CaptureStatusSucceeded:
+		// Explicitly affected project missing from an otherwise successful capture
+		// is an incomplete capture, not an unaffected project.
+		status = CaptureStatusPartial
+		reason = retentionReasonAffectedMissing
 	case status == CaptureStatusSucceeded:
+		// Without an explicit affected-project set, absence cannot prove the
+		// project was unaffected; retain evidence and report unknown capture.
 		status = CaptureStatusUnknown
+		complete = nil
 		reason = retentionReasonProjectNotCapture
 	case status == CaptureStatusNotRun:
 		reason = retentionReasonCaptureSkipped
@@ -876,12 +879,65 @@ func captureForMissingProject(
 		reason = retentionReasonCaptureFailed
 	case status == CaptureStatusPartial:
 		reason = retentionReasonCapturePartial
+	case status == CaptureStatusNotAffected:
+		status = CaptureStatusNotAffected
+		reason = retentionReasonNotAffected
 	default:
+		status = CaptureStatusUnknown
+		complete = nil
 		reason = retentionReasonCaptureUnknown
 	}
 	return ProjectCaptureInfo{
-		Status: status, Scope: globalScope, Complete: boolPtr(false), Reason: reason,
+		Status: status, Scope: globalScope, Complete: complete, Reason: reason,
 	}
+}
+
+func normalizeInvalidProjectCapture(capture ProjectCaptureInfo, invalidReason string) ProjectCaptureInfo {
+	result := capture
+	switch result.Status {
+	case CaptureStatusFailed:
+		if result.Reason == "" {
+			result.Reason = nonEmptyValue(invalidReason, retentionReasonCaptureFailed)
+		}
+		result.Complete = boolPtr(false)
+	case CaptureStatusPartial:
+		if result.Reason == "" {
+			result.Reason = nonEmptyValue(invalidReason, retentionReasonCapturePartial)
+		}
+		result.Complete = boolPtr(false)
+	case CaptureStatusNotRun:
+		if result.Reason == "" {
+			result.Reason = nonEmptyValue(invalidReason, retentionReasonCaptureSkipped)
+		}
+		result.Complete = boolPtr(false)
+	case CaptureStatusNotAffected:
+		if result.Reason == "" {
+			result.Reason = nonEmptyValue(invalidReason, retentionReasonNotAffected)
+		}
+		result.Complete = boolPtr(false)
+	case CaptureStatusUnknown:
+		if result.Reason == "" {
+			result.Reason = nonEmptyValue(invalidReason, retentionReasonCaptureUnknown)
+		}
+	case CaptureStatusSucceeded:
+		if result.Complete != nil && !*result.Complete {
+			result.Status = CaptureStatusPartial
+			result.Reason = nonEmptyValue(invalidReason, retentionReasonCapturePartial)
+			result.Complete = boolPtr(false)
+		} else {
+			// A capture that claimed success but produced invalid/empty evidence is
+			// an operational failure with an explicit diagnostic.
+			result.Status = CaptureStatusFailed
+			result.Reason = nonEmptyValue(invalidReason, retentionReasonInvalidEvidence)
+			result.Complete = boolPtr(false)
+		}
+	default:
+		result.Status = CaptureStatusUnknown
+		if result.Reason == "" {
+			result.Reason = nonEmptyValue(invalidReason, retentionReasonCaptureUnknown)
+		}
+	}
+	return result
 }
 
 func retainedCapture(capture ProjectCaptureInfo) ProjectCaptureInfo {
