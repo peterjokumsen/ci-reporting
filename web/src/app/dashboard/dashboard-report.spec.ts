@@ -303,6 +303,136 @@ describe('dashboard report validation coverage', () => {
     expectInvalid(badCandidate, 'candidate.pullRequest');
   });
 
+  it('validates visual baseline projects, per-project evidence and retention branches', () => {
+    const provenance = {
+      runId: 90,
+      attempt: 2,
+      runUrl: 'https://github.com/example-org/example-app/actions/runs/90',
+      commit: 'abcdef1234567890abcdef1234567890abcdef12',
+      branch: 'main',
+      pullRequest: null,
+      capturedAt: '2026-12-20T10:00:00Z',
+      status: 'succeeded',
+      scope: 'full',
+    };
+    const baselineProject = {
+      app: 'consumer-dashboard',
+      status: 'valid',
+      label: 'ci.yml run #80',
+      reason: null,
+      workflow: 'ci.yml',
+      artifactName: 'shots',
+      artifactId: 80,
+      provenance,
+    };
+    const project = {
+      app: 'consumer-dashboard',
+      capture: {
+        app: 'consumer-dashboard',
+        status: 'not-affected',
+        scope: 'affected',
+        complete: false,
+        reason: 'current-capture-not-affected',
+        provenance,
+      },
+      evidence: {
+        retained: true,
+        reason: 'current-capture-not-affected',
+        refreshed: 'retained',
+        provenance,
+      },
+      baseline: {
+        status: 'valid',
+        label: 'ci.yml run #80',
+        reason: null,
+        provenance,
+      },
+    };
+    const retention = {
+      status: 'applied',
+      reason: 'retained-projects',
+      retainedProjects: ['consumer-dashboard'],
+      retiredProjects: [{ app: 'old-app', retiredAt: '2026-12-29T00:00:00Z', reason: null }],
+      expiredProjects: ['expired-app'],
+      prunedProjects: ['pruned-app'],
+      maxProjects: 50,
+      maxAgeDays: 30,
+      snapshotProvenance: provenance,
+    };
+    const makeValid = () => {
+      const value = doc();
+      value['visual']['baseline']['projects'] = [baselineProject];
+      value['visual']['projects'] = [project];
+      value['visual']['retention'] = retention;
+      return value;
+    };
+    const valid = validateDashboardReport(makeValid());
+    expect(valid.valid, valid.errors.join('; ')).toBe(true);
+    expect(valid.report?.visual.projects).toHaveLength(1);
+    expect(valid.report?.visual.retention?.status).toBe('applied');
+
+    const mutations: Array<(value: any) => void> = [
+      (v) => { v['visual']['baseline'] = null; },
+      (v) => { v['visual']['baseline']['projects'] = 'bad'; },
+      (v) => { v['visual']['baseline']['projects'] = Array.from({ length: 1001 }, () => baselineProject); },
+      (v) => { v['visual']['baseline']['projects'] = [null]; },
+      (v) => { v['visual']['baseline']['projects'] = [{ ...baselineProject, app: '' }]; },
+      (v) => { v['visual']['baseline']['projects'] = [{ ...baselineProject, status: '' }]; },
+      (v) => { v['visual']['baseline']['projects'] = [{ ...baselineProject, reason: 4 }]; },
+      (v) => { v['visual']['baseline']['projects'] = [{ ...baselineProject, provenance: { runUrl: 'bad' } }]; },
+      (v) => { v['visual']['baseline']['projects'] = [{ ...baselineProject, workflow: 4 }]; },
+      (v) => { v['visual']['baseline']['projects'] = [{ ...baselineProject, artifactName: 'x'.repeat(400) }]; },
+      (v) => { v['visual']['baseline']['projects'] = [{ ...baselineProject, artifactId: -1 }]; },
+      (v) => { v['visual']['baseline']['projects'] = [{ ...baselineProject, artifactId: 'bad' }]; },
+      (v) => { v['visual']['projects'] = 'bad'; },
+      (v) => { v['visual']['projects'] = Array.from({ length: 1001 }, () => project); },
+      (v) => { v['visual']['projects'] = [null]; },
+      (v) => { v['visual']['projects'] = [{ ...project, app: '' }]; },
+      (v) => { v['visual']['projects'] = [{ ...project, capture: null }]; },
+      (v) => { v['visual']['projects'] = [{ ...project, capture: { ...project.capture, app: '' } }]; },
+      (v) => { v['visual']['projects'] = [{ ...project, capture: { ...project.capture, status: '' } }]; },
+      (v) => { v['visual']['projects'] = [{ ...project, capture: { ...project.capture, complete: 'yes' } }]; },
+      (v) => { v['visual']['projects'] = [{ ...project, capture: { ...project.capture, reason: 4 } }]; },
+      (v) => { v['visual']['projects'] = [{ ...project, capture: { ...project.capture, provenance: { runUrl: 'bad' } } }]; },
+      (v) => { v['visual']['projects'] = [{ ...project, evidence: 'bad' }]; },
+      (v) => { v['visual']['projects'] = [{ ...project, evidence: { ...project.evidence, retained: 'yes' } }]; },
+      (v) => { v['visual']['projects'] = [{ ...project, evidence: { ...project.evidence, reason: 4 } }]; },
+      (v) => { v['visual']['projects'] = [{ ...project, evidence: { ...project.evidence, refreshed: 4 } }]; },
+      (v) => { v['visual']['projects'] = [{ ...project, evidence: { ...project.evidence, provenance: { runUrl: 'bad' } } }]; },
+      (v) => { v['visual']['projects'] = [{ ...project, baseline: 'bad' }]; },
+      (v) => { v['visual']['projects'] = [{ ...project, baseline: { status: '', label: 'x', reason: null, provenance: null } }]; },
+      (v) => { v['visual']['retention'] = 'bad'; },
+      (v) => { delete v['visual']['retention']['status']; },
+      (v) => { v['visual']['retention']['status'] = ''; },
+      (v) => { v['visual']['retention']['reason'] = 4; },
+      (v) => { v['visual']['retention']['retainedProjects'] = 'bad'; },
+      (v) => { v['visual']['retention']['retainedProjects'] = Array.from({ length: 1001 }, () => 'x'); },
+      (v) => { v['visual']['retention']['expiredProjects'] = 'bad'; },
+      (v) => { v['visual']['retention']['prunedProjects'] = 'bad'; },
+      (v) => { v['visual']['retention']['retiredProjects'] = 'bad'; },
+      (v) => { v['visual']['retention']['maxProjects'] = -1; },
+      (v) => { v['visual']['retention']['maxAgeDays'] = 'bad'; },
+      (v) => { v['visual']['retention']['snapshotProvenance'] = { runUrl: 'bad' }; },
+      (v) => { v['visual']['baseline']['provenance'] = { ...provenance, attempt: 0 }; },
+      (v) => { v['visual']['baseline']['provenance'] = { ...provenance, attempt: -1 }; },
+      (v) => { v['visual']['baseline']['provenance'] = { ...provenance, runId: 1, runUrl: 'http://' + 'x'.repeat(2100) }; },
+    ];
+    for (const [index, mutate] of mutations.entries()) {
+      const value = makeValid();
+      mutate(value);
+      const result = validateDashboardReport(value);
+      expect(result.valid, `mutation ${index}: ${result.errors.join('; ')}`).toBe(false);
+      expect(result.errors.length).toBeGreaterThan(0);
+      expect(result.report).toBeNull();
+    }
+
+    const nullable = makeValid();
+    nullable['visual']['projects'][0].evidence = null;
+    nullable['visual']['projects'][0].baseline = null;
+    nullable['visual']['retention'] = null;
+    expect(validateDashboardReport(nullable).valid).toBe(true);
+  });
+
   it('rejects malformed scopes, gates and checks', () => {
     expectInvalid({ ...doc(), scope: 'nope' }, 'scope');
     const missingScope = doc();

@@ -221,6 +221,74 @@ describe('DashboardQualityComponent', () => {
     expect(row?.textContent).toContain('1234567890ab');
   });
 
+  it('labels retention unavailable/none/default and capture statuses truthfully', async () => {
+    for (const [status, expected] of [
+      ['unavailable', 'Retained visual evidence unavailable'],
+      ['none', 'No retained visual evidence'],
+      ['other', 'other'],
+    ] as const) {
+      const fixture = await renderQuality(
+        makeDashboardFixture({
+          visual: {
+            ...structuredClone(GREEN_DASHBOARD_FIXTURE.visual),
+            retention: {
+              status,
+              reason: null,
+              retainedProjects: [],
+              retiredProjects: [],
+              snapshotProvenance: null,
+            },
+            projects: [
+              {
+                app: 'alpha',
+                capture: {
+                  app: 'alpha',
+                  status: 'not-run',
+                  scope: 'full',
+                  complete: false,
+                  reason: null,
+                  provenance: null,
+                },
+                evidence: null,
+                baseline: null,
+              },
+            ],
+          },
+        }),
+      );
+      const element = fixture.nativeElement as HTMLElement;
+      expect(element.querySelector('[data-testid="visual-retention"]')?.textContent).toContain(
+        expected,
+      );
+      expect(element.querySelector('[data-testid="visual-projects"]')?.textContent).toContain(
+        'Not run',
+      );
+    }
+    const fixture = await renderQuality(
+      makeDashboardFixture({
+        visual: {
+          ...structuredClone(GREEN_DASHBOARD_FIXTURE.visual),
+          projects: [
+            {
+              app: 'alpha',
+              capture: {
+                app: 'alpha',
+                status: 'custom-status',
+                scope: 'full',
+                complete: true,
+                reason: null,
+                provenance: null,
+              },
+              evidence: null,
+              baseline: null,
+            },
+          ],
+        },
+      }),
+    );
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('custom-status');
+  });
+
   it('keeps unavailable/missing quality evidence explicit', async () => {
     const fixture = await renderQuality(
       makeDashboardFixture({
