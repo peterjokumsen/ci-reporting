@@ -1,0 +1,11 @@
+{
+  "recommendations": [
+    "angular.ng-template",
+    "davidanson.vscode-markdownlint",
+    "editorconfig.editorconfig",
+    "golang.go",
+    "ms-playwright.playwright",
+    "redhat.vscode-yaml",
+    "timonwong.shellcheck"
+  ]
+}

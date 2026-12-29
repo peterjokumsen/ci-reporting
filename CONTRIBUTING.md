@@ -163,3 +163,19 @@ owner(s).
 See [AGENTS.md](AGENTS.md) for agent-specific requirements: approved-plan
 adherence, validation/reporting, monitoring the full PR stack with the
 `monitor-pr` skill, release/publishing safety and GitHub mutation approvals.
+
+## VS Code
+
+Open the repository root with `code .`. Install the Go toolchain from go.mod
+and the Node/pnpm versions in CI; run `pnpm install --frozen-lockfile` in
+both web/ and e2e/ and install Chromium as described above.
+
+- **Dev: Start** starts the viewer from web/. Once ready, run **Debug:
+  Angular viewer**. Select the workspace TypeScript version from web/node_modules.
+- **Debug: CLI help** and **Debug: Go package tests** (open a Go file first)
+  use Delve through the Go extension and make no release or deployment.
+- **Validate** tasks run the existing Go, viewer and E2E commands in their
+  owning directories. Run all documented contributor checks before publishing.
+- Go uses gofmt on save. Viewer formatting remains unchanged by default
+  because CI does not enforce a viewer formatter. Worktrees have separate
+  dependency installs but share listening ports; stop another viewer first.
