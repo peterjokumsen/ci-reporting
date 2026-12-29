@@ -226,7 +226,8 @@ func TestDogfoodReleasedLaneContracts(t *testing.T) {
 		"github.event.workflow_run.conclusion == 'success'",
 	)
 	prepare := workflowJobBlock(t, workflow, "prepare")
-	requireText(t, "prepare", prepare, "CI_REPORT_VERSION: "+tag, "scripts/check-release-availability.sh")
+	requireText(t, "prepare", prepare, "CI_REPORT_VERSION: "+tag, "scripts/check-release-availability.sh", "needs: resolve", "Reuse resolved source CI run")
+	rejectText(t, "prepare", prepare, "scripts/resolve-dogfood-source.sh")
 	released := workflowJobBlock(t, workflow, "released-report")
 	rejectText(t, "released-report", released, "candidate-tools", "candidate-viewer")
 	releasedBaselineStep := workflowStepBlock(t, released, "Build released-version report")
@@ -238,7 +239,11 @@ func TestDogfoodConsumerLaneContracts(t *testing.T) {
 	workflow := readContractFile(t, root, ".github/workflows/dogfood.yml")
 	requireText(t, "dogfood.yml consumer lanes", workflow,
 		"lane:",
-		"default: minimal",
+		"default: source",
+		"          - source",
+		"          - released",
+		"          - minimal",
+		"          - rich",
 		"uses: ./.github/workflows/reusable-report.yml",
 		"pre_release_tooling_run_id: auto",
 		"run_id: ${{ inputs.run_id || '' }}",
@@ -246,8 +251,11 @@ func TestDogfoodConsumerLaneContracts(t *testing.T) {
 		"report_config_artifact_name: report-config",
 		"report_artifact_name: ci-report-rich-report",
 		"site_artifact_name: ci-report-rich-site",
-		"github.event_name == 'workflow_run' || inputs.lane == 'minimal'",
+		"github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.lane == 'minimal')",
 		"github.event_name == 'workflow_dispatch' && inputs.lane == 'rich'",
+		"if: ${{ always() && needs.prepare.result != 'skipped' }}",
+		"PREPARE_RESULT: ${{ needs.prepare.result }}",
+		"did not succeed",
 	)
 	for _, job := range []string{"report-minimal", "report-rich"} {
 		block := workflowJobBlock(t, workflow, job)

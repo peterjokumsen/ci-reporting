@@ -254,12 +254,16 @@ consumable.
 `dogfood.yml` is a real consumer of the pinned release. It pins one
 exact tag (`v0.1.0`) for the downloaded CLI/viewer and
 `reusable-publish.yml@v0.1.0` (`ci_report_version: v0.1.0`), verifying checksums,
-archive contents, viewer metadata and CLI version before use. If the pinned
-release is missing, draft, incomplete or unusable, it records an explicit
-blocked summary and skips the released lane with no fallback to candidate source
-or floating `latest`; it never writes to GitHub Releases. Baseline selection
-steps require `GH_TOKEN` with `actions: read`; missing auth surfaces as
-`baseline-query-failed`. See [dogfooding.md](dogfooding.md) for lane details.
+archive contents, viewer metadata and CLI version before use. The released lane
+runs for successful trusted `main` CI push runs and manual
+`workflow_dispatch` from `main` with `lane=released`; other triggers and manual
+lanes skip the released jobs and summary without reporting them as blocked. If
+the pinned release is missing, draft, incomplete or unusable, it records an
+explicit blocked summary and skips the released lane with no fallback to
+candidate source or floating `latest`; it never writes to GitHub Releases.
+Baseline selection steps require `GH_TOKEN` with `actions: read`; missing auth
+surfaces as `baseline-query-failed`. See [dogfooding.md](dogfooding.md) for lane
+details.
 
 ## Compatibility and upgrade rules
 

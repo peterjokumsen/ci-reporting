@@ -21,19 +21,32 @@
 
 ## Event-to-job matrix
 
-| Event | Jobs |
-|---|---|
-| `workflow_run` (`ci` completed) | `resolve`, `source-report`, `prepare`, `released-report` (only successful trusted `main` + release available), `released-publish`, `released-summary`, `report-minimal` |
-| `schedule` (daily 03:23 UTC) | `resolve`, `source-report`, `prepare`, `released-report`, `released-publish`, `released-summary`, `report-minimal` |
-| `workflow_dispatch` (`lane=minimal`) | same as schedule (for trusted successful `main` run; `publish-pages` limited to `main`) |
-| `workflow_dispatch` (`lane=rich`) | `report-rich` only |
+| Trigger / lane | Jobs that run | Notes |
+|---|---|---|
+| `workflow_run` (`ci` completed PR/fork/failed) | `resolve`, `source-report`, `report-minimal` | `publish-pages` requires trusted `main` success; released jobs not applicable |
+| `workflow_run` (`ci` push `main` success) | `resolve`, `source-report`, `publish-pages`, `prepare`, released jobs when release available, `released-summary`, `report-minimal` | `released-summary` reports blocked only when `prepare` ran and failed or release unavailable |
+| `schedule` (daily 03:23 UTC) | `resolve`, `source-report`, `publish-pages` | No released lane, minimal lane or released summary |
+| `workflow_dispatch` `lane=source` (default) | `resolve`, `source-report`, `publish-pages` only from `main` with trusted successful `main` push run | Other lanes skipped |
+| `workflow_dispatch` `lane=released` (from `main`) | `resolve`, `prepare`, released jobs when available, `released-summary` | No source/pages/minimal/rich jobs |
+| `workflow_dispatch` `lane=released` (non-`main`) | none | Resolve/prepare are gated; all jobs skipped |
+| `workflow_dispatch` `lane=minimal` | `report-minimal` | No source/released/pages jobs |
+| `workflow_dispatch` `lane=rich` | `report-rich` | No source/released/pages/minimal jobs |
 
-`publish-pages` requires `needs.source-report.result == 'success'`, `report_state == 'built'`, trusted `main` push/schedule/dispatch and `github.ref == 'refs/heads/main'`. It has job-level `pages: write` and `id-token: write`; all other jobs are read-only. Workflow-level concurrency serializes per source run; `ci-report-pages-publish` serializes Pages publication.
+`publish-pages` requires `needs.source-report.result == 'success'`, `report_state == 'built'`, trusted `main` push/schedule/dispatch and `github.ref == 'refs/heads/main'`. It has job-level `pages: write` and `id-token: write`; all other jobs are read-only. Workflow-level concurrency serializes per source run; `ci-report-pages-publish` serializes Pages publication. Trusted snapshot discovery accepts both `.github/workflows/dogfood.yml` and legacy `.github/workflows/dogfood-report.yml` runs so the rename does not break rollback history.
 
 ## Security boundaries and regression tests
 
-`cmd/ci-report/dogfood_workflow_contract_test.go` verifies workflow triggers, conditional job chain, job-scoped permissions (Pages/OIDC only on `publish-pages`), no top-level permissions, no `pull_request_target`, no secrets, no event-ref checkout, explicit retention on every artifact upload, exact pinned `CI_REPORT_VERSION`, release availability gating, candidate-tool exclusion from the released lane, and trigger/job matrix coverage.
+`cmd/ci-report/dogfood_workflow_contract_test.go` verifies workflow contracts, job-scoped permissions (Pages/OIDC only on `publish-pages`), no top-level permissions, no `pull_request_target`, no secrets, no event-ref checkout, explicit retention on every artifact upload, exact pinned `CI_REPORT_VERSION`, release availability gating and candidate-tool exclusion from the released lane.
+
+`cmd/ci-report/dogfood_trigger_matrix_test.go` parses `dogfood.yml` jobs/conditions and simulates the complete trigger matrix (workflow_run PR, main success/failure, release available/unavailable/prepare failure, schedule, and every manual lane including non-main refs) to assert executing and skipped jobs behaviorally rather than only via YAML substring checks.
 
 ## Runner usage impact
 
-Four separate dogfood workflows previously duplicated workflow startup and, on `workflow_run` completion, each resolved CI context independently (three separate `resolve`/`prepare` jobs plus minimal/rich reusable calls). The consolidated entrypoint resolves source context once (`resolve`) and shares it between `source-report` and `publish-pages`, while `prepare` handles release availability gating. It eliminates three workflow-level startups and duplicated source-resolution runners per CI completion, with no extra CI runs, artifacts or publishes.
+Structural savings (confirmed by workflow/job graph):
+
+- Automatic workflow runs per completed CI run: 3 (`dogfood-report`, `dogfood-minimal`, `dogfood-released`) reduced to 1 (`dogfood`).
+- On non-main or failed CI completions and on `schedule`/manual source/minimal/rich lanes, the previously `always()` released summary job no longer provisions a runner; only applicable lanes run.
+- Duplicate source resolution in the released lane (`prepare` ran `resolve-dogfood-source.sh` separately) is removed; `prepare` reuses `resolve` outputs. `resolve-dogfood-source.sh` executes once per applicable automatic run instead of twice.
+- Manual runs execute only the selected lane; rich dispatch no longer starts any source/released/pages runner.
+
+Unmeasured savings: actual wall-clock runner minutes are not retrievable from the repository tooling in this environment, so per-run minute totals are not claimed. The structural reductions above translate directly to fewer workflow starts, fewer skipped-lane runners and one fewer source-resolution step per released-lane run; savings scale with CI completion frequency (every PR and main run).

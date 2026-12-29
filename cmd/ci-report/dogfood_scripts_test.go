@@ -204,10 +204,12 @@ func TestResolvePagesSnapshotSelectsOnlyTrustedRuns(t *testing.T) {
 		map[string]any{"id": 11, "event": "pull_request", "conclusion": "success", "head_branch": "feat/x", "path": ".github/workflows/dogfood.yml"},
 		map[string]any{"id": 12, "event": "push", "conclusion": "failure", "head_branch": "main", "path": ".github/workflows/dogfood.yml"},
 		map[string]any{"id": 13, "event": "push", "conclusion": "success", "head_branch": "main", "path": ".github/workflows/dogfood.yml"},
+		map[string]any{"id": 14, "event": "push", "conclusion": "success", "head_branch": "main", "path": ".github/workflows/other.yml"},
 		map[string]any{"id": 10, "event": "push", "conclusion": "success", "head_branch": "main", "path": ".github/workflows/dogfood.yml"},
-		map[string]any{"id": 9, "event": "schedule", "conclusion": "success", "head_branch": "main", "path": ".github/workflows/dogfood.yml"},
+		map[string]any{"id": 9, "event": "schedule", "conclusion": "success", "head_branch": "main", "path": ".github/workflows/dogfood-report.yml"},
 	}})
 	artifacts := map[string]any{
+		"14": map[string]any{"artifacts": []any{map[string]any{"id": 141, "name": "ci-report-pages-snapshot", "expired": false, "created_at": "2026-12-28T11:00:00Z"}}},
 		"11": map[string]any{"artifacts": []any{map[string]any{"id": 111, "name": "ci-report-pages-snapshot", "expired": false, "created_at": "2026-12-28T10:00:00Z"}}},
 		"12": map[string]any{"artifacts": []any{map[string]any{"id": 121, "name": "ci-report-pages-snapshot", "expired": false, "created_at": "2026-12-28T10:00:00Z"}}},
 		"13": map[string]any{"artifacts": []any{map[string]any{"id": 131, "name": "ci-report-pages-snapshot", "expired": false, "created_at": "2026-12-28T10:00:00Z"}}},
@@ -221,10 +223,10 @@ func TestResolvePagesSnapshotSelectsOnlyTrustedRuns(t *testing.T) {
 set -euo pipefail
 if [[ "$1" != "api" ]]; then exit 1; fi
 url="$2"
-if [[ "${MOCK_LIST_FAIL:-}" == "1" && "$url" == *"/workflows/dogfood.yml/runs"* ]]; then
+if [[ "${MOCK_LIST_FAIL:-}" == "1" && "$url" == *"/actions/runs?branch=main"* ]]; then
   echo "HTTP 500" >&2; exit 1
 fi
-if [[ "$url" == *"/workflows/dogfood.yml/runs"* ]]; then
+if [[ "$url" == *"/actions/runs?branch=main"* ]]; then
   if [[ "$url" == *"page=2"* ]]; then echo '{"workflow_runs":[]}'; else cat "$MOCK_DIR/runs.json"; fi
   exit 0
 fi

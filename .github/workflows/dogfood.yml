@@ -13,11 +13,13 @@ run-name: Dogfood report (${{ github.event.workflow_run.event || github.event_na
   workflow_dispatch:
     inputs:
       lane:
-        description: Consumer lane (minimal or rich) for manual dispatch
+        description: Dogfood lane for manual dispatch
         required: false
-        default: minimal
+        default: source
         type: choice
         options:
+          - source
+          - released
           - minimal
           - rich
       run_id:
@@ -36,7 +38,11 @@ concurrency:
 
 jobs:
   resolve:
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.lane != 'rich' }}
+    if: >-
+      github.event_name == 'workflow_run' ||
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' &&
+       (inputs.lane == 'source' || (inputs.lane == 'released' && github.ref == 'refs/heads/main')))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -74,7 +80,7 @@ jobs:
             >> "$GITHUB_OUTPUT"
 
   source-report:
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.lane != 'rich' }}
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.lane == 'source' }}
     needs: resolve
     runs-on: ubuntu-latest
     permissions:
@@ -359,7 +365,7 @@ jobs:
   publish-pages:
     needs: [resolve, source-report]
     if: >-
-      (github.event_name != 'workflow_dispatch' || inputs.lane != 'rich') &&
+      (github.event_name != 'workflow_dispatch' || inputs.lane == 'source') &&
       needs.source-report.result == 'success' &&
       needs.source-report.outputs.report_state == 'built' &&
       needs.resolve.outputs.trusted == 'true' &&
@@ -505,12 +511,15 @@ jobs:
   prepare:
     env:
       CI_REPORT_VERSION: v0.1.0
+    needs: resolve
     if: >-
       (github.event_name == 'workflow_run' &&
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_branch == 'main' &&
        github.event.workflow_run.conclusion == 'success') ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+      (github.event_name == 'workflow_dispatch' &&
+       inputs.lane == 'released' &&
+       github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -536,20 +545,36 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Resolve source CI run
+      - name: Reuse resolved source CI run
         id: context
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_RUN_ID: ${{ inputs.run_id }}
-          INPUT_RUN_ATTEMPT: ${{ inputs.run_attempt }}
-          WORKFLOW_RUN_JSON: ${{ toJSON(github.event.workflow_run) }}
+          RUN_ID: ${{ needs.resolve.outputs.run_id }}
+          RUN_ATTEMPT: ${{ needs.resolve.outputs.run_attempt }}
+          HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
+          HEAD_REF: ${{ needs.resolve.outputs.head_ref }}
+          EVENT: ${{ needs.resolve.outputs.event }}
+          PR_NUMBER: ${{ needs.resolve.outputs.pr_number }}
+          CONCLUSION: ${{ needs.resolve.outputs.conclusion }}
+          RUN_URL: ${{ needs.resolve.outputs.run_url }}
+          BASE_REF: ${{ needs.resolve.outputs.base_ref }}
+          BASE_SHA: ${{ needs.resolve.outputs.base_sha }}
+          TRUSTED: ${{ needs.resolve.outputs.trusted }}
         run: |
           set -euo pipefail
-          bash scripts/resolve-dogfood-source.sh \
-            "$EVENT_NAME" "$INPUT_RUN_ID" "$INPUT_RUN_ATTEMPT" "$GITHUB_REPOSITORY" \
-            >> "$GITHUB_OUTPUT"
+          {
+            echo "run_id=${RUN_ID}"
+            echo "run_attempt=${RUN_ATTEMPT}"
+            echo "head_sha=${HEAD_SHA}"
+            echo "head_ref=${HEAD_REF}"
+            echo "event=${EVENT}"
+            echo "pr_number=${PR_NUMBER}"
+            echo "trusted=${TRUSTED}"
+            echo "conclusion=${CONCLUSION}"
+            echo "run_url=${RUN_URL}"
+            echo "base_ref=${BASE_REF}"
+            echo "base_sha=${BASE_SHA}"
+          } >> "$GITHUB_OUTPUT"
       - name: Require successful trusted main source
         shell: bash
         env:
@@ -782,7 +807,7 @@ jobs:
     env:
       CI_REPORT_VERSION: v0.1.0
     needs: [prepare, released-report, released-publish]
-    if: always()
+    if: ${{ always() && needs.prepare.result != 'skipped' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -790,6 +815,7 @@ jobs:
       - name: Append released lane summary
         shell: bash
         env:
+          PREPARE_RESULT: ${{ needs.prepare.result }}
           AVAILABLE: ${{ needs.prepare.outputs.available }}
           REASON: ${{ needs.prepare.outputs.reason }}
           RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
@@ -806,7 +832,11 @@ jobs:
           {
             echo "## CI report dogfooding — released lane"
             echo ""
-            if [[ "$AVAILABLE" != "true" ]]; then
+            if [[ "$PREPARE_RESULT" != "success" ]]; then
+              echo "- **BLOCKED:** released lane preparation did not succeed (\`${PREPARE_RESULT:-unknown}\`)."
+              echo "- Release availability was not evaluated or the source CI run was not a trusted successful main push."
+              echo "- No fallback to candidate source or floating latest was used."
+            elif [[ "$AVAILABLE" != "true" ]]; then
               echo "- **BLOCKED:** pinned release \`${CI_REPORT_VERSION}\` is not consumable (\`${REASON:-unavailable}\`)."
               echo "- Release evidence: ID \`${RELEASE_ID:-unknown}\`, URL \`${RELEASE_URL:-unavailable}\`."
               echo "- Released lane was skipped; no fallback to candidate source or floating latest was used."
@@ -820,7 +850,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   report-minimal:
-    if: ${{ github.event_name == 'workflow_run' || inputs.lane == 'minimal' }}
+    if: ${{ github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.lane == 'minimal') }}
     permissions:
       contents: read
       actions: read
