@@ -470,6 +470,59 @@ func TestWriteBaselineSelection(t *testing.T) {
 		}
 	}
 }
+func TestSelectBaselineEstablishesFirstCaptureForNextRun(t *testing.T) {
+	destination := filepath.Join(t.TempDir(), "baseline")
+	firstRun := &fakeGh{
+		runs: map[string]string{
+			"ci.yml": `[{"databaseId":500,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"first-sha","url":"https://example.test/500"}]`,
+		},
+	}
+	first, err := SelectBaseline(context.Background(), BaselineOptions{
+		Workflows:    []string{"ci.yml"},
+		Destination:  destination,
+		Repository:   "org/repo",
+		ExcludeRunID: 500,
+		Runner:       firstRun.runner,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Status != BaselineStatusAwaiting || first.Reason != BaselineReasonNoBaseline || first.Run != nil {
+		t.Fatalf("first selection = %+v", first)
+	}
+
+	secondRun := &fakeGh{
+		runs: map[string]string{
+			"ci.yml": `[
+				{"databaseId":501,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T04:00:00Z","headSha":"second-sha","url":"https://example.test/501"},
+				{"databaseId":500,"attempt":1,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"first-sha","url":"https://example.test/500"}
+			]`,
+		},
+		artifacts: map[string]string{
+			"501": `{"artifacts":[{"id":11,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T04:01:00Z"}]}`,
+			"500": `{"artifacts":[{"id":10,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T03:01:00Z"}]}`,
+		},
+		downloads: map[string]fakeDownload{
+			"500": {pngs: 1},
+		},
+	}
+	second, err := SelectBaseline(context.Background(), BaselineOptions{
+		Workflows:    []string{"ci.yml"},
+		Destination:  destination,
+		Repository:   "org/repo",
+		ExcludeRunID: 501,
+		Runner:       secondRun.runner,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Status != BaselineStatusAvailable || second.Run == nil ||
+		second.Run.RunID != int64(500) || second.Run.Commit != "first-sha" ||
+		second.Run.Attempt != 1 || second.PNGCount != 1 {
+		t.Fatalf("second selection = %+v run = %+v", second, second.Run)
+	}
+}
+
 func TestSelectBaselineRetainsLegacyWorkflowFallback(t *testing.T) {
 	root := t.TempDir()
 	fake := &fakeGh{
