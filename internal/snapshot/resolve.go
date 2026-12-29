@@ -291,67 +291,21 @@ func resolveExplicit(ctx context.Context, opts Options) (Selection, error) {
 }
 
 func resolveFromRun(ctx context.Context, opts Options, listed workflowRun) (Selection, error) {
-	latest, err := fetchRun(ctx, opts, listed.ID)
-	if err != nil {
-		return Selection{}, fmt.Errorf("revalidate trusted snapshot run %d: %w", listed.ID, err)
-	}
-	if !trustedRun(latest, opts) {
-		return Selection{}, fmt.Errorf("%w: trusted snapshot run %d no longer matches trusted provenance", ErrProvenanceChanged, listed.ID)
-	}
-	if latest.RunAttempt != listed.RunAttempt || !strings.EqualFold(latest.HeadSHA, listed.HeadSHA) {
-		return Selection{}, fmt.Errorf("%w: trusted snapshot run %d attempt or commit changed", ErrProvenanceChanged, listed.ID)
-	}
-	if latest.RunAttempt < 1 {
-		return Selection{}, fmt.Errorf("trusted workflow run %d has invalid attempt %d", latest.ID, latest.RunAttempt)
-	}
-	attempt, err := fetchAttempt(ctx, opts, latest.ID, latest.RunAttempt)
+	latest, attempt, started, err := verifiedRunAttempt(ctx, opts, listed)
 	if err != nil {
 		return Selection{}, err
-	}
-	if err := validateAttempt(attempt, latest, opts); err != nil {
-		return Selection{}, err
-	}
-	started, err := time.Parse(time.RFC3339, attempt.RunStartedAt)
-	if err != nil {
-		return Selection{}, fmt.Errorf("trusted run %d attempt %d has invalid run_started_at", latest.ID, latest.RunAttempt)
 	}
 	artifacts, err := listArtifacts(ctx, opts, latest.ID)
 	if err != nil {
 		return Selection{}, err
 	}
-	sawExpired := false
-	valid := make([]resolvedArtifact, 0, 1)
-	for _, item := range artifacts {
-		if item.Name != opts.ArtifactName {
-			continue
-		}
-		if item.ID <= 0 || strings.TrimSpace(item.CreatedAt) == "" {
-			return Selection{}, fmt.Errorf("trusted run %d attempt %d artifact %d has invalid metadata", latest.ID, latest.RunAttempt, item.ID)
-		}
-		created, err := time.Parse(time.RFC3339, item.CreatedAt)
-		if err != nil {
-			return Selection{}, fmt.Errorf("trusted run %d attempt %d artifact %d has invalid created_at", latest.ID, latest.RunAttempt, item.ID)
-		}
-		if item.Expired {
-			sawExpired = true
-			continue
-		}
-		valid = append(valid, resolvedArtifact{artifact: item, created: created})
+	candidate, sawExpired, err := selectTrustedArtifact(artifacts, latest, opts)
+	if err != nil {
+		return Selection{}, err
 	}
-	if len(valid) > 1 {
-		return Selection{}, fmt.Errorf("multiple non-expired %s artifacts exist in trusted run %d attempt %d", opts.ArtifactName, latest.ID, latest.RunAttempt)
+	if candidate == nil {
+		return noneSelection(opts, sawExpired), nil
 	}
-	if len(valid) == 0 {
-		reason := ReasonNoSnapshot
-		if sawExpired {
-			reason = ReasonExpired
-		}
-		return Selection{
-			Status: StatusNone, Reason: reason,
-			WorkflowPath: opts.WorkflowPath, Branch: opts.Branch,
-		}, nil
-	}
-	candidate := valid[0]
 	if err := validateArtifactBinding(candidate.artifact, latest, attempt, opts); err != nil {
 		return Selection{}, err
 	}
@@ -366,6 +320,100 @@ func resolveFromRun(ctx context.Context, opts Options, listed workflowRun) (Sele
 	if err != nil {
 		return Selection{}, err
 	}
+	return foundSelection(opts, latest, attempt, *candidate, publication), nil
+}
+
+func verifiedRunAttempt(
+	ctx context.Context,
+	opts Options,
+	listed workflowRun,
+) (workflowRun, attemptMetadata, time.Time, error) {
+	latest, err := fetchRun(ctx, opts, listed.ID)
+	if err != nil {
+		return workflowRun{}, attemptMetadata{}, time.Time{}, fmt.Errorf("revalidate trusted snapshot run %d: %w", listed.ID, err)
+	}
+	if !trustedRun(latest, opts) {
+		return workflowRun{}, attemptMetadata{}, time.Time{}, fmt.Errorf("%w: trusted snapshot run %d no longer matches trusted provenance", ErrProvenanceChanged, listed.ID)
+	}
+	if latest.RunAttempt != listed.RunAttempt || !strings.EqualFold(latest.HeadSHA, listed.HeadSHA) {
+		return workflowRun{}, attemptMetadata{}, time.Time{}, fmt.Errorf("%w: trusted snapshot run %d attempt or commit changed", ErrProvenanceChanged, listed.ID)
+	}
+	if latest.RunAttempt < 1 {
+		return workflowRun{}, attemptMetadata{}, time.Time{}, fmt.Errorf("trusted workflow run %d has invalid attempt %d", latest.ID, latest.RunAttempt)
+	}
+	attempt, err := fetchAttempt(ctx, opts, latest.ID, latest.RunAttempt)
+	if err != nil {
+		return workflowRun{}, attemptMetadata{}, time.Time{}, err
+	}
+	if err := validateAttempt(attempt, latest, opts); err != nil {
+		return workflowRun{}, attemptMetadata{}, time.Time{}, err
+	}
+	started, err := time.Parse(time.RFC3339, attempt.RunStartedAt)
+	if err != nil {
+		return workflowRun{}, attemptMetadata{}, time.Time{}, fmt.Errorf("trusted run %d attempt %d has invalid run_started_at", latest.ID, latest.RunAttempt)
+	}
+	return latest, attempt, started, nil
+}
+
+func selectTrustedArtifact(
+	artifacts []artifact,
+	latest workflowRun,
+	opts Options,
+) (*resolvedArtifact, bool, error) {
+	sawExpired := false
+	valid := make([]resolvedArtifact, 0, 1)
+	for _, item := range artifacts {
+		if item.Name != opts.ArtifactName {
+			continue
+		}
+		created, err := parseArtifactMetadata(item, latest)
+		if err != nil {
+			return nil, false, err
+		}
+		if item.Expired {
+			sawExpired = true
+			continue
+		}
+		valid = append(valid, resolvedArtifact{artifact: item, created: created})
+	}
+	if len(valid) > 1 {
+		return nil, false, fmt.Errorf("multiple non-expired %s artifacts exist in trusted run %d attempt %d", opts.ArtifactName, latest.ID, latest.RunAttempt)
+	}
+	if len(valid) == 0 {
+		return nil, sawExpired, nil
+	}
+	return &valid[0], sawExpired, nil
+}
+
+func parseArtifactMetadata(item artifact, latest workflowRun) (time.Time, error) {
+	if item.ID <= 0 || strings.TrimSpace(item.CreatedAt) == "" {
+		return time.Time{}, fmt.Errorf("trusted run %d attempt %d artifact %d has invalid metadata", latest.ID, latest.RunAttempt, item.ID)
+	}
+	created, err := time.Parse(time.RFC3339, item.CreatedAt)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("trusted run %d attempt %d artifact %d has invalid created_at", latest.ID, latest.RunAttempt, item.ID)
+	}
+	return created, nil
+}
+
+func noneSelection(opts Options, sawExpired bool) Selection {
+	reason := ReasonNoSnapshot
+	if sawExpired {
+		reason = ReasonExpired
+	}
+	return Selection{
+		Status: StatusNone, Reason: reason,
+		WorkflowPath: opts.WorkflowPath, Branch: opts.Branch,
+	}
+}
+
+func foundSelection(
+	opts Options,
+	latest workflowRun,
+	attempt attemptMetadata,
+	candidate resolvedArtifact,
+	publication job,
+) Selection {
 	return Selection{
 		Status:                 StatusFound,
 		Reason:                 ReasonFound,
@@ -381,7 +429,7 @@ func resolveFromRun(ctx context.Context, opts Options, listed workflowRun) (Sele
 		PublicationJobID:       publication.ID,
 		PublicationStartedAt:   publication.StartedAt,
 		PublicationCompletedAt: publication.CompletedAt,
-	}, nil
+	}
 }
 
 func validateArtifactBinding(item artifact, latest workflowRun, attempt attemptMetadata, opts Options) error {
@@ -409,37 +457,16 @@ func selectPublicationJob(
 	artifactID int64,
 	created, attemptStarted time.Time,
 ) (job, error) {
-	matches := make([]job, 0, 1)
-	for _, item := range jobs {
-		if jobNameMatches(item.Name, opts.PublicationJob) {
-			matches = append(matches, item)
-		}
-	}
+	matches := matchingPublicationJobs(jobs, opts.PublicationJob)
 	if len(matches) == 0 {
 		return job{}, fmt.Errorf("trusted run %d attempt %d has no verified %q publication job", latest.ID, latest.RunAttempt, opts.PublicationJob)
 	}
 	var selected *job
 	for index := range matches {
 		item := matches[index]
-		if item.ID <= 0 || item.RunID != latest.ID || item.RunAttempt != latest.RunAttempt {
-			return job{}, fmt.Errorf("trusted run %d attempt %d publication job has mismatched identity", latest.ID, latest.RunAttempt)
-		}
-		if !headSHAPattern.MatchString(item.HeadSHA) || !strings.EqualFold(item.HeadSHA, attempt.HeadSHA) {
-			return job{}, fmt.Errorf("trusted run %d attempt %d publication job %d has mismatched commit", latest.ID, latest.RunAttempt, item.ID)
-		}
-		if item.Status != "completed" || item.Conclusion != "success" {
-			return job{}, fmt.Errorf("trusted run %d attempt %d publication job %d did not succeed", latest.ID, latest.RunAttempt, item.ID)
-		}
-		started, err := time.Parse(time.RFC3339, item.StartedAt)
+		started, completed, err := publicationJobWindow(item, latest, attempt, attemptStarted)
 		if err != nil {
-			return job{}, fmt.Errorf("trusted run %d attempt %d publication job %d has invalid started_at", latest.ID, latest.RunAttempt, item.ID)
-		}
-		completed, err := time.Parse(time.RFC3339, item.CompletedAt)
-		if err != nil {
-			return job{}, fmt.Errorf("trusted run %d attempt %d publication job %d has invalid completed_at", latest.ID, latest.RunAttempt, item.ID)
-		}
-		if started.Before(attemptStarted) || completed.Before(started) {
-			return job{}, fmt.Errorf("trusted run %d attempt %d publication job %d has inconsistent execution timestamps", latest.ID, latest.RunAttempt, item.ID)
+			return job{}, err
 		}
 		if created.Before(started) || created.After(completed) {
 			continue
@@ -454,6 +481,45 @@ func selectPublicationJob(
 		return job{}, fmt.Errorf("trusted run %d attempt %d artifact %d was created outside the verified %q publication job window", latest.ID, latest.RunAttempt, artifactID, opts.PublicationJob)
 	}
 	return *selected, nil
+}
+
+func matchingPublicationJobs(jobs []job, expected string) []job {
+	matches := make([]job, 0, 1)
+	for _, item := range jobs {
+		if jobNameMatches(item.Name, expected) {
+			matches = append(matches, item)
+		}
+	}
+	return matches
+}
+
+func publicationJobWindow(
+	item job,
+	latest workflowRun,
+	attempt attemptMetadata,
+	attemptStarted time.Time,
+) (time.Time, time.Time, error) {
+	if item.ID <= 0 || item.RunID != latest.ID || item.RunAttempt != latest.RunAttempt {
+		return time.Time{}, time.Time{}, fmt.Errorf("trusted run %d attempt %d publication job has mismatched identity", latest.ID, latest.RunAttempt)
+	}
+	if !headSHAPattern.MatchString(item.HeadSHA) || !strings.EqualFold(item.HeadSHA, attempt.HeadSHA) {
+		return time.Time{}, time.Time{}, fmt.Errorf("trusted run %d attempt %d publication job %d has mismatched commit", latest.ID, latest.RunAttempt, item.ID)
+	}
+	if item.Status != "completed" || item.Conclusion != "success" {
+		return time.Time{}, time.Time{}, fmt.Errorf("trusted run %d attempt %d publication job %d did not succeed", latest.ID, latest.RunAttempt, item.ID)
+	}
+	started, err := time.Parse(time.RFC3339, item.StartedAt)
+	if err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("trusted run %d attempt %d publication job %d has invalid started_at", latest.ID, latest.RunAttempt, item.ID)
+	}
+	completed, err := time.Parse(time.RFC3339, item.CompletedAt)
+	if err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("trusted run %d attempt %d publication job %d has invalid completed_at", latest.ID, latest.RunAttempt, item.ID)
+	}
+	if started.Before(attemptStarted) || completed.Before(started) {
+		return time.Time{}, time.Time{}, fmt.Errorf("trusted run %d attempt %d publication job %d has inconsistent execution timestamps", latest.ID, latest.RunAttempt, item.ID)
+	}
+	return started, completed, nil
 }
 
 func jobNameMatches(name, expected string) bool {

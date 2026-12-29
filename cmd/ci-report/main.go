@@ -298,7 +298,7 @@ func runBaseline(args []string) {
 
 func runSnapshot(args []string) {
 	fs := flag.NewFlagSet("snapshot", flag.ExitOnError)
-	repository := fs.String("repository", "", "GitHub repository owner/name")
+	repository := fs.String("repository", "", repositoryFlagUsage)
 	currentRunID := fs.Int64("current-run-id", 0, "current report workflow run id to exclude")
 	runID := fs.Int64("run-id", 0, "explicit trusted snapshot run id (skip bounded discovery)")
 	artifactName := fs.String("artifact-name", "", "trusted snapshot artifact name")

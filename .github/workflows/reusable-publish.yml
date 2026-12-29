@@ -184,11 +184,9 @@ jobs:
               fi
             done
           fi
-          if [[ -n "$SNAPSHOT_UNAVAILABLE_REASON" ]]; then
-            if [[ ! "$SNAPSHOT_UNAVAILABLE_REASON" =~ ^[A-Za-z0-9._:-]{1,128}$ ]]; then
-              echo "snapshot_unavailable_reason is invalid." >&2
-              exit 1
-            fi
+          if [[ -n "$SNAPSHOT_UNAVAILABLE_REASON" && ! "$SNAPSHOT_UNAVAILABLE_REASON" =~ ^[A-Za-z0-9._:-]{1,128}$ ]]; then
+            echo "snapshot_unavailable_reason is invalid." >&2
+            exit 1
           fi
       - name: Download report artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
