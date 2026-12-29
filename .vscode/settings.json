@@ -1,0 +1,48 @@
+{
+  "window.title": "${dirty}${rootName} [${activeRepositoryBranchName}] — ${activeEditorShort}${separator}${appName}",
+  "files.eol": "\n",
+  "files.insertFinalNewline": true,
+  "files.exclude": {
+    "**/node_modules": true,
+    "**/dist": true,
+    "**/coverage": true,
+    "**/.angular": true,
+    "**/.nx/cache": true,
+    "**/.nx/workspace-data": true,
+    "**/playwright-report": true,
+    "**/test-results": true
+  },
+  "search.exclude": {
+    "**/node_modules": true,
+    "**/dist": true,
+    "**/coverage": true,
+    "**/.angular": true,
+    "**/.nx/cache": true,
+    "**/.nx/workspace-data": true,
+    "**/playwright-report": true,
+    "**/test-results": true
+  },
+  "files.watcherExclude": {
+    "**/node_modules/**": true,
+    "**/dist/**": true,
+    "**/coverage/**": true,
+    "**/.angular/**": true,
+    "**/.nx/cache/**": true,
+    "**/.nx/workspace-data/**": true,
+    "**/playwright-report/**": true,
+    "**/test-results/**": true
+  },
+  "peacock.color": "#9333ea",
+  "workbench.colorCustomizations": {
+    "titleBar.activeBackground": "#9333ea",
+    "titleBar.activeForeground": "#ffffff",
+    "statusBar.background": "#9333ea",
+    "statusBar.foreground": "#ffffff"
+  },
+  "js/ts.tsdk.path": "web/node_modules/typescript/lib",
+  "[go]": {
+    "editor.defaultFormatter": "golang.go",
+    "editor.formatOnSave": true
+  },
+  "go.formatTool": "gofmt"
+}

@@ -26,5 +26,9 @@ e2e/playwright-report/
 Thumbs.db
 
 # IDE
-.vscode/
+.vscode/*
 .idea/
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/tasks.json
+!.vscode/launch.json
