@@ -143,7 +143,7 @@ func (f *fixture) allSuccessEvidence() {
 		"baseline": map[string]any{
 			"label": "ci.yml run #400",
 			"run": map[string]any{
-				"runId": 400, "runUrl": "https://github.com/peterjokumsen/ci-reporting/actions/runs/400",
+				"runId": 400, "attempt": 2, "runUrl": "https://github.com/peterjokumsen/ci-reporting/actions/runs/400",
 				"commit": strings.Repeat("c", 40), "branch": "main", "status": "succeeded", "scope": "full",
 				"capturedAt": "2026-12-27T10:00:00Z",
 			},
@@ -223,7 +223,7 @@ func TestGenerateDashboardFromRealEvidence(t *testing.T) {
 	if report.Sonar.Status != "available" || report.Sonar.GateStatus != "passed" || report.Sonar.AnalysisID != "analysis-123" || !strings.Contains(report.Sonar.DashboardURL, "pullRequest=61") {
 		t.Fatalf("sonar = %+v", report.Sonar)
 	}
-	if report.Visual.Status != "compared" || report.Visual.Baseline.Status != "valid" || report.Visual.Baseline.Provenance == nil || *report.Visual.Baseline.Provenance.RunID != 400 {
+	if report.Visual.Status != "compared" || report.Visual.Baseline.Status != "valid" || report.Visual.Baseline.Provenance == nil || *report.Visual.Baseline.Provenance.RunID != 400 || report.Visual.Baseline.Provenance.Attempt == nil || *report.Visual.Baseline.Provenance.Attempt != 2 {
 		t.Fatalf("visual = %+v", report.Visual)
 	}
 	if report.Visual.Capture.Complete == nil || !*report.Visual.Capture.Complete || report.Visual.Comparison.Comparable == nil || !*report.Visual.Comparison.Comparable {
@@ -527,6 +527,52 @@ func TestGenerateDashboardVisualEvidenceVariants(t *testing.T) {
 				}
 				if visual.Baseline.Provenance.CapturedAt == nil {
 					t.Fatalf("capturedAt = %+v", visual.Baseline.Provenance)
+				}
+			},
+		},
+		{
+			name: "incompatible manifest baseline reason is preserved",
+			manifest: map[string]any{
+				"schemaVersion": 1, "generatedAt": "2026-12-28T10:03:00Z",
+				"baseline":   map[string]any{"label": "unavailable (baseline artifact incompatible)", "reason": "artifact-incompatible"},
+				"capture":    map[string]any{"status": "succeeded", "scope": "full", "complete": true},
+				"comparison": map[string]any{"status": "unavailable", "complete": false},
+				"summary":    map[string]any{"changed": 0, "new": 1, "removed": 0, "unchanged": 0, "total": 1},
+				"entries":    []any{},
+			},
+			check: func(t *testing.T, visual Visual) {
+				if visual.Baseline.Status != "unavailable" || visual.Baseline.Reason == nil ||
+					*visual.Baseline.Reason != "artifact-incompatible" ||
+					!strings.Contains(visual.Baseline.Label, "incompatible") {
+					t.Fatalf("baseline = %+v", visual.Baseline)
+				}
+			},
+		},
+		{
+			name: "incompatible visual evidence reason is preserved",
+			evidence: &VisualEvidence{
+				Status: "unavailable", Scope: "full", Reason: stringPtr("artifact-incompatible"),
+				Baseline: VisualBaseline{
+					Status: "unavailable", Label: "unavailable (baseline artifact incompatible)",
+					Reason: stringPtr("artifact-incompatible"),
+				},
+				Capture:    VisualCapture{Status: "succeeded", Scope: "full", Complete: boolPtr(true)},
+				Comparison: VisualComparison{Status: "unavailable", Complete: boolPtr(false), Comparable: boolPtr(false), Reason: stringPtr("artifact-incompatible")},
+			},
+			manifest: map[string]any{
+				"schemaVersion": 1, "generatedAt": "2026-12-28T10:03:00Z",
+				"baseline": map[string]any{"label": "unavailable (baseline artifact incompatible)", "reason": "artifact-incompatible"},
+				"capture":  map[string]any{"status": "succeeded", "scope": "full", "complete": true},
+				"summary":  map[string]any{"changed": 0, "new": 1, "removed": 0, "unchanged": 0, "total": 1},
+				"entries":  []any{},
+			},
+			check: func(t *testing.T, visual Visual) {
+				if visual.Baseline.Status != "unavailable" || visual.Baseline.Reason == nil ||
+					*visual.Baseline.Reason != "artifact-incompatible" {
+					t.Fatalf("baseline = %+v", visual.Baseline)
+				}
+				if visual.Comparison.Reason == nil || *visual.Comparison.Reason != "artifact-incompatible" {
+					t.Fatalf("comparison = %+v", visual.Comparison)
 				}
 			},
 		},

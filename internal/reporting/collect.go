@@ -1,7 +1,6 @@
 package reporting
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -12,17 +11,19 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/peterjokumsen/ci-reporting/internal/artifact"
+	"github.com/peterjokumsen/ci-reporting/internal/artifactzip"
+	"github.com/peterjokumsen/ci-reporting/internal/ghapi"
+	"github.com/peterjokumsen/ci-reporting/internal/runattempt"
 )
 
 const (
-	maxAPIPages               = 10
-	maxArtifactEntries        = 5000
 	artifactStatusDownloaded  = "downloaded"
 	artifactStatusMissing     = "missing"
 	artifactStatusExpired     = "expired"
@@ -61,6 +62,19 @@ func redactSecrets(value string) string {
 	return secretPattern.ReplaceAllString(value, "[redacted]")
 }
 
+type redactedError struct {
+	err     error
+	message string
+}
+
+func (redacted *redactedError) Error() string {
+	return redacted.message
+}
+
+func (redacted *redactedError) Unwrap() error {
+	return redacted.err
+}
+
 // CollectOptions configures explicit, attempt-scoped GitHub evidence collection.
 type CollectOptions struct {
 	Repository   string
@@ -94,47 +108,31 @@ type CollectResult struct {
 	Artifacts []ArtifactStatus
 }
 
-type attemptWindow struct {
-	start time.Time
-	end   *time.Time
-}
-
 // Collect fetches an exact workflow run attempt, its jobs/checks/artifacts and
 // configured optional evidence. Attempt identity and provenance mismatches fail
 // closed; absence of optional artifacts is recorded without fabricating data.
 func Collect(ctx context.Context, opts CollectOptions) (result CollectResult, err error) {
 	defer func() {
 		if err != nil {
-			err = errors.New(redactSecrets(err.Error()))
+			err = &redactedError{err: err, message: redactSecrets(err.Error())}
 		}
 	}()
 	if err := validateCollectOptions(&opts); err != nil {
 		return CollectResult{}, err
 	}
-	run, latestAttempt, runRaw, err := fetchRunAttempt(ctx, opts)
+	snapshot, run, outputDir, err := prepareCollectRun(ctx, opts)
 	if err != nil {
-		return CollectResult{}, err
-	}
-	outputDir, err := filepath.Abs(opts.OutputDir)
-	if err != nil {
-		return CollectResult{}, err
-	}
-	if err := os.MkdirAll(outputDir, 0o755); err != nil {
-		return CollectResult{}, err
-	}
-	if err := os.WriteFile(filepath.Join(outputDir, "run.json"), runRaw, 0o644); err != nil {
 		return CollectResult{}, err
 	}
 	if err := collectJobsAndChecks(ctx, opts, run, outputDir); err != nil {
 		return CollectResult{}, err
 	}
-	window, err := attemptWindowFor(ctx, opts, run, latestAttempt)
+	artifacts, err := fetchAttemptArtifacts(ctx, opts, snapshot.Window)
 	if err != nil {
 		return CollectResult{}, err
 	}
-	artifacts, err := fetchAttemptArtifacts(ctx, opts, window)
-	if err != nil {
-		return CollectResult{}, err
+	if err := snapshot.Revalidate(ctx, opts.Runner); err != nil {
+		return CollectResult{}, fmt.Errorf("revalidate attempt metadata for run %d attempt %d: %w", opts.RunID, snapshot.Target.RunAttempt, err)
 	}
 	if err := writeJSON(filepath.Join(outputDir, "artifacts.json"), map[string]any{"artifacts": artifacts}); err != nil {
 		return CollectResult{}, err
@@ -150,17 +148,55 @@ func Collect(ctx context.Context, opts CollectOptions) (result CollectResult, er
 	if err != nil {
 		return CollectResult{}, err
 	}
+	if err := collectOptionalEvidence(ctx, opts, outputDir, runContext, statuses); err != nil {
+		return CollectResult{}, err
+	}
+	return CollectResult{Run: run, Context: runContext, Artifacts: statuses}, nil
+}
+
+func prepareCollectRun(ctx context.Context, opts CollectOptions) (runattempt.Snapshot, Run, string, error) {
+	snapshot, err := runattempt.Resolve(ctx, opts.Runner, runattempt.Request{
+		Repository: opts.Repository,
+		RunID:      opts.RunID,
+		Attempt:    opts.RunAttempt,
+	})
+	if err != nil {
+		return runattempt.Snapshot{}, Run{}, "", fmt.Errorf("resolve source run %d: %w", opts.RunID, err)
+	}
+	run, err := decodeRunMetadata(snapshot.TargetRaw)
+	if err != nil {
+		return runattempt.Snapshot{}, Run{}, "", err
+	}
+	if err := validateRunMetadata(opts, run, snapshot.Target.RunAttempt); err != nil {
+		return runattempt.Snapshot{}, Run{}, "", err
+	}
+	runRaw, err := normalizedRunMetadata(run)
+	if err != nil {
+		return runattempt.Snapshot{}, Run{}, "", err
+	}
+	outputDir, err := filepath.Abs(opts.OutputDir)
+	if err != nil {
+		return runattempt.Snapshot{}, Run{}, "", err
+	}
+	if err := os.MkdirAll(outputDir, 0o755); err != nil {
+		return runattempt.Snapshot{}, Run{}, "", fmt.Errorf("%w: create evidence output directory: %w", artifact.ErrFilesystem, err)
+	}
+	if err := os.WriteFile(filepath.Join(outputDir, "run.json"), runRaw, 0o644); err != nil {
+		return runattempt.Snapshot{}, Run{}, "", fmt.Errorf("%w: write run metadata: %w", artifact.ErrFilesystem, err)
+	}
+	return snapshot, run, outputDir, nil
+}
+
+func collectOptionalEvidence(ctx context.Context, opts CollectOptions, outputDir string, runContext Context, statuses []ArtifactStatus) error {
 	if len(statuses) > 0 {
 		if err := writeJSON(filepath.Join(outputDir, "artifact-status.json"), artifactStatusDocument{Artifacts: statuses}); err != nil {
-			return CollectResult{}, err
+			return err
 		}
 	}
 	if opts.Config.Sonar != nil {
-		if err := fetchSonarEvidence(ctx, opts, outputDir, runContext); err != nil {
-			return CollectResult{}, err
-		}
+		return fetchSonarEvidence(ctx, opts, outputDir, runContext)
 	}
-	return CollectResult{Run: run, Context: runContext, Artifacts: statuses}, nil
+	return nil
 }
 
 func collectJobsAndChecks(ctx context.Context, opts CollectOptions, run Run, outputDir string) error {
@@ -211,59 +247,40 @@ func validateCollectOptions(opts *CollectOptions) error {
 	return nil
 }
 
-func fetchRunAttempt(ctx context.Context, opts CollectOptions) (Run, int, []byte, error) {
-	latestRaw, err := opts.Runner(ctx, "api", fmt.Sprintf("repos/%s/actions/runs/%d", opts.Repository, opts.RunID))
-	if err != nil {
-		return Run{}, 0, nil, fmt.Errorf("read source run %d: %w", opts.RunID, err)
-	}
-	var latest runAttemptDocument
-	if err := json.Unmarshal(latestRaw, &latest); err != nil {
-		return Run{}, 0, nil, fmt.Errorf("parse source run %d: %w", opts.RunID, err)
-	}
-	if latest.ID != opts.RunID || latest.RunAttempt < 1 {
-		return Run{}, 0, nil, fmt.Errorf("source run metadata does not match run id %d", opts.RunID)
-	}
-	attempt := opts.RunAttempt
-	if attempt == 0 {
-		attempt = latest.RunAttempt
-	}
-	if attempt > latest.RunAttempt {
-		return Run{}, 0, nil, fmt.Errorf("requested attempt %d exceeds latest attempt %d for run %d", attempt, latest.RunAttempt, opts.RunID)
-	}
-	raw, err := opts.Runner(ctx, "api", fmt.Sprintf("repos/%s/actions/runs/%d/attempts/%d", opts.Repository, opts.RunID, attempt))
-	if err != nil {
-		return Run{}, 0, nil, fmt.Errorf("read source run %d attempt %d: %w", opts.RunID, attempt, err)
-	}
+func decodeRunMetadata(raw []byte) (Run, error) {
 	var run Run
 	if err := json.Unmarshal(raw, &run); err != nil {
-		return Run{}, 0, nil, fmt.Errorf("parse source run %d attempt %d: %w", opts.RunID, attempt, err)
+		return Run{}, fmt.Errorf("parse source run metadata: %w", err)
 	}
-	if err := validateRunMetadata(opts, run, attempt); err != nil {
-		return Run{}, 0, nil, err
-	}
+	return run, nil
+}
+
+func normalizedRunMetadata(run Run) ([]byte, error) {
 	normalized, err := json.MarshalIndent(run, "", "  ")
 	if err != nil {
-		return Run{}, 0, nil, err
+		return nil, err
 	}
-	normalized = append(normalized, '\n')
-	return run, latest.RunAttempt, normalized, nil
+	return append(normalized, '\n'), nil
 }
 
 func validateRunMetadata(opts CollectOptions, run Run, attempt int) error {
-	if run.ID != opts.RunID {
-		return fmt.Errorf("source run metadata id %d does not match requested run %d", run.ID, opts.RunID)
+	metadata := runattempt.Metadata{
+		ID:           run.ID,
+		RunAttempt:   run.Attempt,
+		HeadSHA:      run.HeadSHA,
+		Status:       run.Status,
+		Conclusion:   run.Conclusion,
+		RunStartedAt: run.RunStartedAt,
 	}
-	if run.Attempt != attempt {
-		return fmt.Errorf("source run metadata attempt %d does not match requested attempt %d", run.Attempt, attempt)
+	if run.Repository != nil {
+		metadata.Repository = &runattempt.Repository{FullName: run.Repository.FullName}
 	}
-	if !headSHAPattern.MatchString(run.HeadSHA) {
-		return fmt.Errorf("source run metadata head_sha is invalid: %q", run.HeadSHA)
+	expectation := runattempt.Request{Repository: opts.Repository, RunID: opts.RunID, Attempt: attempt}
+	if err := runattempt.Validate(metadata, expectation); err != nil {
+		return fmt.Errorf("source run metadata: %w", err)
 	}
-	if strings.TrimSpace(run.Event) == "" || strings.TrimSpace(run.HeadBranch) == "" || strings.TrimSpace(run.Status) == "" {
-		return errors.New("source run metadata is missing event, head branch or status")
-	}
-	if run.Repository == nil || !strings.EqualFold(run.Repository.FullName, opts.Repository) {
-		return fmt.Errorf("source run repository does not match %s", opts.Repository)
+	if strings.TrimSpace(run.Event) == "" || strings.TrimSpace(run.HeadBranch) == "" {
+		return errors.New("source run metadata is missing event or head branch")
 	}
 	if run.HeadRepository == nil || strings.TrimSpace(run.HeadRepository.FullName) == "" {
 		return errors.New("source run metadata is missing head_repository provenance")
@@ -271,35 +288,8 @@ func validateRunMetadata(opts CollectOptions, run Run, attempt int) error {
 	return nil
 }
 
-type runAttemptDocument struct {
-	ID         int64 `json:"id"`
-	RunAttempt int   `json:"run_attempt"`
-}
-
 func fetchPaginated[T any](ctx context.Context, opts CollectOptions, description, prefix string, decode func([]byte) ([]T, int, error)) ([]T, error) {
-	var all []T
-	for page := 1; page <= maxAPIPages; page++ {
-		raw, err := opts.Runner(ctx, "api", fmt.Sprintf("%s?per_page=100&page=%d", prefix, page))
-		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", description, err)
-		}
-		items, total, err := decode(raw)
-		if err != nil {
-			return nil, fmt.Errorf("parse %s: %w", description, err)
-		}
-		all = append(all, items...)
-		if len(items) < 100 || (total > 0 && len(all) >= total) {
-			return nonNilSlice(all), nil
-		}
-	}
-	return nil, fmt.Errorf("%s exceeded %d pages", description, maxAPIPages)
-}
-
-func nonNilSlice[T any](values []T) []T {
-	if values == nil {
-		return make([]T, 0)
-	}
-	return values
+	return ghapi.Paginate(ctx, opts.Runner, description, prefix, nil, ghapi.DefaultMaxPages, decode)
 }
 
 func fetchAttemptJobs(ctx context.Context, opts CollectOptions, run Run) (jobsDocument, error) {
@@ -322,19 +312,22 @@ func decodeJobsPage(raw []byte) ([]Job, int, error) {
 	return pageDocument.Jobs, pageDocument.TotalCount, nil
 }
 
-func fetchAttemptArtifacts(ctx context.Context, opts CollectOptions, window attemptWindow) ([]Artifact, error) {
+func fetchAttemptArtifacts(ctx context.Context, opts CollectOptions, window runattempt.Window) ([]Artifact, error) {
 	prefix := fmt.Sprintf("repos/%s/actions/runs/%d/artifacts", opts.Repository, opts.RunID)
 	all, err := fetchPaginated(ctx, opts, fmt.Sprintf("artifacts for run %d", opts.RunID), prefix, decodeArtifactsPage)
 	if err != nil {
 		return nil, err
 	}
+	if err := ghapi.EnsureUniqueIDs(all, func(item Artifact) int64 { return item.ID }, "artifact"); err != nil {
+		return nil, err
+	}
 	filtered := make([]Artifact, 0, len(all))
 	for _, artifact := range all {
-		include, includeErr := artifactInWindow(artifact, window)
-		if includeErr != nil {
-			return nil, includeErr
+		created, ok := parseTime(artifact.CreatedAt)
+		if !ok {
+			return nil, fmt.Errorf("artifact %q is missing a valid created_at timestamp", artifact.Name)
 		}
-		if include {
+		if window.Contains(created) {
 			filtered = append(filtered, artifact)
 		}
 	}
@@ -350,48 +343,6 @@ func decodeArtifactsPage(raw []byte) ([]Artifact, int, error) {
 		return nil, 0, err
 	}
 	return pageDocument.Artifacts, pageDocument.TotalCount, nil
-}
-
-func artifactInWindow(artifact Artifact, window attemptWindow) (bool, error) {
-	created, ok := parseTime(artifact.CreatedAt)
-	if !ok {
-		return false, fmt.Errorf("artifact %q is missing a valid created_at timestamp", artifact.Name)
-	}
-	if created.Before(window.start) {
-		return false, nil
-	}
-	if window.end != nil && !created.Before(*window.end) {
-		return false, nil
-	}
-	return true, nil
-}
-
-func attemptWindowFor(ctx context.Context, opts CollectOptions, run Run, latestAttempt int) (attemptWindow, error) {
-	started, ok := parseTime(run.RunStartedAt)
-	if !ok {
-		return attemptWindow{}, fmt.Errorf("run %d attempt %d is missing run_started_at; cannot scope artifacts to one attempt", opts.RunID, run.Attempt)
-	}
-	window := attemptWindow{start: started}
-	if run.Attempt >= latestAttempt {
-		return window, nil
-	}
-	raw, err := opts.Runner(ctx, "api", fmt.Sprintf("repos/%s/actions/runs/%d/attempts/%d", opts.Repository, opts.RunID, run.Attempt+1))
-	if err != nil {
-		return attemptWindow{}, fmt.Errorf("read next attempt %d for run %d: %w", run.Attempt+1, opts.RunID, err)
-	}
-	var next Run
-	if err := json.Unmarshal(raw, &next); err != nil {
-		return attemptWindow{}, fmt.Errorf("parse next attempt %d for run %d: %w", run.Attempt+1, opts.RunID, err)
-	}
-	if next.ID != opts.RunID || next.Attempt != run.Attempt+1 {
-		return attemptWindow{}, fmt.Errorf("next attempt metadata does not match run %d attempt %d", opts.RunID, run.Attempt+1)
-	}
-	nextStarted, ok := parseTime(next.RunStartedAt)
-	if !ok || nextStarted.Before(started) {
-		return attemptWindow{}, fmt.Errorf("next attempt %d for run %d has invalid run_started_at", run.Attempt+1, opts.RunID)
-	}
-	window.end = &nextStarted
-	return window, nil
 }
 
 func fetchCheckRuns(ctx context.Context, opts CollectOptions, run Run) ([]CheckRun, error) {
@@ -731,7 +682,7 @@ func selectArtifact(artifacts []Artifact, name string) (Artifact, string, error)
 	case 1:
 		return matches[0], "found", nil
 	default:
-		return Artifact{}, "", fmt.Errorf("multiple non-expired artifacts named %q found in one run attempt", name)
+		return Artifact{}, "", fmt.Errorf("%w: multiple non-expired artifacts named %q found in one run attempt", artifact.ErrIncompatible, name)
 	}
 }
 
@@ -744,11 +695,11 @@ func collectArtifact(ctx context.Context, opts CollectOptions, outputDir string,
 		return ArtifactStatus{Name: mapping.Name, Status: state}, nil
 	}
 	if selected.SizeInBytes > opts.Config.MaxArtifactBytes {
-		return ArtifactStatus{}, fmt.Errorf("artifact %s size %d exceeds configured limit %d", mapping.Name, selected.SizeInBytes, opts.Config.MaxArtifactBytes)
+		return ArtifactStatus{}, fmt.Errorf("%w: artifact %s size %d exceeds configured limit %d", artifact.ErrIncompatible, mapping.Name, selected.SizeInBytes, opts.Config.MaxArtifactBytes)
 	}
 	tempDir, err := os.MkdirTemp("", "ci-report-artifact-*")
 	if err != nil {
-		return ArtifactStatus{}, err
+		return ArtifactStatus{}, fmt.Errorf("%w: create artifact temp dir: %w", artifact.ErrFilesystem, err)
 	}
 	defer os.RemoveAll(tempDir)
 	if err := downloadArtifactZip(ctx, opts, selected.ID, tempDir); err != nil {
@@ -764,128 +715,19 @@ func collectArtifact(ctx context.Context, opts CollectOptions, outputDir string,
 		}
 		target := filepath.Join(outputDir, filepath.FromSlash(mapping.Target))
 		if err := copyRegularFile(source, target); err != nil {
-			return ArtifactStatus{}, err
+			return ArtifactStatus{}, fmt.Errorf("%w: copy artifact file: %w", artifact.ErrFilesystem, err)
 		}
 		return ArtifactStatus{Name: mapping.Name, Status: artifactStatusDownloaded, Path: mapping.Target}, nil
 	}
 	target := filepath.Join(outputDir, filepath.FromSlash(mapping.Path))
 	if err := copyArtifactTree(tempDir, target); err != nil {
-		return ArtifactStatus{}, err
+		return ArtifactStatus{}, fmt.Errorf("%w: copy artifact tree: %w", artifact.ErrFilesystem, err)
 	}
 	return ArtifactStatus{Name: mapping.Name, Status: artifactStatusDownloaded, Path: mapping.Path}, nil
 }
 
 func downloadArtifactZip(ctx context.Context, opts CollectOptions, artifactID int64, destination string) error {
-	raw, err := opts.Runner(ctx, "api", fmt.Sprintf("repos/%s/actions/artifacts/%d/zip", opts.Repository, artifactID))
-	if err != nil {
-		return err
-	}
-	reader, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
-	if err != nil {
-		return fmt.Errorf("open artifact archive: %w", err)
-	}
-	var total int64
-	entries := 0
-	for _, file := range reader.File {
-		entries++
-		if entries > maxArtifactEntries {
-			return fmt.Errorf("artifact exceeds %d entries", maxArtifactEntries)
-		}
-		if err := extractZipEntry(file, destination, &total, opts.Config.MaxArtifactBytes); err != nil {
-			return err
-		}
-	}
-	return validateExtractedArtifact(destination, opts.Config.MaxArtifactBytes)
-}
-
-func extractZipEntry(file *zip.File, destination string, total *int64, maxBytes int64) error {
-	cleanName, err := safeZipEntryName(file.Name)
-	if err != nil {
-		return err
-	}
-	if file.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("artifact contains symbolic link %q", file.Name)
-	}
-	target := filepath.Join(destination, filepath.FromSlash(cleanName))
-	if file.FileInfo().IsDir() || strings.HasSuffix(file.Name, "/") {
-		return os.MkdirAll(target, 0o755)
-	}
-	if !file.Mode().IsRegular() {
-		return fmt.Errorf("artifact contains non-regular file %q", file.Name)
-	}
-	if file.UncompressedSize64 > uint64(maxBytes) || *total+int64(file.UncompressedSize64) > maxBytes {
-		return fmt.Errorf("artifact exceeds %d bytes", maxBytes)
-	}
-	reader, err := file.Open()
-	if err != nil {
-		return err
-	}
-	defer reader.Close()
-	data, err := io.ReadAll(io.LimitReader(reader, maxBytes-*total+1))
-	if err != nil {
-		return err
-	}
-	if *total+int64(len(data)) > maxBytes {
-		return fmt.Errorf("artifact exceeds %d bytes", maxBytes)
-	}
-	*total += int64(len(data))
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(target, data, 0o644)
-}
-
-func safeZipEntryName(name string) (string, error) {
-	if name == "" || strings.Contains(name, "\\") || strings.ContainsRune(name, '\x00') || strings.HasPrefix(name, "/") {
-		return "", fmt.Errorf("artifact contains unsafe path %q", name)
-	}
-	trimmed := strings.TrimSuffix(name, "/")
-	cleaned := path.Clean(trimmed)
-	if cleaned == "." || cleaned == ".." || path.IsAbs(cleaned) || strings.HasPrefix(cleaned, "../") {
-		return "", fmt.Errorf("artifact contains unsafe path %q", name)
-	}
-	for _, segment := range strings.Split(cleaned, "/") {
-		if segment == "" || segment == "." || segment == ".." {
-			return "", fmt.Errorf("artifact contains unsafe path %q", name)
-		}
-	}
-	return cleaned, nil
-}
-
-func validateExtractedArtifact(root string, maxBytes int64) error {
-	entries := 0
-	var total int64
-	err := filepath.WalkDir(root, func(fullPath string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if fullPath == root {
-			return nil
-		}
-		entries++
-		if entries > maxArtifactEntries {
-			return fmt.Errorf("artifact exceeds %d entries", maxArtifactEntries)
-		}
-		info, err := os.Lstat(fullPath)
-		if err != nil {
-			return err
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("artifact contains symbolic link %s", filepath.Base(fullPath))
-		}
-		if info.IsDir() {
-			return nil
-		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("artifact contains non-regular file %s", filepath.Base(fullPath))
-		}
-		total += info.Size()
-		if total > maxBytes {
-			return fmt.Errorf("artifact exceeds %d bytes", maxBytes)
-		}
-		return nil
-	})
-	return err
+	return artifactzip.Download(ctx, opts.Runner, opts.Repository, artifactID, destination, opts.Config.MaxArtifactBytes)
 }
 
 func findArtifactFile(root, name string) (string, error) {
@@ -901,10 +743,10 @@ func findArtifactFile(root, name string) (string, error) {
 		return nil
 	})
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: inspect artifact files: %w", artifact.ErrFilesystem, err)
 	}
 	if len(matches) > 1 {
-		return "", fmt.Errorf("expected at most one %s file, found %d", name, len(matches))
+		return "", fmt.Errorf("%w: expected at most one %s file, found %d", artifact.ErrIncompatible, name, len(matches))
 	}
 	if len(matches) == 0 {
 		return "", nil

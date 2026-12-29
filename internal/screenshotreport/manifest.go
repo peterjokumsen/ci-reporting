@@ -36,13 +36,15 @@ const (
 
 // Baseline describes the comparison baseline used for a manifest.
 type Baseline struct {
-	Label string         `json:"label"`
-	Run   *RunProvenance `json:"run,omitempty"`
+	Label  string         `json:"label"`
+	Reason string         `json:"reason,omitempty"`
+	Run    *RunProvenance `json:"run,omitempty"`
 }
 
 // RunProvenance records verified source-run identifiers when available.
 type RunProvenance struct {
 	RunID       any    `json:"runId,omitempty"`
+	Attempt     int    `json:"attempt,omitempty"`
 	RunURL      string `json:"runUrl,omitempty"`
 	Commit      string `json:"commit,omitempty"`
 	Branch      string `json:"branch,omitempty"`
@@ -291,6 +293,9 @@ func validateRunProvenance(prefix string, run *RunProvenance, add func(string, .
 	}
 	if run.RunID != nil && !validRunID(run.RunID) {
 		add("%s.runId must be a non-empty string or non-negative integer", prefix)
+	}
+	if run.Attempt < 0 {
+		add("%s.attempt must be a positive integer", prefix)
 	}
 	if run.RunURL != "" && !validHTTPURL(run.RunURL) {
 		add("%s.runUrl must be an http(s) URL", prefix)

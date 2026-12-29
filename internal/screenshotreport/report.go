@@ -87,7 +87,7 @@ func BuildWebReport(opts BuildOptions) (Manifest, error) {
 	manifest := Manifest{
 		SchemaVersion: SchemaVersion,
 		GeneratedAt:   generatedAt.UTC().Format(time.RFC3339),
-		Baseline:      &Baseline{Label: provenance.baselineLabel, Run: provenance.baselineRun},
+		Baseline:      &Baseline{Label: provenance.baselineLabel, Reason: provenance.baselineReason, Run: provenance.baselineRun},
 		Current:       provenance.current,
 		Capture:       provenance.capture,
 		Comparison:    provenance.comparison,
@@ -117,11 +117,12 @@ func BuildWebReport(opts BuildOptions) (Manifest, error) {
 }
 
 type buildProvenance struct {
-	baselineLabel string
-	baselineRun   *RunProvenance
-	current       *RunProvenance
-	capture       *CaptureInfo
-	comparison    *ComparisonInfo
+	baselineLabel  string
+	baselineReason string
+	baselineRun    *RunProvenance
+	current        *RunProvenance
+	capture        *CaptureInfo
+	comparison     *ComparisonInfo
 }
 
 func sortManifestEntries(entries []Entry) {
@@ -146,13 +147,14 @@ func resolveBuildProvenance(
 	expected []ExpectedScenario,
 	currentFiles map[string]screenshotFile,
 ) buildProvenance {
-	baselineLabel, baselineRun := resolveBaseline(opts, results)
+	baselineLabel, baselineReason, baselineRun := resolveBaseline(opts, results)
 	provenance := buildProvenance{
-		baselineLabel: baselineLabel,
-		baselineRun:   baselineRun,
-		current:       opts.CurrentRun,
-		capture:       opts.Capture,
-		comparison:    opts.Comparison,
+		baselineLabel:  baselineLabel,
+		baselineReason: baselineReason,
+		baselineRun:    baselineRun,
+		current:        opts.CurrentRun,
+		capture:        opts.Capture,
+		comparison:     opts.Comparison,
 	}
 	if opts.Metadata != nil {
 		if provenance.current == nil {
@@ -171,11 +173,13 @@ func resolveBuildProvenance(
 	return provenance
 }
 
-func resolveBaseline(opts BuildOptions, results *visualdiff.Results) (string, *RunProvenance) {
+func resolveBaseline(opts BuildOptions, results *visualdiff.Results) (string, string, *RunProvenance) {
 	var label string
+	var reason string
 	var run *RunProvenance
 	if opts.Metadata != nil && opts.Metadata.Baseline != nil {
 		label = opts.Metadata.Baseline.Label
+		reason = opts.Metadata.Baseline.Reason
 		run = opts.Metadata.Baseline.Run
 	}
 	if opts.BaselineLabel != "" {
@@ -186,7 +190,7 @@ func resolveBaseline(opts BuildOptions, results *visualdiff.Results) (string, *R
 	if label == "" {
 		label = "none (no baseline found)"
 	}
-	return label, run
+	return label, reason, run
 }
 
 func absolutePath(value, fallback string) (string, error) {

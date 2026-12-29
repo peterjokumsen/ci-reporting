@@ -98,7 +98,7 @@ config artifact must contain exactly one regular non-symlink JSON object file
 | `tests` | Test adapters `go-test-json`, `vitest-json`, `playwright-json` with `id`, `label`, `platform`, `producer?`, `job`, `path`, `adapter` and optional `diagnosticKey`. |
 | `coverage` | Coverage adapters `go-coverprofile`, `lcov` with `id`, `label`, `job`, `path`, `adapter`, optional `source`, `reportName` and `diagnosticKey`. |
 | `sonar` | `{provider: "sonarcloud", job, projectKey}` quality evidence configuration (`job` defaults to `sonar`). |
-| `visual` | Visual settings `{job, artifactName, workflows, screenshotsPath?, expectedCoveragePath?, branch?, maxRuns?}`. `artifactName` and non-empty `workflows` are required; baseline selection uses only trusted successful runs on `trusted_branch`; `visual.branch` must be omitted or match it. Missing/expired/failed states are recorded honestly. |
+| `visual` | Visual settings `{job, artifactName, workflows, screenshotsPath?, expectedCoveragePath?, branch?, maxRuns?}`. `artifactName` and non-empty `workflows` are required; baseline selection uses only trusted successfully completed runs on `trusted_branch` (repository-scoped queries work without a checkout), validates attempt metadata and revalidates it after bounded paginated name-filtered artifact enumeration, records run ID, commit SHA and attempt, and downloads the exact attempt artifact by ID after attribution from half-open attempt metadata windows. Concurrent reruns, partial-rerun artifacts from another attempt, ambiguous boundaries/duplicates and oversized/truncated/corrupt/non-regular PNGs are incompatible or rejected safely with accurate reason/label metadata; `visual.branch` must be omitted or match it. Missing/expired/incompatible/failed states are recorded honestly. |
 | `links` | Additional `{label, url, kind}` dashboard links; HTTP(S) URLs and supported kinds (`run`, `job`, `artifact`, `cloud`, `report`, `docs`, `check`, `pages`). |
 | `producer` | Producer `id`/`label` override. |
 | `extension` | Non-reserved top-level custom dashboard fields merged after generation; replacing contract fields fails. |
@@ -114,13 +114,15 @@ workflow. Progressive modes consume artifacts that CI already produces.
 - The job requests only `contents: read`, `actions: read` and `checks: read`,
   has a 20-minute timeout, and never checks out consumer/PR code, uses secrets,
   or requests Pages/OIDC/write permissions.
-- Source artifacts are untrusted data: mappings use safe paths, exact attempt
-  windows and artifact IDs (historical replays cannot consume later attempts),
-  ambiguous duplicates fail closed, and symlinks, non-regular files, unsafe
-  paths and size limits are rejected. Check attribution must match the source
-  commit; gate checks must also match the source run and a verified job. API,
-  provenance and attribution errors fail closed; missing/expired optional
-  artifacts are recorded as unavailable.
+- Source artifacts are untrusted data: mappings use shared attempt validation
+  and revalidation after artifact enumeration, safe paths, exact half-open
+  attempt windows and artifact IDs (historical replays cannot consume later
+  attempts), bounded complete pagination, unique artifact IDs, and fail closed
+  on ambiguous boundaries/duplicates; corrupt archives, symlinks, non-regular
+  files, unsafe paths and size limits are classified as incompatible. Check
+  attribution must match the source commit; gate checks must also match the
+  source run and a verified job. API, provenance and attribution errors fail
+  closed; missing/expired optional artifacts are recorded as unavailable.
 - Config artifacts are untrusted data; security boundaries come from workflow
   inputs, never config fields.
 - Candidate tooling is validated before download/execution: only successful

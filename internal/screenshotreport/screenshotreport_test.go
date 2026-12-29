@@ -423,6 +423,7 @@ func TestManifestProvenanceMetadataValidation(t *testing.T) {
 	manifest := validManifest()
 	manifest.Current = &RunProvenance{
 		RunID:       123,
+		Attempt:     2,
 		RunURL:      "https://github.com/org/repo/actions/runs/123",
 		Commit:      "abc1234",
 		Branch:      "main",
@@ -433,7 +434,7 @@ func TestManifestProvenanceMetadataValidation(t *testing.T) {
 	}
 	manifest.Baseline = &Baseline{
 		Label: "nightly run #100",
-		Run:   &RunProvenance{RunID: "100", Commit: "def5678"},
+		Run:   &RunProvenance{RunID: "100", Attempt: 1, Commit: "def5678"},
 	}
 	manifest.Capture = &CaptureInfo{Status: "succeeded", Scope: "full", Complete: &complete}
 	manifest.Comparison = &ComparisonInfo{Status: "compared", Complete: &complete}
@@ -444,6 +445,7 @@ func TestManifestProvenanceMetadataValidation(t *testing.T) {
 	cases := map[string]func(*Manifest){
 		"unsafe url":            func(m *Manifest) { m.Current.RunURL = "javascript:alert(1)" },
 		"bad run id":            func(m *Manifest) { m.Current.RunID = -1 },
+		"bad attempt":           func(m *Manifest) { m.Current.Attempt = -1 },
 		"bad captured at":       func(m *Manifest) { m.Current.CapturedAt = "yesterday" },
 		"bad capture status":    func(m *Manifest) { m.Capture.Status = "weird" },
 		"bad capture scope":     func(m *Manifest) { m.Capture.Scope = "partial" },
@@ -634,14 +636,15 @@ func TestBuildWebReportConsumesProvenanceMetadata(t *testing.T) {
 		Theme:    "light",
 	}}
 	cases := []struct {
-		name           string
-		files          map[string]bool
-		metadata       *ReportMetadata
-		wantBaseline   string
-		wantCapture    string
-		wantComplete   bool
-		wantComparison string
-		wantCompareAll bool
+		name               string
+		files              map[string]bool
+		metadata           *ReportMetadata
+		wantBaseline       string
+		wantBaselineReason string
+		wantCapture        string
+		wantComplete       bool
+		wantComparison     string
+		wantCompareAll     bool
 	}{
 		{
 			name:  "valid baseline with current and previous run provenance",
@@ -727,6 +730,24 @@ func TestBuildWebReportConsumesProvenanceMetadata(t *testing.T) {
 			wantComplete:   false,
 			wantComparison: "unavailable",
 		},
+		{
+			name:  "incompatible baseline reason propagates to manifest",
+			files: map[string]bool{},
+			metadata: &ReportMetadata{
+				Baseline: &Baseline{
+					Label:  baselineIncompatibleLabel,
+					Reason: BaselineReasonIncompatible,
+				},
+				Capture:    &CaptureInfo{Status: "failed", Scope: "full"},
+				Comparison: &ComparisonInfo{Status: "unavailable", Complete: boolPointer(false)},
+				Current:    &RunProvenance{RunID: 101, Status: "failed", Scope: "full"},
+			},
+			wantBaseline:       baselineIncompatibleLabel,
+			wantBaselineReason: BaselineReasonIncompatible,
+			wantCapture:        "failed",
+			wantComplete:       false,
+			wantComparison:     "unavailable",
+		},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -751,7 +772,8 @@ func TestBuildWebReportConsumesProvenanceMetadata(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if manifest.Baseline == nil || manifest.Baseline.Label != test.wantBaseline {
+			if manifest.Baseline == nil || manifest.Baseline.Label != test.wantBaseline ||
+				manifest.Baseline.Reason != test.wantBaselineReason {
 				t.Fatalf("baseline = %+v", manifest.Baseline)
 			}
 			if manifest.Capture == nil || manifest.Capture.Status != test.wantCapture ||
@@ -778,6 +800,9 @@ func TestBuildWebReportConsumesProvenanceMetadata(t *testing.T) {
 			text := string(raw)
 			if !strings.Contains(text, `"capture"`) || !strings.Contains(text, `"comparison"`) {
 				t.Fatalf("metadata missing from manifest: %s", text)
+			}
+			if test.wantBaselineReason != "" && !strings.Contains(text, `"reason": "`+test.wantBaselineReason+`"`) {
+				t.Fatalf("baseline reason missing from manifest: %s", text)
 			}
 		})
 	}

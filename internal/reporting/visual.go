@@ -16,6 +16,7 @@ type VisualEvidence struct {
 
 type manifestRun struct {
 	RunID       any    `json:"runId"`
+	Attempt     int    `json:"attempt"`
 	RunURL      string `json:"runUrl"`
 	Commit      string `json:"commit"`
 	Branch      string `json:"branch"`
@@ -28,8 +29,9 @@ type manifestRun struct {
 type manifestDocument struct {
 	GeneratedAt string `json:"generatedAt"`
 	Baseline    struct {
-		Label string       `json:"label"`
-		Run   *manifestRun `json:"run"`
+		Label  string       `json:"label"`
+		Reason string       `json:"reason"`
+		Run    *manifestRun `json:"run"`
 	} `json:"baseline"`
 	Capture struct {
 		Status   string `json:"status"`
@@ -210,7 +212,7 @@ func missingCaptureForJob(jobStatus string, jobReason *string) (VisualCapture, s
 
 func visualFromManifest(manifest manifestDocument) Visual {
 	label := strings.TrimSpace(manifest.Baseline.Label)
-	baselineStatus, baselineReason := baselineStatusForLabel(label)
+	baselineStatus, baselineReason := baselineStatusForLabel(label, manifest.Baseline.Reason)
 	provenance := provenanceFromManifestRun(manifest.Baseline.Run)
 	captureStatus, scope := manifestCaptureDefaults(manifest)
 	comparisonStatus := manifestComparisonStatus(manifest)
@@ -237,14 +239,15 @@ func visualFromManifest(manifest manifestDocument) Visual {
 	}
 }
 
-func baselineStatusForLabel(label string) (string, *string) {
+func baselineStatusForLabel(label, reason string) (string, *string) {
+	reason = strings.TrimSpace(reason)
 	switch {
 	case label == "":
-		return "unavailable", stringPtr("baseline label is unavailable")
+		return "unavailable", stringPtr(nonEmptyReason(reason, "baseline label is unavailable"))
 	case strings.HasPrefix(label, "none "):
-		return "awaiting", stringPtr("no trusted main baseline was available")
+		return "awaiting", stringPtr(nonEmptyReason(reason, "no trusted main baseline was available"))
 	case strings.HasPrefix(label, "unavailable "):
-		return "unavailable", stringPtr("trusted main baseline artifact was unavailable")
+		return "unavailable", stringPtr(nonEmptyReason(reason, "trusted main baseline artifact was unavailable"))
 	default:
 		return "valid", nil
 	}
@@ -262,6 +265,9 @@ func provenanceFromManifestRun(run *manifestRun) *VisualProvenance {
 		Status:     optionalString(run.Status),
 		Scope:      optionalString(run.Scope),
 		CapturedAt: optionalString(run.CapturedAt),
+	}
+	if run.Attempt > 0 {
+		provenance.Attempt = intPtr(run.Attempt)
 	}
 	if run.PullRequest > 0 {
 		provenance.PullRequest = intPtr(run.PullRequest)

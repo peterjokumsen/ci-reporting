@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +16,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/peterjokumsen/ci-reporting/internal/artifact"
+	"github.com/peterjokumsen/ci-reporting/internal/ghapi"
+	"github.com/peterjokumsen/ci-reporting/internal/runattempt"
 )
 
 type zipEntry struct {
@@ -62,6 +67,8 @@ type fakeCollectGitHub struct {
 	headPulls        []map[string]any
 	calls            []string
 	failURL          string
+	onArtifacts      func()
+	artifactPage     func(page int) ([]byte, error)
 }
 
 func newFakeCollectGitHub(t *testing.T) *fakeCollectGitHub {
@@ -86,7 +93,12 @@ func newFakeCollectGitHub(t *testing.T) *fakeCollectGitHub {
 				"base":   map[string]any{"ref": "main", "sha": strings.Repeat("b", 40)},
 			}},
 		},
-		latestRun: map[string]any{"id": 900, "run_attempt": 2},
+		latestRun: map[string]any{
+			"id": 900, "run_attempt": 2,
+			"head_sha": strings.Repeat("a", 40), "status": "completed", "conclusion": "success",
+			"run_started_at": "2026-12-28T10:00:00Z",
+			"repository":     map[string]any{"full_name": "acme/widgets"},
+		},
 		jobs: []map[string]any{
 			{"id": 1, "name": "lint", "status": "completed", "conclusion": "success", "started_at": "2026-12-28T10:00:00Z", "completed_at": "2026-12-28T10:00:10Z"},
 			{"id": 2, "name": "test", "status": "completed", "conclusion": "success", "started_at": "2026-12-28T10:00:00Z", "completed_at": "2026-12-28T10:00:20Z"},
@@ -166,6 +178,12 @@ func (fake *fakeCollectGitHub) handle(ctx context.Context, args ...string) ([]by
 	case strings.Contains(endpoint, "/jobs?"):
 		return pageJSON(fake.t, fake.jobs, "jobs", "total_count", queryPage(endpoint)), nil
 	case strings.Contains(endpoint, "/artifacts?") && !strings.Contains(endpoint, "/artifacts/"):
+		if fake.onArtifacts != nil {
+			fake.onArtifacts()
+		}
+		if fake.artifactPage != nil {
+			return fake.artifactPage(queryPage(endpoint))
+		}
 		return pageJSON(fake.t, fake.artifacts, "artifacts", "total_count", queryPage(endpoint)), nil
 	case strings.Contains(endpoint, "/actions/artifacts/"):
 		return fake.handleArtifactDownload(endpoint)
@@ -667,8 +685,8 @@ func TestCollectRejectsUntrustedArtifactShapesAndOversize(t *testing.T) {
 			Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
 			OutputDir: filepath.Join(t.TempDir(), "evidence"), Config: config, Runner: fake.handle,
 		})
-		if err == nil || !strings.Contains(err.Error(), "symbolic link") {
-			t.Fatalf("expected symlink rejection, got %v", err)
+		if !errors.Is(err, artifact.ErrIncompatible) || !strings.Contains(err.Error(), "symbolic link") {
+			t.Fatalf("expected incompatible symlink rejection, got %v", err)
 		}
 	})
 	t.Run("unsafe zip path", func(t *testing.T) {
@@ -680,8 +698,8 @@ func TestCollectRejectsUntrustedArtifactShapesAndOversize(t *testing.T) {
 				Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
 				OutputDir: filepath.Join(t.TempDir(), "evidence"), Config: config, Runner: fake.handle,
 			})
-			if err == nil || !strings.Contains(err.Error(), "unsafe path") {
-				t.Fatalf("expected unsafe path rejection for %q, got %v", name, err)
+			if !errors.Is(err, artifact.ErrIncompatible) || !strings.Contains(err.Error(), "unsafe path") {
+				t.Fatalf("expected incompatible unsafe path rejection for %q, got %v", name, err)
 			}
 		}
 	})
@@ -692,8 +710,8 @@ func TestCollectRejectsUntrustedArtifactShapesAndOversize(t *testing.T) {
 			Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
 			OutputDir: filepath.Join(t.TempDir(), "evidence"), Config: config, Runner: fake.handle,
 		})
-		if err == nil || !strings.Contains(err.Error(), "exceeds configured limit") {
-			t.Fatalf("expected size rejection, got %v", err)
+		if !errors.Is(err, artifact.ErrIncompatible) || !strings.Contains(err.Error(), "exceeds configured limit") {
+			t.Fatalf("expected incompatible size rejection, got %v", err)
 		}
 	})
 	t.Run("uncompressed size", func(t *testing.T) {
@@ -704,8 +722,8 @@ func TestCollectRejectsUntrustedArtifactShapesAndOversize(t *testing.T) {
 			Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
 			OutputDir: filepath.Join(t.TempDir(), "evidence"), Config: config, Runner: fake.handle,
 		})
-		if err == nil || !strings.Contains(err.Error(), "exceeds") {
-			t.Fatalf("expected uncompressed size rejection, got %v", err)
+		if !errors.Is(err, artifact.ErrIncompatible) || !strings.Contains(err.Error(), "exceeds") {
+			t.Fatalf("expected incompatible uncompressed size rejection, got %v", err)
 		}
 	})
 	t.Run("ambiguous artifacts", func(t *testing.T) {
@@ -717,8 +735,8 @@ func TestCollectRejectsUntrustedArtifactShapesAndOversize(t *testing.T) {
 			Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
 			OutputDir: filepath.Join(t.TempDir(), "evidence"), Config: config, Runner: fake.handle,
 		})
-		if err == nil || !strings.Contains(err.Error(), "multiple non-expired artifacts") {
-			t.Fatalf("expected ambiguous artifact rejection, got %v", err)
+		if !errors.Is(err, artifact.ErrIncompatible) || !strings.Contains(err.Error(), "multiple non-expired artifacts") {
+			t.Fatalf("expected incompatible ambiguous artifact rejection, got %v", err)
 		}
 	})
 	t.Run("ambiguous file", func(t *testing.T) {
@@ -732,8 +750,8 @@ func TestCollectRejectsUntrustedArtifactShapesAndOversize(t *testing.T) {
 			Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
 			OutputDir: filepath.Join(t.TempDir(), "evidence"), Config: config, Runner: fake.handle,
 		})
-		if err == nil || !strings.Contains(err.Error(), "expected at most one") {
-			t.Fatalf("expected ambiguous file rejection, got %v", err)
+		if !errors.Is(err, artifact.ErrIncompatible) || !strings.Contains(err.Error(), "expected at most one") {
+			t.Fatalf("expected incompatible ambiguous file rejection, got %v", err)
 		}
 	})
 	t.Run("missing attempt start", func(t *testing.T) {
@@ -770,8 +788,126 @@ func TestCollectRejectsUntrustedArtifactShapesAndOversize(t *testing.T) {
 			Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
 			OutputDir: filepath.Join(t.TempDir(), "evidence"), Config: config, Runner: fake.handle,
 		})
-		if err == nil || !strings.Contains(err.Error(), "download artifact coverage") {
+		if !errors.Is(err, artifact.ErrDownload) || !strings.Contains(err.Error(), "download artifact coverage") {
 			t.Fatalf("expected artifact download failure, got %v", err)
+		}
+	})
+	t.Run("corrupt archive", func(t *testing.T) {
+		fake := newFakeCollectGitHub(t)
+		fake.artifactZip[10] = []byte("not-a-zip")
+		config := &Config{Artifacts: []ArtifactMapping{{Name: "coverage", File: "coverage.out"}}}
+		_, err := Collect(context.Background(), CollectOptions{
+			Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
+			OutputDir: filepath.Join(t.TempDir(), "evidence"), Config: config, Runner: fake.handle,
+		})
+		if !errors.Is(err, artifact.ErrIncompatible) || !strings.Contains(err.Error(), "open artifact archive") {
+			t.Fatalf("expected incompatible archive error, got %v", err)
+		}
+	})
+	t.Run("ambiguous attempt boundary", func(t *testing.T) {
+		fake := newFakeCollectGitHub(t)
+		attemptOne := cloneMap(t, fake.run)
+		attemptOne["run_attempt"] = 1
+		attemptOne["run_started_at"] = "2026-12-28T09:00:00Z"
+		fake.extraAttempts[1] = attemptOne
+		fake.run["run_started_at"] = "2026-12-28T09:00:00Z"
+		_, err := Collect(context.Background(), CollectOptions{
+			Repository: "acme/widgets", RunID: 900, RunAttempt: 1,
+			OutputDir: filepath.Join(t.TempDir(), "evidence"), Runner: fake.handle,
+		})
+		if !errors.Is(err, runattempt.ErrAmbiguousBoundary) {
+			t.Fatalf("expected ambiguous boundary error, got %v", err)
+		}
+	})
+}
+
+func TestCollectRevalidatesAttemptMetadataAfterEnumeration(t *testing.T) {
+	fake := newFakeCollectGitHub(t)
+	changed := false
+	attemptThree := cloneMap(t, fake.run)
+	attemptThree["run_attempt"] = 3
+	attemptThree["run_started_at"] = "2026-12-28T11:00:00Z"
+	fake.onArtifacts = func() {
+		if changed {
+			return
+		}
+		changed = true
+		fake.latestRun["run_attempt"] = 3
+		fake.extraAttempts[3] = attemptThree
+	}
+	_, err := Collect(context.Background(), CollectOptions{
+		Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
+		OutputDir: filepath.Join(t.TempDir(), "evidence"), Runner: fake.handle,
+	})
+	if !errors.Is(err, runattempt.ErrAttemptChanged) {
+		t.Fatalf("expected concurrent rerun error, got %v", err)
+	}
+}
+
+func TestCollectPropagatesLocalFilesystemFailure(t *testing.T) {
+	root := t.TempDir()
+	blockingFile := filepath.Join(root, "not-a-directory")
+	if err := os.WriteFile(blockingFile, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fake := newFakeCollectGitHub(t)
+	_, err := Collect(context.Background(), CollectOptions{
+		Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
+		OutputDir: filepath.Join(blockingFile, "evidence"), Runner: fake.handle,
+	})
+	if !errors.Is(err, artifact.ErrFilesystem) {
+		t.Fatalf("expected filesystem error, got %v", err)
+	}
+}
+
+func TestCollectPreservesFailedRunReporting(t *testing.T) {
+	fake := newFakeCollectGitHub(t)
+	fake.run["conclusion"] = "failure"
+	result, err := Collect(context.Background(), CollectOptions{
+		Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
+		OutputDir: filepath.Join(t.TempDir(), "evidence"), Runner: fake.handle,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Run.Conclusion != "failure" || result.Context.Conclusion != "failure" {
+		t.Fatalf("failed run reporting changed: run=%+v context=%+v", result.Run, result.Context)
+	}
+}
+
+func TestCollectRejectsIncompleteOrDuplicateArtifactEnumeration(t *testing.T) {
+	t.Run("incomplete pagination", func(t *testing.T) {
+		fake := newFakeCollectGitHub(t)
+		fake.artifactPage = func(page int) ([]byte, error) {
+			if page == 1 {
+				items := make([]map[string]any, 0, 100)
+				for index := range 100 {
+					items = append(items, map[string]any{
+						"id": index + 1, "name": fmt.Sprintf("artifact-%d", index), "expired": false,
+						"created_at": "2026-12-28T10:00:30Z",
+					})
+				}
+				return json.Marshal(map[string]any{"total_count": 150, "artifacts": items})
+			}
+			return []byte(`{"total_count":150,"artifacts":[]}`), nil
+		}
+		_, err := Collect(context.Background(), CollectOptions{
+			Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
+			OutputDir: filepath.Join(t.TempDir(), "evidence"), Runner: fake.handle,
+		})
+		if !errors.Is(err, ghapi.ErrIncomplete) {
+			t.Fatalf("expected incomplete enumeration error, got %v", err)
+		}
+	})
+	t.Run("duplicate artifact ids", func(t *testing.T) {
+		fake := newFakeCollectGitHub(t)
+		fake.artifacts = append(fake.artifacts, cloneMap(t, fake.artifacts[0]))
+		_, err := Collect(context.Background(), CollectOptions{
+			Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
+			OutputDir: filepath.Join(t.TempDir(), "evidence"), Runner: fake.handle,
+		})
+		if !errors.Is(err, ghapi.ErrIncomplete) {
+			t.Fatalf("expected duplicate enumeration error, got %v", err)
 		}
 	})
 }

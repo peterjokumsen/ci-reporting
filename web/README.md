@@ -44,8 +44,8 @@ Top-level fields:
 |---|---|---|
 | `schemaVersion` | yes | Must be `1`. |
 | `generatedAt` | yes | RFC3339 timestamp. |
-| `baseline` | no | `{ label, run? }`; label must be non-empty if present. |
-| `current` | no | Source run provenance (`runId`, `runUrl`, `commit`, `branch`, `pullRequest`, `capturedAt`, `status`, `scope`). |
+| `baseline` | no | `{ label, reason?, run? }`; label must be non-empty if present; optional reason preserves unavailable/incompatible baseline causes. |
+| `current` | no | Source run provenance (`runId`, `attempt?`, `runUrl`, `commit`, `branch`, `pullRequest`, `capturedAt`, `status`, `scope`). |
 | `capture` | no | `{ status, scope, complete?, apps?, run? }`; statuses: `succeeded`, `failed`, `partial`, `not-run`, `unknown`; scopes: `full`, `affected`, `unknown`. |
 | `comparison` | no | `{ status, complete?, run? }`; statuses: `compared`, `awaiting-baseline`, `unavailable`, `failed`, `not-run`, `unknown`. |
 | `expected` | no | Expected screenshot coverage metadata (see below). Never creates screenshot entries or changes summary counts. |

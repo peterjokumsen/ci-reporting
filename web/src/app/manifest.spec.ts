@@ -293,6 +293,22 @@ describe('validateManifest', () => {
     expect(failed.summary.total).toBe(0);
   });
 
+  it('preserves baseline reason and run attempt metadata', () => {
+    const result = validateManifest({
+      ...makeManifest([]),
+      baseline: {
+        label: 'unavailable (baseline artifact incompatible)',
+        reason: 'artifact-incompatible',
+        run: { runId: 100, attempt: 2 },
+      },
+      current: { runId: 101, attempt: 1 },
+    });
+    expect(result.valid).toBe(true);
+    expect(result.manifest?.baseline?.reason).toBe('artifact-incompatible');
+    expect(result.manifest?.baseline?.run?.attempt).toBe(2);
+    expect(result.manifest?.current?.attempt).toBe(1);
+  });
+
   it('validates optional expected coverage metadata separately from entries and summary', () => {
     const scenarios = [
       {
