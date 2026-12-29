@@ -470,6 +470,40 @@ func TestWriteBaselineSelection(t *testing.T) {
 		}
 	}
 }
+func TestCountValidScreenshotsRejectsCorruptAndNonRegularArtifacts(t *testing.T) {
+	root := t.TempDir()
+	valid := filepath.Join(root, "app", "desktop", "home.png")
+	if err := os.MkdirAll(filepath.Dir(valid), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeTinyPNG(valid); err != nil {
+		t.Fatal(err)
+	}
+	count, err := countValidScreenshots(root)
+	if err != nil || count != 1 {
+		t.Fatalf("count = %d err = %v", count, err)
+	}
+
+	link := filepath.Join(root, "app", "desktop", "link.png")
+	if err := os.Symlink(valid, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := countValidScreenshots(root); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("expected non-regular file error, got %v", err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+
+	corrupt := filepath.Join(root, "app", "desktop", "corrupt.png")
+	if err := os.WriteFile(corrupt, []byte("not-a-png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := countValidScreenshots(root); err == nil || !strings.Contains(err.Error(), "not a valid PNG") {
+		t.Fatalf("expected corrupt PNG error, got %v", err)
+	}
+}
+
 func TestSelectBaselineEstablishesFirstCaptureForNextRun(t *testing.T) {
 	destination := filepath.Join(t.TempDir(), "baseline")
 	firstRun := &fakeGh{

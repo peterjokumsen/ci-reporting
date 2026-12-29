@@ -143,7 +143,7 @@ func (f *fixture) allSuccessEvidence() {
 		"baseline": map[string]any{
 			"label": "ci.yml run #400",
 			"run": map[string]any{
-				"runId": 400, "runUrl": "https://github.com/peterjokumsen/ci-reporting/actions/runs/400",
+				"runId": 400, "attempt": 2, "runUrl": "https://github.com/peterjokumsen/ci-reporting/actions/runs/400",
 				"commit": strings.Repeat("c", 40), "branch": "main", "status": "succeeded", "scope": "full",
 				"capturedAt": "2026-12-27T10:00:00Z",
 			},
@@ -223,7 +223,7 @@ func TestGenerateDashboardFromRealEvidence(t *testing.T) {
 	if report.Sonar.Status != "available" || report.Sonar.GateStatus != "passed" || report.Sonar.AnalysisID != "analysis-123" || !strings.Contains(report.Sonar.DashboardURL, "pullRequest=61") {
 		t.Fatalf("sonar = %+v", report.Sonar)
 	}
-	if report.Visual.Status != "compared" || report.Visual.Baseline.Status != "valid" || report.Visual.Baseline.Provenance == nil || *report.Visual.Baseline.Provenance.RunID != 400 {
+	if report.Visual.Status != "compared" || report.Visual.Baseline.Status != "valid" || report.Visual.Baseline.Provenance == nil || *report.Visual.Baseline.Provenance.RunID != 400 || report.Visual.Baseline.Provenance.Attempt == nil || *report.Visual.Baseline.Provenance.Attempt != 2 {
 		t.Fatalf("visual = %+v", report.Visual)
 	}
 	if report.Visual.Capture.Complete == nil || !*report.Visual.Capture.Complete || report.Visual.Comparison.Comparable == nil || !*report.Visual.Comparison.Comparable {
