@@ -43,3 +43,12 @@ Nine workflow files:
 ## Status
 
 Consolidation not yet applied. Current workflows and contract tests remain authoritative. This document records the audit and proposed matrix; implementation requires updating contract tests and is deferred pending maintainer approval of the migration.
+
+## Retained separate workflows (justification)
+
+- `dogfood-report.yml` and `dogfood-released.yml` remain separate because:
+  - Released lane requires `check-release-availability.sh` and immutable exact-tag verification before any report work; source lane must run on all conclusions and never block on release availability.
+  - Source lane holds Pages write + id-token permissions only on `publish-pages`; released lane is strictly read-only and must never receive deployment credentials.
+  - Combining would require conditional permission elevation within one workflow, increasing risk of credential leakage to untrusted source context. Job-level permissions are preserved by separation.
+- `release.yml` and `publish-release.yml` remain separate: release-please uses a GitHub App token for PR creation; packaging uses repository_dispatch and checks read. Mixing app-token creation with artifact packaging would violate least privilege and recovery boundaries.
+- `reusable-report.yml` and `reusable-publish.yml` remain public contracts (backward compatibility).
