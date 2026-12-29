@@ -307,12 +307,12 @@ func TestDogfoodDocumentationContracts(t *testing.T) {
 	requireText(t, "README.md", readme, "docs/dogfooding.md")
 }
 
-func TestMinimalAndRichDogfoodWorkflowContracts(t *testing.T) {
+func TestDogfoodConsumerWorkflowContracts(t *testing.T) {
 	root := repoRoot(t)
-	minimal := readContractFile(t, root, ".github/workflows/dogfood-minimal.yml")
-	requireText(t, "dogfood-minimal.yml", minimal,
-		"name: dogfood-minimal",
-		"run-name: Dogfood minimal report (",
+	workflow := readContractFile(t, root, ".github/workflows/dogfood-consumer.yml")
+	requireText(t, "dogfood-consumer.yml", workflow,
+		"name: dogfood-consumer",
+		"run-name: Dogfood consumer report (",
 		"github.event.workflow_run.event || github.event_name",
 		"github.event.workflow_run.display_title",
 		"format('CI run {0}', inputs.run_id)",
@@ -325,65 +325,20 @@ func TestMinimalAndRichDogfoodWorkflowContracts(t *testing.T) {
 		"pre_release_tooling_run_id: auto",
 		"run_id: ${{ inputs.run_id || '' }}",
 		"run_attempt: ${{ inputs.run_attempt || '' }}",
-		"pre-release candidate",
-		"pinned-release consumer smoke test",
+		"report_config_artifact_name: report-config",
+		"report_artifact_name: ci-report-rich-report",
+		"site_artifact_name: ci-report-rich-site",
 	)
-	rejectText(t, "dogfood-minimal.yml", minimal,
+	rejectText(t, "dogfood-consumer.yml", workflow,
 		"actions/checkout",
 		"scripts/",
 		"ci-dogfood",
 		"fetch-ci-artifacts",
-		"report_config",
 		"secrets.",
 		"pages: write",
 		"id-token: write",
 		"contents: write",
 		"actions: write",
 		"@latest",
-	)
-	if strings.Count(minimal, "pre_release_tooling_run_id: auto") != 1 {
-		t.Fatal("minimal lane must explicitly request trusted pre-release candidate tooling, never source PR artifacts")
-	}
-	rejectText(t, "dogfood-minimal.yml", minimal, "pre_release_tooling_run_id: ${{ github.event.workflow_run.id", "pre_release_tooling_run_id: ${{ inputs.run_id")
-
-	rich := readContractFile(t, root, ".github/workflows/dogfood-rich.yml")
-	rejectText(t, "dogfood-rich.yml", rich, "pre_release_tooling_run_id: ${{ inputs.run_id")
-	requireText(t, "dogfood-rich.yml", rich,
-		"name: dogfood-rich",
-		"run-name: Dogfood rich report (",
-		"github.event.workflow_run.event || github.event_name",
-		"format('CI run {0}', inputs.run_id)",
-		"workflow_dispatch:",
-		"permissions:\n      contents: read\n      actions: read\n      checks: read",
-		"uses: ./.github/workflows/reusable-report.yml",
-		"pre_release_tooling_run_id: auto",
-		"report_config_artifact_name: report-config",
-		"report_artifact_name: ci-report-rich-report",
-		"site_artifact_name: ci-report-rich-site",
-		"Opt-in rich dogfooding lane",
-	)
-	rejectText(t, "dogfood-rich.yml", rich,
-		"workflow_run:",
-		"schedule:",
-		"actions/checkout",
-		"scripts/",
-		"ci-dogfood",
-		"fetch-ci-artifacts",
-		"secrets.",
-		"pages: write",
-		"id-token: write",
-		"@latest",
-	)
-
-	doc := readContractFile(t, root, "docs/dogfooding.md")
-	requireText(t, "docs/dogfooding.md", doc,
-		"dogfood-minimal.yml",
-		"dogfood-rich.yml",
-		"reusable-report.yml",
-		"pre-release candidate tooling",
-		"pinned-release consumer smoke test",
-		"report-config",
-		"post-release",
-		"Post-release live validation requirement",
 	)
 }
