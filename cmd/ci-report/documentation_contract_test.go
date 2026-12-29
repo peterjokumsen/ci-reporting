@@ -227,8 +227,7 @@ func TestREADMEWorkflowBadges(t *testing.T) {
 	root := repoRoot(t)
 	readme := readContractFile(t, root, "README.md")
 	for _, workflow := range []string{
-		"ci.yml", "dogfood-minimal.yml", "dogfood-report.yml", "dogfood-released.yml",
-		"dogfood-rich.yml", "release.yml", "publish-release.yml",
+		"ci.yml", "dogfood.yml", "release.yml", "publish-release.yml",
 	} {
 		base := "https://github.com/peterjokumsen/ci-reporting/actions/workflows/" + workflow
 		requireText(t, "README.md", readme, base+"/badge.svg?branch=main", "]("+base+")")

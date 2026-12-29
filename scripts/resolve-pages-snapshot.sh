@@ -47,8 +47,8 @@ saw_expired=false
 max_pages=5
 page=1
 while (( page <= max_pages )); do
-  if ! list="$(gh api "repos/${repo}/actions/workflows/dogfood-report.yml/runs?branch=main&per_page=50&page=${page}")"; then
-    echo "Failed to list dogfood-report workflow runs for trusted snapshot resolution." >&2
+  if ! list="$(gh api "repos/${repo}/actions/workflows/dogfood.yml/runs?branch=main&per_page=50&page=${page}")"; then
+    echo "Failed to list dogfood workflow runs for trusted snapshot resolution." >&2
     exit 1
   fi
   while IFS=$'\t' read -r id event conclusion head_branch workflow_path; do
@@ -59,7 +59,7 @@ while (( page <= max_pages )); do
       push|schedule|workflow_dispatch) ;;
       *) continue ;;
     esac
-    if [[ -n "$workflow_path" && "$workflow_path" != ".github/workflows/dogfood-report.yml" ]]; then
+    if [[ -n "$workflow_path" && "$workflow_path" != ".github/workflows/dogfood.yml" ]]; then
       continue
     fi
     if ! artifacts="$(gh api "repos/${repo}/actions/runs/${id}/artifacts?per_page=100")"; then

@@ -84,7 +84,7 @@ pnpm test
 Downstream workflows consume `ci` runs without changing `ci-success`, release
 eligibility or release automation.
 
-### Source lane (`dogfood-report.yml`)
+### Source lane (`dogfood.yml`)
 
 - Runs on `workflow_run` completion of `ci` (all conclusions) and manual
   `workflow_dispatch` with an explicit run ID.
@@ -106,7 +106,7 @@ eligibility or release automation.
 - Appends an Actions summary with source run, attempt, commit, visual state,
   artifact names and links.
 
-### Released lane (`dogfood-released.yml`)
+### Released lane (`dogfood.yml`)
 
 - Runs only for successful trusted `main` CI runs (manual dispatch also limited
   to `main`).
@@ -125,9 +125,9 @@ eligibility or release automation.
   deploys to Pages. It is isolated from source report failures, release
   automation and writes.
 
-### Minimal lane (`dogfood-minimal.yml`)
+### Minimal lane (`dogfood.yml`)
 
-`dogfood-minimal.yml` is the zero-script proof for the public
+`dogfood.yml` is the zero-script proof for the public
 `reusable-report.yml` interface. It runs on every completed `ci` run and via
 manual `workflow_dispatch` with explicit run ID/attempt, calling the
 same-revision local workflow with no checkout, scripts, dogfood helpers,
@@ -154,9 +154,9 @@ from a pinned-release consumer smoke test. It uses default
 `ci-report-report`/`ci-report-site` artifact names with bounded retention and is
 non-blocking for `ci-success` and release eligibility.
 
-### Rich opt-in lane (`dogfood-rich.yml`)
+### Rich opt-in lane (`dogfood.yml`)
 
-`dogfood-rich.yml` is manual-dispatch only and exercises progressive features
+`dogfood.yml` is manual-dispatch only and exercises progressive features
 through `reusable-report.yml` and source-run `report-config` artifact. It
 resolves trusted pre-release candidate tooling from the latest trusted-branch CI
 run, never from the source PR run, and enables Go/Vitest/Playwright adapters,
@@ -181,7 +181,7 @@ consumer evidence. Never present an unpublished release as consumable.
 
 ## Trusted GitHub Pages publishing
 
-`publish-pages` lives in `dogfood-report.yml` separately from reusable workflow
+`publish-pages` lives in `dogfood.yml` separately from reusable workflow
 assembly. Reusable workflows still have no deployment inputs or hosting
 permissions.
 
@@ -225,7 +225,7 @@ gallery/comparison layouts (merged on `main` for upcoming `v0.4.0`); see
   tooling and the candidate CLI artifact from the trusted CI run for assembly.
 - The durable `ci-report-pages-snapshot` artifact is uploaded only by this job
   with 14-day retention. Restore resolves only successful `main` runs of
-  `dogfood-report.yml` on `push`, `schedule` or `workflow_dispatch` (bounded to
+  `dogfood.yml` on `push`, `schedule` or `workflow_dispatch` (bounded to
   recent pages), ignoring the current/PR runs, skipping expired snapshots and
   searching recent history for a non-expired trusted snapshot. Missing or
   expired snapshots assemble cleanly from an empty site; API failures,
@@ -259,7 +259,7 @@ gallery/comparison layouts (merged on `main` for upcoming `v0.4.0`); see
   without restoring.
 - To redeploy an earlier trusted `main` source run within retention, manually
   dispatch from `main`:
-  `gh workflow run dogfood-report.yml --ref main -f run_id=<run-id>`. The job
+  `gh workflow run dogfood.yml --ref main -f run_id=<run-id>`. The job
   revalidates trusted provenance, rebuilds from available artifacts and restores
   the latest trusted Pages snapshot before deploying.
 - Rollback beyond retained snapshots requires rerunning trusted CI for the
@@ -272,7 +272,7 @@ gallery/comparison layouts (merged on `main` for upcoming `v0.4.0`); see
   recovery cannot block it.
 - Released lane: update `CI_REPORT_VERSION`, the
   `reusable-publish.yml@<tag>` reference and `ci_report_version` together in
-  `dogfood-released.yml`, then run workflow contract tests. Never use `latest`;
+  `dogfood.yml`, then run workflow contract tests. Never use `latest`;
   missing/draft/incomplete releases are reported blocked.
 - Minimal/rich lanes currently use local same-revision pre-release candidate
   tooling; once updated to pinned release references, `reusable-report.yml`

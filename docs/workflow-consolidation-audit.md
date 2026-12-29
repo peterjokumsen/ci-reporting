@@ -1,54 +1,39 @@
-# Workflow Consolidation Audit (#116)
+# Workflow Consolidation Audit and Architecture (#116)
 
-## Before
+## Before (9 workflow files)
 
-Nine workflow files:
+- `ci.yml` — Go, web, E2E, SonarCloud and required `ci-success` gate.
+- `dogfood-report.yml`, `dogfood-minimal.yml`, `dogfood-rich.yml`, `dogfood-released.yml` — overlapping source/candidate, minimal, rich and pinned-release lanes with separate triggers.
+- `release.yml`, `publish-release.yml` — release-please orchestration and guarded packaging/publication.
+- `reusable-report.yml`, `reusable-publish.yml` — public consumer contracts.
 
-1. `ci.yml` — Go, web, E2E, SonarCloud, required `ci-success` gate.
-2. `dogfood-report.yml` — source/candidate lane + trusted GitHub Pages publishing.
-3. `dogfood-minimal.yml` — zero-script proof for public reusable-report interface.
-4. `dogfood-rich.yml` — manual opt-in progressive lane.
-5. `dogfood-released.yml` — pinned-release smoke lane.
-6. `release.yml` — release-please orchestration.
-7. `publish-release.yml` — guarded packaging/publication.
-8. `reusable-report.yml` — public consumer contract.
-9. `reusable-publish.yml` — public consumer contract.
+## After (6 workflow files)
 
-## Inventory
+- `ci.yml` — authoritative validation workflow, unchanged required checks and evidence artifacts.
+- `dogfood.yml` — single internal dogfooding entrypoint with conditional lanes:
+  - `resolve` — shared source CI run context (skipped for rich-only dispatch).
+  - `source-report` — candidate source lane (all CI conclusions, trusted main/PR).
+  - `publish-pages` — trusted GitHub Pages publishing (successful trusted main only, pages/id-token permissions).
+  - `prepare`, `released-report`, `released-publish`, `released-summary` — pinned-release smoke lane with release availability gating, immutable tag verification and no candidate fallback.
+  - `report-minimal`, `report-rich` — public reusable-report consumer lanes (automatic minimal, manual rich).
+- `release.yml`, `publish-release.yml` — retained separate: different event/dispatch boundaries, GitHub App token for release-please vs. checks-read packaging/recovery.
+- `reusable-report.yml`, `reusable-publish.yml` — unchanged public consumer contracts.
 
-| Workflow | Trigger | Jobs | Permissions | Concurrency | Artifacts |
-|---|---|---|---|---|---|
-| ci.yml | PR/push main | build, go-format, web, sonar, e2e, ci-success | contents read + id-token | none | 9 evidence artifacts |
-| dogfood-report.yml | workflow_run(ci completed), schedule, dispatch | resolve, source-report, publish-pages | read + pages write on publish job only | ci-report-pages-publish | source PR/main artifacts |
-| dogfood-minimal.yml | workflow_run(ci), dispatch | report-minimal (reusable) | contents/actions/checks read | none | default reusable |
-| dogfood-rich.yml | dispatch only | rich report (reusable) | contents/actions/checks read | none | rich artifacts |
-| dogfood-released.yml | workflow_run(ci), dispatch | prepare, released-report | read only | dogfood-released-... | released artifacts |
-| release.yml | workflow_run, dispatch | release-please | app token | none | none |
-| publish-release.yml | repository_dispatch, dispatch | publish | contents read, checks read | none | release assets |
-| reusable-report.yml | workflow_call | many | read only | caller-managed | report/site artifacts |
-| reusable-publish.yml | workflow_call | publish | read only | caller-managed | site artifact |
+## Event-to-job matrix
 
-## Target architecture (proposed)
+| Event | Jobs |
+|---|---|
+| `workflow_run` (`ci` completed) | `resolve`, `source-report`, `prepare`, `released-report` (only successful trusted `main` + release available), `released-publish`, `released-summary`, `report-minimal` |
+| `schedule` (daily 03:23 UTC) | `resolve`, `source-report`, `prepare`, `released-report`, `released-publish`, `released-summary`, `report-minimal` |
+| `workflow_dispatch` (`lane=minimal`) | same as schedule (for trusted successful `main` run; `publish-pages` limited to `main`) |
+| `workflow_dispatch` (`lane=rich`) | `report-rich` only |
 
-- Keep `ci.yml` authoritative.
-- Keep public reusable entrypoints stable.
-- Consolidate internal dogfooding into a single `dogfood.yml` with conditional jobs:
-  - `source-report` (trusted main/PR)
-  - `minimal-report` (all completed ci runs)
-  - `rich-report` (manual only)
-  - `released-report` (successful trusted main only)
-  - `publish-pages` (trusted main success only)
-- Consolidate release orchestration only if dispatch/privilege boundaries allow; otherwise keep `release.yml` and `publish-release.yml` separate (current: separate due to app-token vs packaging boundaries).
+`publish-pages` requires `needs.source-report.result == 'success'`, `report_state == 'built'`, trusted `main` push/schedule/dispatch and `github.ref == 'refs/heads/main'`. It has job-level `pages: write` and `id-token: write`; all other jobs are read-only. Workflow-level concurrency serializes per source run; `ci-report-pages-publish` serializes Pages publication.
 
-## Status
+## Security boundaries and regression tests
 
-Consolidation not yet applied. Current workflows and contract tests remain authoritative. This document records the audit and proposed matrix; implementation requires updating contract tests and is deferred pending maintainer approval of the migration.
+`cmd/ci-report/dogfood_workflow_contract_test.go` verifies workflow triggers, conditional job chain, job-scoped permissions (Pages/OIDC only on `publish-pages`), no top-level permissions, no `pull_request_target`, no secrets, no event-ref checkout, explicit retention on every artifact upload, exact pinned `CI_REPORT_VERSION`, release availability gating, candidate-tool exclusion from the released lane, and trigger/job matrix coverage.
 
-## Retained separate workflows (justification)
+## Runner usage impact
 
-- `dogfood-report.yml` and `dogfood-released.yml` remain separate because:
-  - Released lane requires `check-release-availability.sh` and immutable exact-tag verification before any report work; source lane must run on all conclusions and never block on release availability.
-  - Source lane holds Pages write + id-token permissions only on `publish-pages`; released lane is strictly read-only and must never receive deployment credentials.
-  - Combining would require conditional permission elevation within one workflow, increasing risk of credential leakage to untrusted source context. Job-level permissions are preserved by separation.
-- `release.yml` and `publish-release.yml` remain separate: release-please uses a GitHub App token for PR creation; packaging uses repository_dispatch and checks read. Mixing app-token creation with artifact packaging would violate least privilege and recovery boundaries.
-- `reusable-report.yml` and `reusable-publish.yml` remain public contracts (backward compatibility).
+Four separate dogfood workflows previously duplicated workflow startup and, on `workflow_run` completion, each resolved CI context independently (three separate `resolve`/`prepare` jobs plus minimal/rich reusable calls). The consolidated entrypoint resolves source context once (`resolve`) and shares it between `source-report` and `publish-pages`, while `prepare` handles release availability gating. It eliminates three workflow-level startups and duplicated source-resolution runners per CI completion, with no extra CI runs, artifacts or publishes.

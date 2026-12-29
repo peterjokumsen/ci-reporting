@@ -201,11 +201,11 @@ func TestResolvePagesSnapshotSelectsOnlyTrustedRuns(t *testing.T) {
 	root := repoRoot(t)
 	dir := t.TempDir()
 	writeJSONFixture(t, filepath.Join(dir, "runs.json"), map[string]any{"workflow_runs": []any{
-		map[string]any{"id": 11, "event": "pull_request", "conclusion": "success", "head_branch": "feat/x", "path": ".github/workflows/dogfood-report.yml"},
-		map[string]any{"id": 12, "event": "push", "conclusion": "failure", "head_branch": "main", "path": ".github/workflows/dogfood-report.yml"},
-		map[string]any{"id": 13, "event": "push", "conclusion": "success", "head_branch": "main", "path": ".github/workflows/dogfood-report.yml"},
-		map[string]any{"id": 10, "event": "push", "conclusion": "success", "head_branch": "main", "path": ".github/workflows/dogfood-report.yml"},
-		map[string]any{"id": 9, "event": "schedule", "conclusion": "success", "head_branch": "main", "path": ".github/workflows/dogfood-report.yml"},
+		map[string]any{"id": 11, "event": "pull_request", "conclusion": "success", "head_branch": "feat/x", "path": ".github/workflows/dogfood.yml"},
+		map[string]any{"id": 12, "event": "push", "conclusion": "failure", "head_branch": "main", "path": ".github/workflows/dogfood.yml"},
+		map[string]any{"id": 13, "event": "push", "conclusion": "success", "head_branch": "main", "path": ".github/workflows/dogfood.yml"},
+		map[string]any{"id": 10, "event": "push", "conclusion": "success", "head_branch": "main", "path": ".github/workflows/dogfood.yml"},
+		map[string]any{"id": 9, "event": "schedule", "conclusion": "success", "head_branch": "main", "path": ".github/workflows/dogfood.yml"},
 	}})
 	artifacts := map[string]any{
 		"11": map[string]any{"artifacts": []any{map[string]any{"id": 111, "name": "ci-report-pages-snapshot", "expired": false, "created_at": "2026-12-28T10:00:00Z"}}},
@@ -221,10 +221,10 @@ func TestResolvePagesSnapshotSelectsOnlyTrustedRuns(t *testing.T) {
 set -euo pipefail
 if [[ "$1" != "api" ]]; then exit 1; fi
 url="$2"
-if [[ "${MOCK_LIST_FAIL:-}" == "1" && "$url" == *"/workflows/dogfood-report.yml/runs"* ]]; then
+if [[ "${MOCK_LIST_FAIL:-}" == "1" && "$url" == *"/workflows/dogfood.yml/runs"* ]]; then
   echo "HTTP 500" >&2; exit 1
 fi
-if [[ "$url" == *"/workflows/dogfood-report.yml/runs"* ]]; then
+if [[ "$url" == *"/workflows/dogfood.yml/runs"* ]]; then
   if [[ "$url" == *"page=2"* ]]; then echo '{"workflow_runs":[]}'; else cat "$MOCK_DIR/runs.json"; fi
   exit 0
 fi
@@ -253,7 +253,7 @@ exit 1
 	}
 	// Only an expired trusted snapshot exists -> clean fresh deployment.
 	writeJSONFixture(t, filepath.Join(dir, "runs.json"), map[string]any{"workflow_runs": []any{
-		map[string]any{"id": 10, "event": "push", "conclusion": "success", "head_branch": "main", "path": ".github/workflows/dogfood-report.yml"},
+		map[string]any{"id": 10, "event": "push", "conclusion": "success", "head_branch": "main", "path": ".github/workflows/dogfood.yml"},
 	}})
 	outputFile = filepath.Join(dir, "output-expired.txt")
 	output, err = runScript(t, root, "resolve-pages-snapshot.sh", []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "MOCK_DIR=" + dir}, "o/r", "20", "ci-report-pages-snapshot", outputFile)
@@ -266,7 +266,7 @@ exit 1
 	}
 	// No snapshot at all.
 	writeJSONFixture(t, filepath.Join(dir, "runs.json"), map[string]any{"workflow_runs": []any{
-		map[string]any{"id": 11, "event": "pull_request", "conclusion": "success", "head_branch": "feat/x", "path": ".github/workflows/dogfood-report.yml"},
+		map[string]any{"id": 11, "event": "pull_request", "conclusion": "success", "head_branch": "feat/x", "path": ".github/workflows/dogfood.yml"},
 	}})
 	outputFile = filepath.Join(dir, "output-none.txt")
 	output, err = runScript(t, root, "resolve-pages-snapshot.sh", []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "MOCK_DIR=" + dir}, "o/r", "20", "ci-report-pages-snapshot", outputFile)

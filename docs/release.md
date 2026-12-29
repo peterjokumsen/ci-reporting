@@ -240,7 +240,7 @@ viewer `version.json` (`v0.3.0`, schema `1`), CLI output `ci-report v0.3.0`,
 and the tag containing `reusable-report.yml`. A pinned-release consumer run
 using `reusable-report.yml@v0.3.0` verified the released CLI/viewer assets and
 generated a report. `v0.1.0` and `v0.2.0` were published before
-`reusable-report.yml` existed; `dogfood-released.yml` remains pinned to
+`reusable-report.yml` existed; `dogfood.yml` remains pinned to
 `v0.1.0` to exercise the reusable-publish path. The `v0.4.0` release PR (which
 contains the merged UX/UI changes) has not merged yet; do not describe `v0.4.0`
 assets or viewer UX as published until that release merges and remote assets are
@@ -251,7 +251,7 @@ consumable.
 
 ## Dogfooding the released consumer contract
 
-`dogfood-released.yml` is a real consumer of the pinned release. It pins one
+`dogfood.yml` is a real consumer of the pinned release. It pins one
 exact tag (`v0.1.0`) for the downloaded CLI/viewer and
 `reusable-publish.yml@v0.1.0` (`ci_report_version: v0.1.0`), verifying checksums,
 archive contents, viewer metadata and CLI version before use. If the pinned
