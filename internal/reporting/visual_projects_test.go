@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/peterjokumsen/ci-reporting/internal/screenshotreport"
 )
 
 func TestGenerateVisualMetadataProjectsAndMixedBaselines(t *testing.T) {
@@ -107,6 +109,72 @@ func TestGenerateVisualMetadataProjectsAndMixedBaselines(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), `"projects"`) || !strings.Contains(string(raw), `"beta"`) {
 		t.Fatalf("metadata missing projects: %s", raw)
+	}
+}
+
+func TestVisualMetadataProjectHelperEdgeCases(t *testing.T) {
+	if convertManifestBaseline(nil) != nil {
+		t.Fatal("nil baseline should remain nil")
+	}
+	if convertBaselineProjects(nil) != nil {
+		t.Fatal("nil project baselines should remain nil")
+	}
+	converted := convertBaselineProjects([]screenshotreport.ProjectBaseline{
+		{App: "alpha", Status: screenshotreport.BaselineStatusAvailable, Label: "ci run #1"},
+		{App: "beta", Status: screenshotreport.BaselineStatusAwaiting, Label: "none", Reason: screenshotreport.BaselineReasonNoBaseline},
+	})
+	if len(converted) != 2 || converted[0].ArtifactID != nil || converted[0].Reason != nil ||
+		converted[1].Status != "awaiting" || converted[1].Reason == nil {
+		t.Fatalf("converted project baselines = %+v", converted)
+	}
+	if convertBaselineProjects([]screenshotreport.ProjectBaseline{{
+		App: "gamma", Status: screenshotreport.BaselineStatusAvailable, Label: "ci run #2", ArtifactID: 9,
+	}})[0].ArtifactID == nil {
+		t.Fatal("positive artifact id should be mapped")
+	}
+
+	selection := screenshotreport.BaselineSelection{
+		Status: screenshotreport.BaselineStatusAvailable,
+		Projects: []screenshotreport.ProjectBaseline{{
+			App: "alpha", Status: screenshotreport.BaselineStatusAvailable, Label: "ci run #1",
+		}},
+	}
+	top := &screenshotreport.Baseline{Label: "top", Reason: "available"}
+	if projectBaselineFromSelection("missing", selection, top) != nil {
+		t.Fatal("mixed selection should not fall back to top-level baseline")
+	}
+	legacy := projectBaselineFromSelection("any", screenshotreport.BaselineSelection{Status: screenshotreport.BaselineStatusAvailable}, &screenshotreport.Baseline{
+		Label: "top", Run: &screenshotreport.RunProvenance{RunID: 1}, Projects: []screenshotreport.ProjectBaseline{{App: "x"}},
+	})
+	if legacy == nil || legacy.Label != "top" || legacy.Projects != nil || legacy.Run == nil {
+		t.Fatalf("legacy baseline fallback = %+v", legacy)
+	}
+
+	for _, scenario := range []struct {
+		outcome string
+		want    bool
+	}{
+		{"not-applicable", false},
+		{"unsupported", false},
+		{"not-run", false},
+		{"unknown", false},
+		{"expected", true},
+		{"", true},
+	} {
+		if got := expectedScenarioRequiresCapture(screenshotreport.ExpectedScenario{Outcome: scenario.outcome}); got != scenario.want {
+			t.Errorf("expectedScenarioRequiresCapture(%q) = %v want %v", scenario.outcome, got, scenario.want)
+		}
+	}
+
+	context := Context{
+		RunID: 9, Attempt: 2, HeadSHA: strings.Repeat("a", 40), Ref: "main",
+		RunURL: "https://github.com/acme/widgets/actions/runs/9",
+	}
+	for _, status := range []string{"succeeded", "partial", "failed", "not-run", "unknown"} {
+		run := convertCurrentContext(context, status)
+		if run == nil || run.Scope != "full" || run.Attempt != 2 {
+			t.Errorf("convertCurrentContext(%s) = %+v", status, run)
+		}
 	}
 }
 
