@@ -265,9 +265,7 @@ func TestWorkflowActionsArePinnedToCommitSHAs(t *testing.T) {
 		".github/workflows/publish-release.yml",
 		".github/workflows/reusable-publish.yml",
 		".github/workflows/reusable-report.yml",
-		".github/workflows/dogfood-report.yml",
-		".github/workflows/dogfood-released.yml",
-		".github/workflows/dogfood-consumer.yml",
+		".github/workflows/dogfood.yml",
 		".github/actions/publish-report/action.yml",
 		"examples/consumer-repo/.github/workflows/ci-report.yml",
 	}

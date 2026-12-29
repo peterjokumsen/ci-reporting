@@ -82,12 +82,32 @@ pnpm test
 ## Consumer lanes
 
 Downstream workflows consume `ci` runs without changing `ci-success`, release
-eligibility or release automation.
+eligibility or release automation. All internal lanes live in the single
+`dogfood.yml` workflow with conditional jobs and job-scoped permissions.
 
-### Source lane (`dogfood-report.yml`)
+### Trigger and lane execution matrix
 
-- Runs on `workflow_run` completion of `ci` (all conclusions) and manual
-  `workflow_dispatch` with an explicit run ID.
+| Trigger / dispatch input | Jobs that execute | Intentionally skipped |
+|---|---|---|
+| `workflow_run` (`ci` completed, PR/fork or failed run) | `resolve`, `source-report`, `report-minimal` | `publish-pages`, `prepare`, released jobs and `released-summary`, `report-rich` |
+| `workflow_run` (`ci` push to `main` success) | `resolve`, `source-report`, `publish-pages` (when trusted source report built), `prepare`, released jobs when release available, `released-summary`, `report-minimal` | `report-rich` |
+| `schedule` (03:23 UTC) | `resolve`, `source-report`, `publish-pages` (trusted `main` push run) | `prepare`, released jobs and `released-summary`, `report-minimal`, `report-rich` |
+| `workflow_dispatch` `lane=source` (default) | `resolve`, `source-report`, `publish-pages` only when invoked from `main` with a trusted successful `main` push run | released jobs and `released-summary`, `report-minimal`, `report-rich` |
+| `workflow_dispatch` `lane=released` from `main` | `resolve`, `prepare`, released jobs when release available, `released-summary` | `source-report`, `publish-pages`, `report-minimal`, `report-rich` |
+| `workflow_dispatch` `lane=released` from non-`main` | none | all jobs |
+| `workflow_dispatch` `lane=minimal` | `report-minimal` | all source, released, publishing and rich jobs |
+| `workflow_dispatch` `lane=rich` | `report-rich` | all source, released, publishing and minimal jobs |
+
+Intentionally inapplicable released lanes (`prepare` skipped) do not run
+`released-summary` and are never labelled as blocked. When `prepare` runs,
+`released-summary` reports a blocked release only if preparation failed or the
+pinned release is unavailable.
+
+### Source lane (`dogfood.yml`)
+
+- Runs on `workflow_run` completion of `ci` (all conclusions), the daily
+  schedule, and manual `workflow_dispatch` with `lane=source` (default) and an
+  explicit run ID.
 - Resolves run/attempt/event/commit/PR/base context and downloads existing CI
   artifacts through `scripts/fetch-ci-artifacts.sh`; missing/failed evidence is
   recorded honestly.
@@ -106,17 +126,19 @@ eligibility or release automation.
 - Appends an Actions summary with source run, attempt, commit, visual state,
   artifact names and links.
 
-### Released lane (`dogfood-released.yml`)
+### Released lane (`dogfood.yml`)
 
-- Runs only for successful trusted `main` CI runs (manual dispatch also limited
-  to `main`).
+- Runs only for successful trusted `main` CI push runs or manual
+  `workflow_dispatch` from `main` with `lane=released`; other triggers skip the
+  released jobs and their summary entirely (no false blocked status).
 - Pins `CI_REPORT_VERSION` (`v0.1.0`) and uses the same exact tag for verified
   CLI/viewer assets and `reusable-publish.yml@v0.1.0` /
   `ci_report_version: v0.1.0`. There is no fallback to candidate source,
   floating latest or partial assets.
-- Checks release availability and fails closed into an explicit blocked summary
-  if the release is missing, draft, incomplete or unusable; release recovery is
-  never bypassed silently.
+- Reuses the shared `resolve` source context instead of resolving the source
+  run twice, then checks release availability and fails closed into an explicit
+  blocked summary if preparation failed or the release is missing, draft,
+  incomplete or unusable; release recovery is never bypassed silently.
 - Verifies assets with `scripts/verify-release-assets.sh`, builds the report
   with released tools using `scripts/fetch-ci-artifacts.sh` and dogfood helpers,
   and assembles via `reusable-publish.yml@v0.1.0`.
@@ -125,13 +147,14 @@ eligibility or release automation.
   deploys to Pages. It is isolated from source report failures, release
   automation and writes.
 
-### Minimal lane (`dogfood-minimal.yml`)
+### Minimal lane (`dogfood.yml`)
 
-`dogfood-minimal.yml` is the zero-script proof for the public
+The `report-minimal` job in `dogfood.yml` is the zero-script proof for the public
 `reusable-report.yml` interface. It runs on every completed `ci` run and via
-manual `workflow_dispatch` with explicit run ID/attempt, calling the
-same-revision local workflow with no checkout, scripts, dogfood helpers,
-custom evidence, dashboard JSON or manual run resolution:
+manual `workflow_dispatch` with `lane=minimal` and explicit run ID/attempt
+(never on schedule or other manual lanes), calling the same-revision local
+workflow with no checkout, scripts, dogfood helpers, custom evidence, dashboard
+JSON or manual run resolution:
 
 ```yaml
 report-minimal:
@@ -154,9 +177,9 @@ from a pinned-release consumer smoke test. It uses default
 `ci-report-report`/`ci-report-site` artifact names with bounded retention and is
 non-blocking for `ci-success` and release eligibility.
 
-### Rich opt-in lane (`dogfood-rich.yml`)
+### Rich opt-in lane (`dogfood.yml`)
 
-`dogfood-rich.yml` is manual-dispatch only and exercises progressive features
+The `report-rich` job in `dogfood.yml` is manual-dispatch only (`lane=rich`) and exercises progressive features
 through `reusable-report.yml` and source-run `report-config` artifact. It
 resolves trusted pre-release candidate tooling from the latest trusted-branch CI
 run, never from the source PR run, and enables Go/Vitest/Playwright adapters,
@@ -181,7 +204,7 @@ consumer evidence. Never present an unpublished release as consumable.
 
 ## Trusted GitHub Pages publishing
 
-`publish-pages` lives in `dogfood-report.yml` separately from reusable workflow
+`publish-pages` lives in `dogfood.yml` as a separate privileged job from reusable workflow
 assembly. Reusable workflows still have no deployment inputs or hosting
 permissions.
 
@@ -224,12 +247,25 @@ gallery/comparison layouts (merged on `main` for upcoming `v0.4.0`); see
 - The trusted Pages job never checks out an event/PR ref; it uses default-branch
   tooling and the candidate CLI artifact from the trusted CI run for assembly.
 - The durable `ci-report-pages-snapshot` artifact is uploaded only by this job
-  with 14-day retention. Restore resolves only successful `main` runs of
-  `dogfood-report.yml` on `push`, `schedule` or `workflow_dispatch` (bounded to
-  recent pages), ignoring the current/PR runs, skipping expired snapshots and
-  searching recent history for a non-expired trusted snapshot. Missing or
-  expired snapshots assemble cleanly from an empty site; API failures,
-  unexpected snapshot shape or deployment errors fail closed.
+  with 14-day retention. Restore queries only the current `dogfood.yml` and
+  legacy `dogfood-report.yml` workflow endpoints, requires an exact matching
+  workflow path (missing or mismatched identities are rejected), and applies a
+  separate bounded page budget per workflow so unrelated workflow runs cannot
+  exhaust discovery. It considers trusted `main` runs on `push`, `schedule`,
+  `workflow_dispatch` and `workflow_run`, requires same-repository provenance
+  and excludes PR-controlled workflow runs, ignores the current run, skips
+  expired snapshots and requires valid attempt metadata (missing attempt data
+  is rejected rather than assumed to be attempt 1). It verifies that the
+  `publish-pages` job succeeded in the run's current attempt, that its start
+  and completion timestamps are present, valid and consistent, that the
+  artifact belongs to that run and was created within that attempt's job
+  window, and then downloads it by immutable artifact ID. The deployment check
+  is independent of unrelated lane failures in the overall run. Legacy
+  `dogfood-report.yml` snapshots remain compatible when the same attempt,
+  deployment job and artifact provenance checks pass. Missing legacy endpoints
+  are tolerated after the rename; other API failures, unexpected snapshot shape
+  or deployment errors fail closed. Missing or expired snapshots assemble
+  cleanly from an empty site.
 
 ### Bounded retention
 
@@ -259,9 +295,10 @@ gallery/comparison layouts (merged on `main` for upcoming `v0.4.0`); see
   without restoring.
 - To redeploy an earlier trusted `main` source run within retention, manually
   dispatch from `main`:
-  `gh workflow run dogfood-report.yml --ref main -f run_id=<run-id>`. The job
-  revalidates trusted provenance, rebuilds from available artifacts and restores
-  the latest trusted Pages snapshot before deploying.
+  `gh workflow run dogfood.yml --ref main -f lane=source -f run_id=<run-id>`
+  (`lane=source` is the default). The job revalidates trusted provenance,
+  rebuilds from available artifacts and restores the latest trusted Pages
+  snapshot before deploying.
 - Rollback beyond retained snapshots requires rerunning trusted CI for the
   desired commit; PR-controlled snapshots are never accepted as rollback
   sources.
@@ -272,8 +309,9 @@ gallery/comparison layouts (merged on `main` for upcoming `v0.4.0`); see
   recovery cannot block it.
 - Released lane: update `CI_REPORT_VERSION`, the
   `reusable-publish.yml@<tag>` reference and `ci_report_version` together in
-  `dogfood-released.yml`, then run workflow contract tests. Never use `latest`;
-  missing/draft/incomplete releases are reported blocked.
+  `dogfood.yml`, then run workflow contract and trigger-matrix tests. Never use
+  `latest`; missing/draft/incomplete releases are reported blocked, while
+  inapplicable triggers are skipped without a blocked summary.
 - Minimal/rich lanes currently use local same-revision pre-release candidate
   tooling; once updated to pinned release references, `reusable-report.yml`
   derives the exact tag so callers do not duplicate version inputs. Never use a

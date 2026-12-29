@@ -26,27 +26,53 @@ func TestCIWorkflowEvidenceAndGateContracts(t *testing.T) {
 		"retention-days: 30",
 		"if-no-files-found: warn",
 	)
-	rejectText(t, "ci.yml", workflow,
-		"dogfood-report.yml",
-		"dogfood-released.yml",
-	)
+	rejectText(t, "ci.yml", workflow, "workflows/dogfood.yml")
 	if !strings.Contains(workflow, "ci-success:") ||
 		!strings.Contains(workflow, "needs: [build, go-format, web, sonar, e2e]") {
 		t.Fatal("ci-success required gate must keep its authoritative job dependencies")
 	}
-	if strings.Contains(workflow, "needs: [ci-success") || strings.Contains(workflow, "name: dogfood-report") {
+	if strings.Contains(workflow, "needs: [ci-success") || strings.Contains(workflow, "workflows/dogfood.yml") {
 		t.Fatal("ci-success and authoritative jobs must not depend on dogfood reporting")
 	}
 }
 
 var topLevelPermissions = regexp.MustCompile(`(?m)^permissions:`)
 
-func TestDogfoodReportWorkflowContracts(t *testing.T) {
+// workflowJobBlock returns the YAML block for one top-level job.
+func workflowJobBlock(t *testing.T, workflow, job string) string {
+	t.Helper()
+	lines := strings.Split(workflow, "\n")
+	marker := "  " + job + ":"
+	start := -1
+	for index, line := range lines {
+		if line == marker {
+			start = index
+			break
+		}
+	}
+	if start < 0 {
+		t.Fatalf("job %q not found", job)
+	}
+	var block []string
+	for index := start + 1; index < len(lines); index++ {
+		line := lines[index]
+		if line != "" && !strings.HasPrefix(line, " ") {
+			break
+		}
+		if strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   ") && strings.HasSuffix(strings.TrimSpace(line), ":") {
+			break
+		}
+		block = append(block, line)
+	}
+	return strings.Join(block, "\n")
+}
+
+func TestDogfoodWorkflowContracts(t *testing.T) {
 	root := repoRoot(t)
-	workflow := readContractFile(t, root, ".github/workflows/dogfood-report.yml")
-	requireText(t, "dogfood-report.yml", workflow,
-		"name: dogfood-report",
-		"run-name: Dogfood source report (",
+	workflow := readContractFile(t, root, ".github/workflows/dogfood.yml")
+	requireText(t, "dogfood.yml", workflow,
+		"name: dogfood",
+		"run-name: Dogfood report (",
 		"github.event.workflow_run.event || github.event_name",
 		"github.event.workflow_run.display_title",
 		"format('CI run {0}', inputs.run_id)",
@@ -57,14 +83,19 @@ func TestDogfoodReportWorkflowContracts(t *testing.T) {
 		"schedule:",
 		"cron: '23 3 * * *'",
 		"workflow_dispatch:",
+		"concurrency:\n  group: dogfood-${{ github.event.workflow_run.id || inputs.run_id || github.run_id }}\n  cancel-in-progress: false",
 		"permissions:\n      contents: read\n      actions: read",
 		"permissions:\n      contents: read\n      actions: read\n      checks: read\n      pull-requests: read",
+		"permissions:\n      contents: read\n      actions: read\n      checks: read",
+		"permissions:\n      contents: read\n      actions: read\n      pages: write\n      id-token: write",
 		"persist-credentials: false",
 		"scripts/resolve-dogfood-source.sh",
 		"scripts/fetch-ci-artifacts.sh",
 		"scripts/fetch-sonar-evidence.sh",
 		"scripts/write-dogfood-context.sh",
 		"scripts/resolve-pages-snapshot.sh",
+		"scripts/check-release-availability.sh",
+		"scripts/verify-release-assets.sh",
 		"go build -o dist/tools/ci-dogfood ./cmd/ci-dogfood",
 		"evidence/candidate-tools/ci-report",
 		"evidence/candidate-viewer",
@@ -99,11 +130,11 @@ func TestDogfoodReportWorkflowContracts(t *testing.T) {
 		"needs.resolve.outputs.trusted == 'true'",
 		"needs.resolve.outputs.conclusion == 'success'",
 		"github.ref == 'refs/heads/main'",
-		"permissions:\n      contents: read\n      actions: read\n      pages: write\n      id-token: write",
 		"environment:\n      name: github-pages\n      url: ${{ steps.deployment.outputs.page_url }}",
 		"concurrency:\n      group: ci-report-pages-publish\n      cancel-in-progress: false",
 		"actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
 		"run-id: ${{ steps.snapshot.outputs.snapshot_run_id }}",
+		"artifact-ids: ${{ steps.snapshot.outputs.snapshot_artifact_id }}",
 		"gh run download \"$SOURCE_RUN_ID\" --repo \"$GITHUB_REPOSITORY\" --name candidate-tools --dir dist/candidate",
 		"chmod +x dist/candidate/ci-report",
 		"name: ci-report-pages-snapshot",
@@ -121,7 +152,7 @@ func TestDogfoodReportWorkflowContracts(t *testing.T) {
 		"PR reports remain artifact-only",
 		"report workflow trigger",
 	)
-	rejectText(t, "dogfood-report.yml", workflow,
+	rejectText(t, "dogfood.yml", workflow,
 		"pull_request_target",
 		"secrets.",
 		"contents: write",
@@ -129,60 +160,52 @@ func TestDogfoodReportWorkflowContracts(t *testing.T) {
 		"ref: ${{ github.event.workflow_run",
 		"github.event.workflow_run.head_sha",
 		"@latest",
+		"gh release upload",
+		"gh release edit",
+		"gh release create",
+		"--clobber",
 	)
-	permissionParts := strings.Split(workflow, "  publish-pages:")
-	if len(permissionParts) != 2 {
-		t.Fatal("dogfood-report.yml must define a separate publish-pages job")
-	}
-	sourcePart := permissionParts[0]
-	checkoutRef := regexp.MustCompile(`(?m)^\s+ref:\s*`)
-	if checkoutRef.MatchString(sourcePart) {
-		t.Fatal("source-report must not check out pull request refs")
-	}
-	if strings.Contains(sourcePart, "pages: write") || strings.Contains(sourcePart, "id-token: write") {
-		t.Fatal("Pages permissions must be limited to the trusted publish-pages job")
-	}
-	if checkoutRef.MatchString(workflow) {
-		t.Fatal("dogfood-report must not check out event-specific refs")
-	}
-	uploads := strings.Count(workflow, "uses: actions/upload-artifact@")
-	retentions := strings.Count(workflow, "retention-days:")
-	if uploads == 0 || uploads != retentions {
-		t.Fatalf("every dogfood-report upload must have explicit retention-days: uploads=%d retentions=%d", uploads, retentions)
-	}
 	if topLevelPermissions.MatchString(workflow) {
 		t.Fatal("workflow-level permissions must be moved to individual jobs")
 	}
+	checkoutRef := regexp.MustCompile(`(?m)^\s+ref:\s*`)
+	if checkoutRef.MatchString(workflow) {
+		t.Fatal("dogfood must not check out event-specific refs")
+	}
+	snapshotDownload := workflowStepBlock(t, workflow, "Download previous trusted Pages snapshot")
+	requireText(t, "snapshot download", snapshotDownload, "artifact-ids: ${{ steps.snapshot.outputs.snapshot_artifact_id }}", "run-id: ${{ steps.snapshot.outputs.snapshot_run_id }}")
+	rejectText(t, "snapshot download", snapshotDownload, "name: ci-report-pages-snapshot")
+	uploads := strings.Count(workflow, "uses: actions/upload-artifact@")
+	retentions := strings.Count(workflow, "retention-days:")
+	if uploads == 0 || uploads != retentions {
+		t.Fatalf("every dogfood upload must have explicit retention-days: uploads=%d retentions=%d", uploads, retentions)
+	}
+
+	pages := workflowJobBlock(t, workflow, "publish-pages")
+	requireText(t, "publish-pages", pages, "pages: write", "id-token: write")
+	for _, job := range []string{"resolve", "source-report", "prepare", "released-report", "released-publish", "released-summary", "report-minimal", "report-rich"} {
+		block := workflowJobBlock(t, workflow, job)
+		if strings.Contains(block, "pages: write") || strings.Contains(block, "id-token: write") {
+			t.Fatalf("job %s must not have Pages/OIDC permissions", job)
+		}
+	}
 	baselineStep := workflowStepBlock(t, workflow, "Select baseline, compare and build source report")
-	requireText(t, "dogfood-report baseline step", baselineStep, "GH_TOKEN: ${{ github.token }}", "\"$candidate_cli\" baseline \\")
+	requireText(t, "dogfood baseline step", baselineStep, "GH_TOKEN: ${{ github.token }}", "\"$candidate_cli\" baseline \\")
 }
 
-func TestDogfoodReleasedWorkflowContracts(t *testing.T) {
+func TestDogfoodReleasedLaneContracts(t *testing.T) {
 	root := repoRoot(t)
-	workflow := readContractFile(t, root, ".github/workflows/dogfood-released.yml")
+	workflow := readContractFile(t, root, ".github/workflows/dogfood.yml")
 	tagPattern := regexp.MustCompile(`CI_REPORT_VERSION: (v[0-9]+\.[0-9]+\.[0-9]+)`)
 	match := tagPattern.FindStringSubmatch(workflow)
 	if match == nil {
-		t.Fatal("dogfood-released.yml must pin CI_REPORT_VERSION to an exact semantic tag")
+		t.Fatal("dogfood.yml must pin CI_REPORT_VERSION to an exact semantic tag")
 	}
 	tag := match[1]
-	requireText(t, "dogfood-released.yml", workflow,
-		"name: dogfood-released",
-		"run-name: Dogfood released report (",
-		"github.event.workflow_run.event || github.event_name",
-		"github.event.workflow_run.display_title",
-		"format('CI run {0}', inputs.run_id)",
-		"workflow_run:",
-		"workflows: [ci]",
-		"github.event.workflow_run.event == 'push'",
-		"github.event.workflow_run.head_branch == 'main'",
-		"github.event.workflow_run.conclusion == 'success'",
-		"scripts/resolve-dogfood-source.sh",
+	requireText(t, "dogfood.yml released lane", workflow,
+		"CI_REPORT_VERSION: "+tag,
 		"scripts/check-release-availability.sh",
 		"scripts/verify-release-assets.sh",
-		"scripts/fetch-ci-artifacts.sh",
-		"scripts/fetch-sonar-evidence.sh",
-		"scripts/write-dogfood-context.sh",
 		"SKIP_CANDIDATE_ARTIFACTS: 'true'",
 		"gh release download \"$tag\"",
 		"ci-report-viewer-${tag}.tar.gz",
@@ -198,38 +221,70 @@ func TestDogfoodReleasedWorkflowContracts(t *testing.T) {
 		"ci_report_version: "+tag,
 		"ci-report-released-${{ needs.prepare.outputs.release_tag }}-report",
 		"ci-report-released-${{ needs.prepare.outputs.release_tag }}-site",
-		"retention-days: 14",
 		"available: ${{ steps.release.outputs.available }}",
 		"BLOCKED:",
 		"no fallback to candidate source or floating latest was used",
+		"needs.prepare.outputs.available == 'true'",
+		"github.event.workflow_run.event == 'push'",
+		"github.event.workflow_run.head_branch == 'main'",
+		"github.event.workflow_run.conclusion == 'success'",
 	)
-	rejectText(t, "dogfood-released.yml", workflow,
-		"pull_request_target",
-		"secrets.",
-		"pages: write",
-		"id-token: write",
-		"contents: write",
-		"actions: write",
-		"candidate-tools",
-		"candidate-viewer",
-		"go run ./cmd/ci-report",
-		"@latest",
-		"gh release upload",
-		"gh release edit",
-		"gh release create",
-		"--clobber",
+	prepare := workflowJobBlock(t, workflow, "prepare")
+	requireText(t, "prepare", prepare, "CI_REPORT_VERSION: "+tag, "scripts/check-release-availability.sh", "needs: resolve", "Reuse resolved source CI run")
+	rejectText(t, "prepare", prepare, "scripts/resolve-dogfood-source.sh")
+	released := workflowJobBlock(t, workflow, "released-report")
+	rejectText(t, "released-report", released, "candidate-tools", "candidate-viewer")
+	releasedBaselineStep := workflowStepBlock(t, released, "Build released-version report")
+	requireText(t, "dogfood released baseline step", releasedBaselineStep, "GH_TOKEN: ${{ github.token }}", "baseline \\")
+}
+
+func TestDogfoodConsumerLaneContracts(t *testing.T) {
+	root := repoRoot(t)
+	workflow := readContractFile(t, root, ".github/workflows/dogfood.yml")
+	requireText(t, "dogfood.yml consumer lanes", workflow,
+		"lane:",
+		"default: source",
+		"          - source",
+		"          - released",
+		"          - minimal",
+		"          - rich",
+		"uses: ./.github/workflows/reusable-report.yml",
+		"pre_release_tooling_run_id: auto",
+		"run_id: ${{ inputs.run_id || '' }}",
+		"run_attempt: ${{ inputs.run_attempt || '' }}",
+		"report_config_artifact_name: report-config",
+		"report_artifact_name: ci-report-rich-report",
+		"site_artifact_name: ci-report-rich-site",
+		"github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.lane == 'minimal')",
+		"github.event_name == 'workflow_dispatch' && inputs.lane == 'rich'",
+		"if: ${{ always() && needs.prepare.result != 'skipped' }}",
+		"PREPARE_RESULT: ${{ needs.prepare.result }}",
+		"did not succeed",
 	)
-	if !strings.Contains(workflow, "CI_REPORT_VERSION: "+tag) {
-		t.Fatalf("workflow must pin exact tag %s", tag)
+	for _, job := range []string{"report-minimal", "report-rich"} {
+		block := workflowJobBlock(t, workflow, job)
+		rejectText(t, job, block, "actions/checkout", "scripts/", "ci-dogfood", "fetch-ci-artifacts")
 	}
-	if strings.Count(workflow, "permissions:\n      contents: read\n      actions: read") < 1 {
-		t.Fatal("released jobs must use read-only permissions")
+}
+
+func TestDogfoodTriggerMatrixContracts(t *testing.T) {
+	root := repoRoot(t)
+	workflow := readContractFile(t, root, ".github/workflows/dogfood.yml")
+	for _, job := range []string{"resolve", "source-report", "prepare", "released-report", "released-publish", "released-summary", "publish-pages", "report-minimal", "report-rich"} {
+		if !strings.Contains(workflow, "  "+job+":") {
+			t.Errorf("dogfood.yml missing job %s", job)
+		}
 	}
-	if topLevelPermissions.MatchString(workflow) {
-		t.Fatal("workflow-level permissions must be moved to individual jobs")
-	}
-	releasedBaselineStep := workflowStepBlock(t, workflow, "Build released-version report")
-	requireText(t, "dogfood-released baseline step", releasedBaselineStep, "GH_TOKEN: ${{ github.token }}", "baseline \\")
+	requireText(t, "dogfood.yml trigger matrix", workflow,
+		"needs: resolve",
+		"needs: [resolve, source-report]",
+		"needs: prepare",
+		"needs: [prepare, released-report]",
+		"needs: [prepare, released-report, released-publish]",
+		"needs.source-report.result == 'success'",
+		"needs.source-report.outputs.report_state == 'built'",
+		"needs.prepare.outputs.available == 'true'",
+	)
 }
 
 // workflowStepBlock returns the YAML block for one named step so environment
@@ -270,8 +325,7 @@ func TestDogfoodDocumentationContracts(t *testing.T) {
 	root := repoRoot(t)
 	doc := readContractFile(t, root, "docs/dogfooding.md")
 	requireText(t, "docs/dogfooding.md", doc,
-		"dogfood-report.yml",
-		"dogfood-released.yml",
+		"dogfood.yml",
 		"ci-dogfood",
 		"dashboard.json",
 		"viewer-screenshots",
@@ -289,7 +343,7 @@ func TestDogfoodDocumentationContracts(t *testing.T) {
 		"7 days",
 		"main` CI push run",
 		"expired snapshots",
-		"gh workflow run dogfood-report.yml",
+		"gh workflow run dogfood.yml",
 		"GitHub Actions",
 		"public visibility",
 		"pull_request_target",
@@ -298,47 +352,11 @@ func TestDogfoodDocumentationContracts(t *testing.T) {
 	)
 	releaseDoc := readContractFile(t, root, "docs/release.md")
 	requireText(t, "docs/release.md", releaseDoc,
-		"dogfood-released.yml",
+		"dogfood.yml",
 		"ci_report_version",
 		"v0.1.0",
 		"blocked",
 	)
 	readme := readContractFile(t, root, "README.md")
 	requireText(t, "README.md", readme, "docs/dogfooding.md")
-}
-
-func TestDogfoodConsumerWorkflowContracts(t *testing.T) {
-	root := repoRoot(t)
-	workflow := readContractFile(t, root, ".github/workflows/dogfood-consumer.yml")
-	requireText(t, "dogfood-consumer.yml", workflow,
-		"name: dogfood-consumer",
-		"run-name: Dogfood consumer report (",
-		"github.event.workflow_run.event || github.event_name",
-		"github.event.workflow_run.display_title",
-		"format('CI run {0}', inputs.run_id)",
-		"workflow_run:",
-		"workflows: [ci]",
-		"types: [completed]",
-		"workflow_dispatch:",
-		"permissions:\n      contents: read\n      actions: read\n      checks: read",
-		"uses: ./.github/workflows/reusable-report.yml",
-		"pre_release_tooling_run_id: auto",
-		"run_id: ${{ inputs.run_id || '' }}",
-		"run_attempt: ${{ inputs.run_attempt || '' }}",
-		"report_config_artifact_name: report-config",
-		"report_artifact_name: ci-report-rich-report",
-		"site_artifact_name: ci-report-rich-site",
-	)
-	rejectText(t, "dogfood-consumer.yml", workflow,
-		"actions/checkout",
-		"scripts/",
-		"ci-dogfood",
-		"fetch-ci-artifacts",
-		"secrets.",
-		"pages: write",
-		"id-token: write",
-		"contents: write",
-		"actions: write",
-		"@latest",
-	)
 }
