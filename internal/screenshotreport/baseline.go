@@ -302,7 +302,6 @@ func addCurrentBaselineProject(
 }
 
 type scopedBaselineState struct {
-	ctx                context.Context
 	opts               BaselineOptions
 	destination        string
 	unresolved         map[string]bool
@@ -317,13 +316,11 @@ type scopedBaselineState struct {
 }
 
 func newScopedBaselineState(
-	ctx context.Context,
 	opts BaselineOptions,
 	projects []string,
 	destination string,
 ) *scopedBaselineState {
 	state := &scopedBaselineState{
-		ctx:                ctx,
 		opts:               opts,
 		destination:        destination,
 		unresolved:         make(map[string]bool, len(projects)),
@@ -359,7 +356,7 @@ func selectScopedBaseline(
 		}, nil
 	}
 	runs, queryFailed := listBaselineRuns(ctx, opts)
-	state := newScopedBaselineState(ctx, opts, projects, destination)
+	state := newScopedBaselineState(opts, projects, destination)
 	if queryFailed {
 		state.recordAll(baselineOutcomeQueryFailed)
 	}
