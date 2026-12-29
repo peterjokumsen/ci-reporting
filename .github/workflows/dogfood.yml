@@ -419,7 +419,7 @@ jobs:
         if: steps.snapshot.outputs.snapshot_status == 'found'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ci-report-pages-snapshot
+          artifact-ids: ${{ steps.snapshot.outputs.snapshot_artifact_id }}
           path: dist/existing-site
           run-id: ${{ steps.snapshot.outputs.snapshot_run_id }}
           github-token: ${{ github.token }}

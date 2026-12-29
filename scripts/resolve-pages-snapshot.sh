@@ -68,7 +68,7 @@ for workflow in "dogfood.yml" "dogfood-report.yml"; do
       echo "Failed to list ${workflow} runs for trusted snapshot resolution." >&2
       exit 1
     fi
-    jq -r '.workflow_runs[]? | [(.id | tostring), (.event // "-"), (.conclusion // "-"), (.head_branch // "-"), (.path // "-"), (.run_attempt // 1), (.repository.full_name // "-"), (.head_repository.full_name // "-"), ((.pull_requests // []) | length | tostring)] | @tsv' <<<"$list" >>"$candidates"
+    jq -r '.workflow_runs[]? | [(.id | tostring), (.event // "-"), (.conclusion // "-"), (.head_branch // "-"), (.path // "-"), (.run_attempt // "-"), (.repository.full_name // "-"), (.head_repository.full_name // "-"), ((.pull_requests // []) | length | tostring)] | @tsv' <<<"$list" >>"$candidates"
     count="$(jq '.workflow_runs | length' <<<"$list")"
     if (( count < 50 )); then
       break
@@ -102,49 +102,55 @@ while IFS=$'\t' read -r id event conclusion head_branch workflow_path run_attemp
   if [[ "$event" == "workflow_run" && "$pull_request_count" != "0" ]]; then
     continue
   fi
-  # Determine the latest run attempt so deployment verification applies to the
-  # exact attempt that produced the run's snapshot artifact.
+  # Missing attempt metadata is rejected; never default to attempt 1.
   if [[ ! "$run_attempt" =~ ^[1-9][0-9]*$ ]]; then
-    if ! run_detail="$(gh api "repos/${repo}/actions/runs/${id}" 2>/dev/null)"; then
-      echo "warning: unable to resolve run attempt for trusted run ${id}" >&2
-      continue
-    fi
-    run_attempt="$(jq -r '.run_attempt // empty' <<<"$run_detail")"
-    if [[ ! "$run_attempt" =~ ^[1-9][0-9]*$ ]]; then
-      echo "warning: run ${id} is missing a valid run attempt" >&2
-      continue
-    fi
+    echo "warning: run ${id} is missing a valid run attempt" >&2
+    continue
   fi
   # Verify the trusted Pages publication job succeeded in the corresponding
-  # attempt. This is independent of unrelated lane failures in the overall run.
+  # attempt and capture its execution window for artifact attempt binding.
+  # This is independent of unrelated lane failures in the overall run.
   if ! jobs="$(gh api "repos/${repo}/actions/runs/${id}/attempts/${run_attempt}/jobs?per_page=100" 2>/dev/null)"; then
     echo "warning: unable to verify publish-pages job for run ${id} attempt ${run_attempt}" >&2
     continue
   fi
-  if ! jq -e --arg attempt "$run_attempt" '(.jobs // []) | any(.name == "publish-pages" and .conclusion == "success" and ((.run_attempt == null) or (.run_attempt == ($attempt | tonumber))))' <<<"$jobs" >/dev/null; then
+  job_info="$(jq -r --arg attempt "$run_attempt" '
+    [(.jobs // [])[] | select(.name == "publish-pages" and .conclusion == "success" and ((.run_attempt == null) or (.run_attempt == ($attempt | tonumber))))][0]
+    | if . == null then empty else [(.started_at // "-"), (.completed_at // "-")] | @tsv end
+  ' <<<"$jobs")"
+  if [[ -z "$job_info" ]]; then
     echo "Skipping run ${id} attempt ${run_attempt}: publish-pages job did not succeed." >&2
     continue
   fi
+  IFS=$'\t' read -r job_started job_completed <<<"$job_info"
   # Do not require overall workflow run success: an unrelated dogfood lane may
   # fail while publish-pages still uploaded a valid trusted snapshot artifact.
   if ! artifacts="$(gh api "repos/${repo}/actions/runs/${id}/artifacts?per_page=100")"; then
     echo "warning: unable to read artifacts for trusted run ${id}" >&2
     continue
   fi
-  if jq -e --arg name "$artifact_name" \
-    '.artifacts[]? | select(.name == $name and .expired == true)' \
+  if jq -e --arg name "$artifact_name" --arg run_id "$id" \
+    '.artifacts[]? | select(.name == $name and ((.workflow_run.id // ($run_id | tonumber)) == ($run_id | tonumber)) and .expired == true)' \
     <<<"$artifacts" >/dev/null 2>&1; then
     saw_expired=true
   fi
+  # Bind the artifact to the exact run attempt by requiring its immutable run ID
+  # and creation timestamp within the publish-pages job window for that attempt.
+  bound_artifacts="$(jq -r --arg name "$artifact_name" --arg run_id "$id" --arg started "$job_started" --arg completed "$job_completed" '
+    .artifacts[]?
+    | select(.name == $name and ((.workflow_run.id // ($run_id | tonumber)) == ($run_id | tonumber)))
+    | select(.expired | not)
+    | select($started == "-" or ((.created_at // "") != "" and .created_at >= $started))
+    | select($completed == "-" or ((.created_at // "") != "" and .created_at <= $completed))
+    | [(.id | tostring), (.created_at // "")] | @tsv
+  ' <<<"$artifacts")"
   while IFS=$'\t' read -r artifact_id created_at; do
     [[ -n "$artifact_id" ]] || continue
     found_run="$id"
     found_artifact="$artifact_id"
     found_created="$created_at"
     break 2
-  done < <(jq -r --arg name "$artifact_name" \
-    '.artifacts[]? | select(.name == $name and (.expired | not)) | [(.id | tostring), (.created_at // "")] | @tsv' \
-    <<<"$artifacts")
+  done <<<"$bound_artifacts"
 done < <(sort -t $'\t' -k1,1nr "$candidates" | awk -F $'\t' '!seen[$1]++')
 
 if [[ -n "$found_run" && -n "$found_artifact" ]]; then

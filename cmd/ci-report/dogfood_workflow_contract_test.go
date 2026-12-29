@@ -134,6 +134,7 @@ func TestDogfoodWorkflowContracts(t *testing.T) {
 		"concurrency:\n      group: ci-report-pages-publish\n      cancel-in-progress: false",
 		"actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
 		"run-id: ${{ steps.snapshot.outputs.snapshot_run_id }}",
+		"artifact-ids: ${{ steps.snapshot.outputs.snapshot_artifact_id }}",
 		"gh run download \"$SOURCE_RUN_ID\" --repo \"$GITHUB_REPOSITORY\" --name candidate-tools --dir dist/candidate",
 		"chmod +x dist/candidate/ci-report",
 		"name: ci-report-pages-snapshot",
@@ -171,6 +172,9 @@ func TestDogfoodWorkflowContracts(t *testing.T) {
 	if checkoutRef.MatchString(workflow) {
 		t.Fatal("dogfood must not check out event-specific refs")
 	}
+	snapshotDownload := workflowStepBlock(t, workflow, "Download previous trusted Pages snapshot")
+	requireText(t, "snapshot download", snapshotDownload, "artifact-ids: ${{ steps.snapshot.outputs.snapshot_artifact_id }}", "run-id: ${{ steps.snapshot.outputs.snapshot_run_id }}")
+	rejectText(t, "snapshot download", snapshotDownload, "name: ci-report-pages-snapshot")
 	uploads := strings.Count(workflow, "uses: actions/upload-artifact@")
 	retentions := strings.Count(workflow, "retention-days:")
 	if uploads == 0 || uploads != retentions {

@@ -254,12 +254,17 @@ gallery/comparison layouts (merged on `main` for upcoming `v0.4.0`); see
   exhaust discovery. It considers trusted `main` runs on `push`, `schedule`,
   `workflow_dispatch` and `workflow_run`, requires same-repository provenance
   and excludes PR-controlled workflow runs, ignores the current run, skips
-  expired snapshots and verifies that the `publish-pages` job succeeded in the
-  run's current attempt before restoring the artifact. That deployment check is
-  independent of unrelated lane failures in the overall run. Missing legacy
-  endpoints are tolerated after the rename; other API failures, unexpected
-  snapshot shape or deployment errors fail closed. Missing or expired snapshots
-  assemble cleanly from an empty site.
+  expired snapshots and requires valid attempt metadata (missing attempt data
+  is rejected rather than assumed to be attempt 1). It verifies that the
+  `publish-pages` job succeeded in the run's current attempt, that the artifact
+  belongs to that run and was created within that attempt's `publish-pages` job
+  window, and then downloads it by immutable artifact ID. The deployment check
+  is independent of unrelated lane failures in the overall run. Legacy
+  `dogfood-report.yml` snapshots remain compatible when the same attempt,
+  deployment job and artifact provenance checks pass. Missing legacy endpoints
+  are tolerated after the rename; other API failures, unexpected snapshot shape
+  or deployment errors fail closed. Missing or expired snapshots assemble
+  cleanly from an empty site.
 
 ### Bounded retention
 
