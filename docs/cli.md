@@ -124,6 +124,8 @@ GitHub Actions.
 | `--artifact-name` | `web-screenshots` | Artifact name to download. |
 | `--exclude-run-id` | `0` | Run ID to skip (typically the current run). |
 | `--max-runs` | `30` | Maximum runs per workflow to inspect. |
+| `--current` | `""` | Optional current screenshot directory used to derive the compatible per-project comparison scope. |
+| `--projects` | `""` | Optional comma-separated project/app identities for compatible per-project baseline selection. |
 | `--token` | env `GH_TOKEN`/`GITHUB_TOKEN` | Optional GitHub token. |
 | `--output` | `""` | Optional path to write the selection JSON. |
 
@@ -146,6 +148,16 @@ incompatible artifacts and local filesystem failures. Screenshot PNG dimensions
 are bounded to `16384` pixels per side and `33554432` pixels total before full
 decoding; truncated, corrupt, oversized or non-regular screenshots mark the
 artifact incompatible and selection falls back to the next older successful run.
+When `--current` or `--projects` is provided, selection is scoped per project:
+the latest compatible successful trusted run is chosen independently for each
+project, only selected project files are copied, and `projects` records exact
+run/attempt/commit/artifact provenance for each project. Mixed selections omit a
+single top-level run attribution and use a per-project baseline label. An
+unavailable or partial selection remains explicit per project; a genuinely new
+project is `awaiting-baseline` rather than an operational failure. Invalid
+project identities, expired/corrupt/incompatible artifacts, download failures
+and incomplete pagination fall back or fail closed without fabricating a
+compatible baseline.
 Selection statuses include available, awaiting baseline, and unavailable reasons
 (missing, expired, incompatible, download failed, empty, or query failed) with
 distinct labels; the reason propagates into manifest metadata and dashboard

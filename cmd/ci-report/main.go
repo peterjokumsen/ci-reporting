@@ -167,6 +167,8 @@ func runBaseline(args []string) {
 	repository := fs.String("repository", "", "owner/repo")
 	excludeRunID := fs.Int64("exclude-run-id", 0, "run id to skip (current run)")
 	maxRuns := fs.Int("max-runs", 30, "max runs per workflow to inspect")
+	current := fs.String("current", "", "current screenshots dir used to scope compatible per-project baseline selection")
+	projectsFlag := fs.String("projects", "", "comma-separated project/app identities for compatible baseline selection")
 	output := fs.String("output", "", "write selection JSON to path")
 	fs.Parse(args)
 
@@ -190,6 +192,15 @@ func runBaseline(args []string) {
 	for i := range workflows {
 		workflows[i] = strings.TrimSpace(workflows[i])
 	}
+	var projects []string
+	if strings.TrimSpace(*projectsFlag) != "" {
+		projects = strings.Split(*projectsFlag, ",")
+		for i := range projects {
+			projects[i] = strings.TrimSpace(projects[i])
+		}
+	} else if *current != "" {
+		projects = []string{}
+	}
 
 	sel, err := screenshotreport.SelectBaseline(context.Background(), screenshotreport.BaselineOptions{
 		Workflows:    workflows,
@@ -199,6 +210,8 @@ func runBaseline(args []string) {
 		Repository:   *repository,
 		ExcludeRunID: *excludeRunID,
 		MaxRuns:      *maxRuns,
+		Current:      *current,
+		Projects:     projects,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

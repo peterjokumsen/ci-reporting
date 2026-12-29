@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/peterjokumsen/ci-reporting/internal/screenshotreport"
@@ -49,7 +50,9 @@ func GenerateVisualMetadata(opts VisualOptions) (VisualEvidence, screenshotrepor
 	if err != nil {
 		return evidence, metadata, err
 	}
-	actualCount, missing := inspectScreenshots(opts.ScreenshotsDir, expected)
+	actualKeys, actualByApp := inspectScreenshotKeys(opts.ScreenshotsDir)
+	actualCount := len(actualKeys)
+	missing := missingExpectedScenarios(expected, actualKeys)
 	captureStatus, captureComplete, captureDetail := resolveCapture(captureResult, captureReason, expectedAvailable, len(expected), actualCount, missing)
 	comparisonStatus, comparisonComplete, comparisonComparable, comparisonReason := resolveComparison(
 		baseline.Status, baselineReason, opts.CompareResult,
@@ -59,6 +62,11 @@ func GenerateVisualMetadata(opts VisualOptions) (VisualEvidence, screenshotrepor
 	if overallReason == nil {
 		overallReason = captureDetail
 	}
+	baselineManifest := convertBaselineSelection(baseline, baselineLabel, baselineReason)
+	projects, evidenceProjects := deriveProjectVisuals(
+		context, baseline, baselineManifest, baselineLabel, baselineReason,
+		captureStatus, captureDetail, expected, expectedAvailable, actualByApp,
+	)
 	evidence = VisualEvidence{
 		Status: overallStatus,
 		Scope:  "full",
@@ -68,6 +76,7 @@ func GenerateVisualMetadata(opts VisualOptions) (VisualEvidence, screenshotrepor
 			Label:      baselineLabel,
 			Reason:     stringPointerOrNil(baselineReason),
 			Provenance: convertBaselineRun(baseline.Run),
+			Projects:   convertBaselineProjects(baseline.Projects),
 		},
 		Capture: VisualCapture{
 			Status:   captureStatus,
@@ -80,20 +89,14 @@ func GenerateVisualMetadata(opts VisualOptions) (VisualEvidence, screenshotrepor
 			Comparable: comparisonComparable,
 			Reason:     comparisonReason,
 		},
-	}
-	baselineManifestReason := ""
-	if baseline.Status != screenshotreport.BaselineStatusAvailable {
-		baselineManifestReason = baselineReason
+		Projects: evidenceProjects,
 	}
 	metadata = screenshotreport.ReportMetadata{
-		Baseline: &screenshotreport.Baseline{
-			Label:  baselineLabel,
-			Reason: baselineManifestReason,
-			Run:    baseline.Run,
-		},
+		Baseline:   baselineManifest,
 		Current:    convertCurrentContext(context, captureStatus),
 		Capture:    &screenshotreport.CaptureInfo{Status: captureStatus, Scope: "full", Complete: captureComplete},
 		Comparison: &screenshotreport.ComparisonInfo{Status: comparisonStatus, Complete: comparisonComplete},
+		Projects:   projects,
 	}
 	if strings.TrimSpace(opts.MetadataOutputPath) != "" {
 		if err := writeJSON(opts.MetadataOutputPath, metadata); err != nil {
@@ -214,7 +217,13 @@ func resolveCaptureResult(opts VisualOptions, context Context) (string, string, 
 }
 
 func inspectScreenshots(dir string, expected []screenshotreport.ExpectedScenario) (int, []string) {
+	actual, _ := inspectScreenshotKeys(dir)
+	return len(actual), missingExpectedScenarios(expected, actual)
+}
+
+func inspectScreenshotKeys(dir string) (map[string]bool, map[string]map[string]bool) {
 	actual := map[string]bool{}
+	byApp := map[string]map[string]bool{}
 	if strings.TrimSpace(dir) != "" {
 		root := filepath.Clean(dir)
 		_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
@@ -230,18 +239,285 @@ func inspectScreenshots(dir string, expected []screenshotreport.ExpectedScenario
 				return nil
 			}
 			state := strings.TrimSuffix(parts[2], filepath.Ext(parts[2]))
-			actual[parts[0]+"/"+parts[1]+"/"+state] = true
+			key := parts[0] + "/" + parts[1] + "/" + state
+			actual[key] = true
+			if byApp[parts[0]] == nil {
+				byApp[parts[0]] = map[string]bool{}
+			}
+			byApp[parts[0]][key] = true
 			return nil
 		})
 	}
+	return actual, byApp
+}
+
+func missingExpectedScenarios(expected []screenshotreport.ExpectedScenario, actual map[string]bool) []string {
 	missing := []string{}
 	for _, scenario := range expected {
+		if !expectedScenarioRequiresCapture(scenario) {
+			continue
+		}
 		key := scenario.App + "/" + scenario.Device + "/" + scenario.State
 		if !actual[key] {
 			missing = append(missing, key)
 		}
 	}
-	return len(actual), missing
+	return missing
+}
+
+func expectedScenarioRequiresCapture(scenario screenshotreport.ExpectedScenario) bool {
+	switch scenario.Outcome {
+	case "not-applicable", "unsupported", "not-run", "unknown":
+		return false
+	default:
+		return true
+	}
+}
+
+func convertBaselineSelection(
+	selection screenshotreport.BaselineSelection,
+	label, reason string,
+) *screenshotreport.Baseline {
+	manifestReason := ""
+	if selection.Status != screenshotreport.BaselineStatusAvailable {
+		manifestReason = reason
+	}
+	baseline := &screenshotreport.Baseline{
+		Label:        label,
+		Reason:       manifestReason,
+		Workflow:     selection.Workflow,
+		ArtifactName: selection.ArtifactName,
+		ArtifactID:   selection.ArtifactID,
+		Run:          selection.Run,
+	}
+	if len(selection.Projects) > 0 {
+		baseline.Projects = make([]screenshotreport.ProjectBaseline, 0, len(selection.Projects))
+		for _, project := range selection.Projects {
+			converted := project
+			if converted.Status == screenshotreport.BaselineStatusAvailable {
+				converted.Reason = ""
+			}
+			baseline.Projects = append(baseline.Projects, converted)
+		}
+	}
+	return baseline
+}
+
+func convertBaselineProjects(projects []screenshotreport.ProjectBaseline) []VisualBaselineProject {
+	if len(projects) == 0 {
+		return nil
+	}
+	converted := make([]VisualBaselineProject, 0, len(projects))
+	for _, project := range projects {
+		status := mapBaselineStatus(project.Status)
+		var reason *string
+		if status != "valid" {
+			reason = stringPointerOrNil(project.Reason)
+		}
+		item := VisualBaselineProject{
+			App:          project.App,
+			Status:       status,
+			Label:        project.Label,
+			Reason:       reason,
+			Workflow:     project.Workflow,
+			ArtifactName: project.ArtifactName,
+			Provenance:   convertBaselineRun(project.Run),
+		}
+		if project.ArtifactID > 0 {
+			item.ArtifactID = int64Pointer(project.ArtifactID)
+		}
+		converted = append(converted, item)
+	}
+	return converted
+}
+
+func int64Pointer(value int64) *int64 {
+	converted := value
+	return &converted
+}
+
+func projectBaselineFromSelection(
+	app string,
+	selection screenshotreport.BaselineSelection,
+	top *screenshotreport.Baseline,
+) *screenshotreport.Baseline {
+	for _, project := range selection.Projects {
+		if project.App != app {
+			continue
+		}
+		reason := project.Reason
+		if project.Status == screenshotreport.BaselineStatusAvailable {
+			reason = ""
+		}
+		return &screenshotreport.Baseline{
+			Label:        project.Label,
+			Reason:       reason,
+			Workflow:     project.Workflow,
+			ArtifactName: project.ArtifactName,
+			ArtifactID:   project.ArtifactID,
+			Run:          project.Run,
+		}
+	}
+	if len(selection.Projects) == 0 && top != nil {
+		copyBaseline := *top
+		copyBaseline.Projects = nil
+		return &copyBaseline
+	}
+	return nil
+}
+
+func deriveProjectVisuals(
+	context Context,
+	baseline screenshotreport.BaselineSelection,
+	baselineManifest *screenshotreport.Baseline,
+	baselineLabel string,
+	baselineReason string,
+	captureStatus string,
+	captureDetail *string,
+	expected []screenshotreport.ExpectedScenario,
+	expectedAvailable bool,
+	actualByApp map[string]map[string]bool,
+) ([]screenshotreport.ProjectVisual, []VisualProject) {
+	expectedByApp := map[string]map[string]bool{}
+	for _, scenario := range expected {
+		if !expectedScenarioRequiresCapture(scenario) {
+			continue
+		}
+		if expectedByApp[scenario.App] == nil {
+			expectedByApp[scenario.App] = map[string]bool{}
+		}
+		expectedByApp[scenario.App][scenario.App+"/"+scenario.Device+"/"+scenario.State] = true
+	}
+	apps := map[string]bool{}
+	for app := range actualByApp {
+		apps[app] = true
+	}
+	for app := range expectedByApp {
+		apps[app] = true
+	}
+	ordered := make([]string, 0, len(apps))
+	for app := range apps {
+		ordered = append(ordered, app)
+	}
+	sort.Strings(ordered)
+	projects := make([]screenshotreport.ProjectVisual, 0, len(ordered))
+	evidenceProjects := make([]VisualProject, 0, len(ordered))
+	for _, app := range ordered {
+		actual := actualByApp[app]
+		expectedKeys := expectedByApp[app]
+		status, complete, reason := projectCaptureOutcome(
+			app, captureStatus, captureDetail, expectedAvailable, len(expectedKeys), actual, expectedKeys,
+		)
+		if status == "" {
+			continue
+		}
+		currentRun := convertCurrentContext(context, status)
+		project := screenshotreport.ProjectVisual{
+			App: app,
+			Capture: screenshotreport.ProjectCaptureInfo{
+				Status:   status,
+				Scope:    "full",
+				Complete: complete,
+				Reason:   reason,
+				Run:      currentRun,
+			},
+		}
+		project.Baseline = projectBaselineFromSelection(app, baseline, baselineManifest)
+		if len(actual) > 0 {
+			project.Evidence = &screenshotreport.ProjectEvidence{
+				Run:       currentRun,
+				Retained:  false,
+				Refreshed: "captured",
+			}
+		}
+		projects = append(projects, project)
+
+		visualProject := VisualProject{
+			App: app,
+			Capture: VisualProjectCapture{
+				App:        app,
+				Status:     status,
+				Scope:      "full",
+				Complete:   complete,
+				Reason:     stringPointerOrNil(reason),
+				Provenance: convertBaselineRun(currentRun),
+			},
+			Baseline: convertManifestBaseline(project.Baseline),
+		}
+		if project.Evidence != nil {
+			visualProject.Evidence = &VisualProjectEvidence{
+				Retained:   false,
+				Refreshed:  stringPointerOrNil("captured"),
+				Provenance: convertBaselineRun(project.Evidence.Run),
+			}
+		}
+		evidenceProjects = append(evidenceProjects, visualProject)
+	}
+	_ = baselineLabel
+	_ = baselineReason
+	return projects, evidenceProjects
+}
+
+func projectCaptureOutcome(
+	app, globalStatus string,
+	detail *string,
+	expectedAvailable bool,
+	expectedCount int,
+	actual map[string]bool,
+	expectedKeys map[string]bool,
+) (string, *bool, string) {
+	reason := ""
+	if detail != nil {
+		reason = *detail
+	}
+	switch globalStatus {
+	case "failed":
+		return "failed", boolPtr(false), reason
+	case statusNotRun:
+		return statusNotRun, boolPtr(false), reason
+	case "unknown":
+		return "unknown", nil, reason
+	case "succeeded", "partial":
+		// Continue to app-level completeness below.
+	default:
+		if len(actual) > 0 {
+			return "succeeded", nil, reason
+		}
+		return "", nil, ""
+	}
+	if len(actual) == 0 && expectedCount == 0 {
+		return "", nil, ""
+	}
+	if expectedCount == 0 {
+		detail := reason
+		if !expectedAvailable {
+			detail = "expected coverage configuration unavailable"
+		}
+		return "succeeded", nil, detail
+	}
+	missing := 0
+	for key := range expectedKeys {
+		if !actual[key] {
+			missing++
+		}
+	}
+	if missing == 0 {
+		return "succeeded", boolPtr(true), ""
+	}
+	return "partial", boolPtr(false), fmt.Sprintf("%d expected screenshot scenario(s) missing for %s", missing, app)
+}
+
+func convertManifestBaseline(baseline *screenshotreport.Baseline) *VisualBaseline {
+	if baseline == nil {
+		return nil
+	}
+	status, reason := baselineStatusForLabel(baseline.Label, baseline.Reason)
+	return &VisualBaseline{
+		Status:     status,
+		Label:      baseline.Label,
+		Reason:     reason,
+		Provenance: convertBaselineRun(baseline.Run),
+	}
 }
 
 func resolveCapture(result, reason string, expectedAvailable bool, expectedCount, actualCount int, missing []string) (string, *bool, *string) {

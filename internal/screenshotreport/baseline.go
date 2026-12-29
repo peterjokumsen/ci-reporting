@@ -41,6 +41,9 @@ const (
 	BaselineReasonDownloadFailed = "artifact-download-failed"
 	BaselineReasonEmpty          = "artifact-empty"
 	BaselineReasonQueryFailed    = "baseline-query-failed"
+	BaselineReasonPartial        = "partial-compatible-baselines"
+	baselineScopedMixedLabel     = "per-project baselines"
+	baselinePartialLabelSuffix   = " (partial)"
 	baselineAwaitingLabel        = "none (first run - no baseline yet)"
 	baselineUnavailableLabel     = "unavailable (baseline artifact missing or expired)"
 	baselineIncompatibleLabel    = "unavailable (baseline artifact incompatible)"
@@ -58,6 +61,7 @@ const (
 	baselineOutcomeDownloadFailed = "download-failed"
 	baselineOutcomeEmpty          = "empty"
 	baselineOutcomeQueryFailed    = "query-failed"
+	baselineOutcomeProjectMissing = "project-missing"
 )
 
 // CommandRunner executes gh with the provided arguments and returns stdout.
@@ -72,18 +76,23 @@ type BaselineOptions struct {
 	Repository   string
 	ExcludeRunID int64
 	MaxRuns      int
+	Current      string
+	Projects     []string
 	Runner       CommandRunner
 }
 
 // BaselineSelection describes the baseline choice and why it was made.
 type BaselineSelection struct {
-	Status      string         `json:"status"`
-	Label       string         `json:"label"`
-	Reason      string         `json:"reason"`
-	Workflow    string         `json:"workflow,omitempty"`
-	Run         *RunProvenance `json:"run,omitempty"`
-	PNGCount    int            `json:"pngCount,omitempty"`
-	Destination string         `json:"destination,omitempty"`
+	Status       string            `json:"status"`
+	Label        string            `json:"label"`
+	Reason       string            `json:"reason"`
+	Workflow     string            `json:"workflow,omitempty"`
+	ArtifactName string            `json:"artifactName,omitempty"`
+	ArtifactID   int64             `json:"artifactId,omitempty"`
+	Run          *RunProvenance    `json:"run,omitempty"`
+	PNGCount     int               `json:"pngCount,omitempty"`
+	Destination  string            `json:"destination,omitempty"`
+	Projects     []ProjectBaseline `json:"projects,omitempty"`
 }
 
 type ghRun struct {
@@ -156,6 +165,13 @@ func SelectBaseline(ctx context.Context, opts BaselineOptions) (BaselineSelectio
 	if err := prepareBaselineDestination(destination); err != nil {
 		return BaselineSelection{}, err
 	}
+	scoped, projects, err := resolveBaselineScope(opts)
+	if err != nil {
+		return BaselineSelection{}, err
+	}
+	if scoped {
+		return selectScopedBaseline(ctx, opts, projects, destination)
+	}
 	runs, queryFailed := listBaselineRuns(ctx, opts)
 	outcomes := baselineOutcomes{queryFailed: queryFailed}
 	for _, run := range runs {
@@ -169,6 +185,347 @@ func SelectBaseline(ctx context.Context, opts BaselineOptions) (BaselineSelectio
 		outcomes.record(outcome)
 	}
 	return outcomes.selection(destination), nil
+}
+
+func resolveBaselineScope(opts BaselineOptions) (bool, []string, error) {
+	scoped := strings.TrimSpace(opts.Current) != "" || opts.Projects != nil
+	if !scoped {
+		return false, nil, nil
+	}
+	seen := map[string]bool{}
+	projects := make([]string, 0, len(opts.Projects))
+	add := func(value string) error {
+		value = strings.TrimSpace(value)
+		if value == "" || strings.ContainsAny(value, `/\`) || value == "." || value == ".." {
+			return fmt.Errorf("baseline project identity is invalid: %q", value)
+		}
+		if !seen[value] {
+			seen[value] = true
+			projects = append(projects, value)
+		}
+		return nil
+	}
+	for _, project := range opts.Projects {
+		if err := add(project); err != nil {
+			return false, nil, err
+		}
+	}
+	if strings.TrimSpace(opts.Current) != "" {
+		currentDir, err := filepath.Abs(opts.Current)
+		if err != nil {
+			return false, nil, err
+		}
+		info, statErr := os.Stat(currentDir)
+		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+			return false, nil, fmt.Errorf("%w: inspect current screenshots: %w", artifacterr.ErrFilesystem, statErr)
+		}
+		if statErr == nil && info.IsDir() {
+			err := filepath.WalkDir(currentDir, func(fullPath string, entry os.DirEntry, walkErr error) error {
+				if walkErr != nil {
+					return fmt.Errorf("%w: walk current screenshots: %w", artifacterr.ErrFilesystem, walkErr)
+				}
+				if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".png") {
+					return nil
+				}
+				rel, err := filepath.Rel(currentDir, fullPath)
+				if err != nil {
+					return err
+				}
+				parts := strings.Split(filepath.ToSlash(rel), "/")
+				if len(parts) != 3 {
+					return nil
+				}
+				return add(parts[0])
+			})
+			if err != nil {
+				return false, nil, err
+			}
+		}
+	}
+	sort.Strings(projects)
+	return true, projects, nil
+}
+
+func selectScopedBaseline(
+	ctx context.Context,
+	opts BaselineOptions,
+	projects []string,
+	destination string,
+) (BaselineSelection, error) {
+	if len(projects) == 0 {
+		return BaselineSelection{
+			Status:      BaselineStatusAwaiting,
+			Label:       baselineAwaitingLabel,
+			Reason:      BaselineReasonNoBaseline,
+			Destination: destination,
+			Projects:    []ProjectBaseline{},
+		}, nil
+	}
+	runs, queryFailed := listBaselineRuns(ctx, opts)
+	unresolved := map[string]bool{}
+	for _, project := range projects {
+		unresolved[project] = true
+	}
+	outcomes := map[string]*baselineOutcomes{}
+	for _, project := range projects {
+		outcomes[project] = &baselineOutcomes{}
+	}
+	if queryFailed {
+		for _, project := range projects {
+			outcomes[project].record(baselineOutcomeQueryFailed)
+		}
+	}
+	selected := map[string]ProjectBaseline{}
+	selectedRuns := map[int64]ghRun{}
+	selectedCounts := map[string]int{}
+	artifactMeta := map[int64]ghArtifact{}
+	runWorkflow := map[int64]string{}
+	for _, run := range runs {
+		if len(unresolved) == 0 {
+			break
+		}
+		if run.DatabaseID == opts.ExcludeRunID {
+			continue
+		}
+		snapshot, err := runattempt.Resolve(ctx, opts.Runner, runattempt.Request{
+			Repository:     opts.Repository,
+			RunID:          run.DatabaseID,
+			Attempt:        run.Attempt,
+			HeadSHA:        run.HeadSha,
+			RequireSuccess: true,
+		})
+		if err != nil {
+			for project := range unresolved {
+				outcomes[project].record(classifyBaselineAttemptError(err))
+			}
+			continue
+		}
+		run.Attempt = snapshot.Target.RunAttempt
+		run.HeadSha = snapshot.Target.HeadSHA
+		artifacts, err := listRunArtifacts(ctx, opts, run.DatabaseID, opts.ArtifactName)
+		if err != nil {
+			for project := range unresolved {
+				outcomes[project].record(baselineOutcomeQueryFailed)
+			}
+			continue
+		}
+		if err := snapshot.Revalidate(ctx, opts.Runner); err != nil {
+			for project := range unresolved {
+				outcomes[project].record(classifyBaselineAttemptError(err))
+			}
+			continue
+		}
+		artifact, outcome := selectBaselineArtifact(artifacts, opts.ArtifactName, snapshot.Window, run.workflow)
+		if outcome != "" {
+			for project := range unresolved {
+				outcomes[project].record(outcome)
+			}
+			continue
+		}
+		tempDir, err := os.MkdirTemp("", "ci-report-baseline-*")
+		if err != nil {
+			return BaselineSelection{}, fmt.Errorf("%w: create baseline temp dir: %w", artifacterr.ErrFilesystem, err)
+		}
+		downloadErr := downloadArtifact(ctx, opts, artifact.ID, tempDir)
+		if downloadErr != nil {
+			outcome, err := baselineDownloadError(downloadErr)
+			removeAll(tempDir)
+			if err != nil {
+				return BaselineSelection{}, err
+			}
+			for project := range unresolved {
+				outcomes[project].record(outcome)
+			}
+			continue
+		}
+		filesByApp, pngCount, err := collectValidScreenshotsByApp(tempDir)
+		if err != nil {
+			removeAll(tempDir)
+			if errors.Is(err, artifacterr.ErrIncompatible) {
+				for project := range unresolved {
+					outcomes[project].record(baselineOutcomeIncompatible)
+				}
+				continue
+			}
+			return BaselineSelection{}, err
+		}
+		if pngCount == 0 {
+			removeAll(tempDir)
+			for project := range unresolved {
+				outcomes[project].record(baselineOutcomeEmpty)
+			}
+			continue
+		}
+		resolvedHere := false
+		for project := range unresolved {
+			files := filesByApp[project]
+			if len(files) == 0 {
+				outcomes[project].record(baselineOutcomeProjectMissing)
+				continue
+			}
+			if err := copyScreenshotFiles(tempDir, destination, files); err != nil {
+				removeAll(tempDir)
+				return BaselineSelection{}, fmt.Errorf("%w: copy baseline screenshots: %w", artifacterr.ErrFilesystem, err)
+			}
+			provenance := &RunProvenance{
+				RunID:      run.DatabaseID,
+				Attempt:    run.Attempt,
+				RunURL:     run.URL,
+				Commit:     run.HeadSha,
+				Branch:     opts.Branch,
+				CapturedAt: artifact.CreatedAt,
+				Status:     CaptureStatusSucceeded,
+				Scope:      "affected",
+			}
+			selected[project] = ProjectBaseline{
+				App:          project,
+				Status:       BaselineStatusAvailable,
+				Label:        fmt.Sprintf("%s run #%d", run.workflow, run.DatabaseID),
+				Reason:       BaselineReasonAvailable,
+				Workflow:     run.workflow,
+				ArtifactName: artifact.Name,
+				ArtifactID:   artifact.ID,
+				Run:          provenance,
+			}
+			selectedRuns[run.DatabaseID] = run
+			runWorkflow[run.DatabaseID] = run.workflow
+			artifactMeta[run.DatabaseID] = artifact
+			selectedCounts[project] = len(files)
+			delete(unresolved, project)
+			resolvedHere = true
+		}
+		removeAll(tempDir)
+		_ = resolvedHere
+	}
+	selection := BaselineSelection{
+		Destination: destination,
+		Projects:    make([]ProjectBaseline, 0, len(projects)),
+	}
+	partial := len(unresolved) > 0
+	totalCount := 0
+	for _, project := range projects {
+		if selectedProject, ok := selected[project]; ok {
+			selection.Projects = append(selection.Projects, selectedProject)
+			totalCount += selectedCounts[project]
+			continue
+		}
+		projectSelection := outcomes[project].projectSelection(project, destination)
+		selection.Projects = append(selection.Projects, projectSelection)
+	}
+	selection.PNGCount = totalCount
+	if len(selected) == 0 {
+		selection.Status = BaselineStatusAwaiting
+		selection.Label = baselineAwaitingLabel
+		selection.Reason = BaselineReasonNoBaseline
+		if reason, label := aggregateProjectUnavailable(outcomes); reason != "" {
+			selection.Status = BaselineStatusUnavailable
+			selection.Reason = reason
+			selection.Label = label
+		}
+		return selection, nil
+	}
+	selection.Status = BaselineStatusAvailable
+	selection.Reason = BaselineReasonAvailable
+	selection.Label = fmt.Sprintf("%s run #%d", runWorkflow[firstSelectedRun(selected)], firstSelectedRun(selected))
+	selection.Workflow = runWorkflow[firstSelectedRun(selected)]
+	firstArtifact := artifactMeta[firstSelectedRun(selected)]
+	selection.ArtifactName = firstArtifact.Name
+	selection.ArtifactID = firstArtifact.ID
+	if len(selectedRuns) == 1 {
+		run := selectedRuns[firstSelectedRun(selected)]
+		selection.Run = &RunProvenance{
+			RunID:      run.DatabaseID,
+			Attempt:    run.Attempt,
+			RunURL:     run.URL,
+			Commit:     run.HeadSha,
+			Branch:     opts.Branch,
+			CapturedAt: firstArtifact.CreatedAt,
+			Status:     CaptureStatusSucceeded,
+			Scope:      "affected",
+		}
+	} else {
+		selection.Label = baselineScopedMixedLabel
+		selection.Workflow = ""
+		selection.ArtifactName = ""
+		selection.ArtifactID = 0
+	}
+	if partial {
+		selection.Reason = BaselineReasonPartial
+		selection.Label += baselinePartialLabelSuffix
+	}
+	return selection, nil
+}
+
+func firstSelectedRun(selected map[string]ProjectBaseline) int64 {
+	var values []int64
+	seen := map[int64]bool{}
+	for _, project := range selected {
+		if project.Run == nil {
+			continue
+		}
+		id, ok := runIDInt64(project.Run.RunID)
+		if !ok || seen[id] {
+			continue
+		}
+		seen[id] = true
+		values = append(values, id)
+	}
+	sort.Slice(values, func(i, j int) bool { return values[i] < values[j] })
+	if len(values) == 0 {
+		return 0
+	}
+	return values[0]
+}
+
+func runIDInt64(value any) (int64, bool) {
+	switch typed := value.(type) {
+	case int64:
+		return typed, true
+	case int:
+		return int64(typed), true
+	case float64:
+		return int64(typed), true
+	case string:
+		var parsed int64
+		_, err := fmt.Sscanf(typed, "%d", &parsed)
+		return parsed, err == nil
+	default:
+		return 0, false
+	}
+}
+
+func aggregateProjectUnavailable(outcomes map[string]*baselineOutcomes) (string, string) {
+	reasons := map[string]bool{}
+	queryFailed := false
+	for _, outcome := range outcomes {
+		if outcome.queryFailed {
+			queryFailed = true
+		}
+		reasons[outcome.unavailableReasonKey()] = true
+	}
+	if queryFailed {
+		return BaselineReasonQueryFailed, baselineQueryFailedLabel
+	}
+	for _, reason := range []string{
+		BaselineReasonExpired, BaselineReasonMissing, BaselineReasonIncompatible,
+		BaselineReasonDownloadFailed, BaselineReasonEmpty,
+	} {
+		if reasons[reason] {
+			switch reason {
+			case BaselineReasonExpired:
+				return reason, baselineUnavailableLabel
+			case BaselineReasonMissing:
+				return reason, baselineUnavailableLabel
+			case BaselineReasonIncompatible:
+				return reason, baselineIncompatibleLabel
+			case BaselineReasonDownloadFailed:
+				return reason, baselineDownloadFailedLabel
+			case BaselineReasonEmpty:
+				return reason, baselineEmptyLabel
+			}
+		}
+	}
+	return "", ""
 }
 
 func normalizeBaselineOptions(opts BaselineOptions) (BaselineOptions, error) {
@@ -366,17 +723,19 @@ func buildBaselineSelection(
 		Commit:     run.HeadSha,
 		Branch:     opts.Branch,
 		CapturedAt: artifact.CreatedAt,
-		Status:     "succeeded",
+		Status:     CaptureStatusSucceeded,
 		Scope:      "full",
 	}
 	return BaselineSelection{
-		Status:      BaselineStatusAvailable,
-		Label:       fmt.Sprintf("%s run #%d", run.workflow, run.DatabaseID),
-		Reason:      BaselineReasonAvailable,
-		Workflow:    run.workflow,
-		Run:         provenance,
-		PNGCount:    pngCount,
-		Destination: destination,
+		Status:       BaselineStatusAvailable,
+		Label:        fmt.Sprintf("%s run #%d", run.workflow, run.DatabaseID),
+		Reason:       BaselineReasonAvailable,
+		Workflow:     run.workflow,
+		ArtifactName: artifact.Name,
+		ArtifactID:   artifact.ID,
+		Run:          provenance,
+		PNGCount:     pngCount,
+		Destination:  destination,
 	}
 }
 
@@ -412,6 +771,29 @@ func (outcomes baselineOutcomes) selection(destination string) BaselineSelection
 	selection.Reason = reason
 	selection.Label = label
 	return selection
+}
+
+func (outcomes *baselineOutcomes) unavailableReasonKey() string {
+	reason, _ := outcomes.unavailableReason()
+	return reason
+}
+
+func (outcomes *baselineOutcomes) projectSelection(app, destination string) ProjectBaseline {
+	reason, label := outcomes.unavailableReason()
+	if reason != "" {
+		return ProjectBaseline{
+			App:    app,
+			Status: BaselineStatusUnavailable,
+			Label:  label,
+			Reason: reason,
+		}
+	}
+	return ProjectBaseline{
+		App:    app,
+		Status: BaselineStatusAwaiting,
+		Label:  fmt.Sprintf("none (no compatible baseline for %s)", app),
+		Reason: BaselineReasonNoBaseline,
+	}
 }
 
 func (outcomes baselineOutcomes) unavailableReason() (string, string) {
@@ -534,6 +916,12 @@ func downloadArtifact(ctx context.Context, opts BaselineOptions, artifactID int6
 }
 
 func countValidScreenshots(root string) (int, error) {
+	_, count, err := collectValidScreenshotsByApp(root)
+	return count, err
+}
+
+func collectValidScreenshotsByApp(root string) (map[string][]string, int, error) {
+	byApp := map[string][]string{}
 	count := 0
 	err := filepath.WalkDir(root, func(fullPath string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -546,7 +934,8 @@ func countValidScreenshots(root string) (int, error) {
 		if err != nil {
 			return fmt.Errorf("%w: resolve baseline screenshot path: %w", artifacterr.ErrFilesystem, err)
 		}
-		parts := strings.Split(filepath.ToSlash(rel), "/")
+		relSlash := filepath.ToSlash(rel)
+		parts := strings.Split(relSlash, "/")
 		if len(parts) != 3 {
 			return nil
 		}
@@ -556,15 +945,31 @@ func countValidScreenshots(root string) (int, error) {
 			}
 		}
 		if !entry.Type().IsRegular() {
-			return fmt.Errorf("%w: baseline screenshot is not a regular file: %s", artifacterr.ErrIncompatible, rel)
+			return fmt.Errorf("%w: baseline screenshot is not a regular file: %s", artifacterr.ErrIncompatible, relSlash)
 		}
-		if err := validateScreenshotPNG(fullPath, rel); err != nil {
+		if err := validateScreenshotPNG(fullPath, relSlash); err != nil {
 			return err
 		}
+		byApp[parts[0]] = append(byApp[parts[0]], relSlash)
 		count++
 		return nil
 	})
-	return count, err
+	return byApp, count, err
+}
+
+func copyScreenshotFiles(sourceRoot, destinationRoot string, files []string) error {
+	for _, rel := range files {
+		clean := filepath.Clean(filepath.FromSlash(rel))
+		if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("%w: unsafe baseline screenshot path: %s", artifacterr.ErrIncompatible, rel)
+		}
+		source := filepath.Join(sourceRoot, clean)
+		target := filepath.Join(destinationRoot, clean)
+		if err := copyFile(source, target); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func validateScreenshotPNG(fullPath, rel string) error {

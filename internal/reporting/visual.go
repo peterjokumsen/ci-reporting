@@ -12,6 +12,8 @@ type VisualEvidence struct {
 	Baseline   VisualBaseline   `json:"baseline"`
 	Capture    VisualCapture    `json:"capture"`
 	Comparison VisualComparison `json:"comparison"`
+	Projects   []VisualProject  `json:"projects,omitempty"`
+	Retention  *VisualRetention `json:"retention,omitempty"`
 }
 
 type manifestRun struct {
@@ -192,6 +194,8 @@ func visualFromEvidence(evidence VisualEvidence) Visual {
 		Baseline:   evidence.Baseline,
 		Capture:    evidence.Capture,
 		Comparison: evidence.Comparison,
+		Projects:   evidence.Projects,
+		Retention:  evidence.Retention,
 	}
 }
 
