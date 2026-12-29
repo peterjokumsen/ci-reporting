@@ -58,18 +58,26 @@ release; the published `v0.3.0` viewer predates them. See
 Baseline screenshots are not committed. The consumer workflow selects a
 baseline from the latest successful trusted `main` `ci.yml` run with
 `ci-report baseline --artifact-name viewer-screenshots --branch main
---exclude-run-id <current-run>`, then compares with `ci-report compare` and
-passes metadata/results/diff assets to `ci-report build`. Missing, expired, incompatible,
-failed or empty baselines are recorded honestly with distinct labels/reasons
-propagated to manifest metadata and the dashboard; the server-side view remains
-the production build.
+--exclude-run-id <current-run>`, passing the verified source run ID and
+creation timestamp, configured expected coverage, and compatible per-project
+scope. Comparison receives expected coverage and derives `--baseline-projects`
+only from validated compatible baseline projects so mixed availability does not
+fabricate new/removed classifications and incomplete current captures suppress
+false removals. Metadata/results/diff assets are passed to `ci-report build`.
+Missing, expired, incompatible, failed or empty baselines are recorded honestly
+with distinct labels/reasons propagated to manifest metadata and the dashboard;
+the server-side view remains the production build. Missing or malformed source
+provenance fails the workflow before baseline selection.
 
 `ci-report baseline` invokes `gh`. Workflows must provide `GH_TOKEN` (jobs need
 `actions: read`); local runs need authenticated `gh` or
 `GH_TOKEN`/`GITHUB_TOKEN`. Without auth/API access it returns `unavailable` with
 reason `baseline-query-failed`, not a first-run `awaiting-baseline`; a genuine
 first run returns `awaiting-baseline`/`no-prior-baseline`. `--exclude-run-id`
-prevents self-comparison.
+prevents self-comparison. Source-mode and released-mode dogfood steps probe CLI
+help capabilities before using newer baseline/comparison/visual flags: a CLI
+that supports a safeguard always receives it, while pinned older published CLIs
+stay compatible through an explicit warning and legacy-compatible invocation.
 
 ```sh
 cd e2e
@@ -205,9 +213,14 @@ consumer evidence. Never present an unpublished release as consumable.
 ## Per-project visual retention (source dogfooding)
 
 The source lane uses compatible per-project baseline selection (`--current
-evidence/viewer-screenshots`) and trusted nightly snapshot publishing with
+evidence/viewer-screenshots` when supported), verified source-run cutoffs,
+expected-coverage baseline/comparison validation, validated compatible
+baseline-project comparison scopes and trusted nightly snapshot publishing with
 per-project retention (`--retain-visual --max-retained-projects 50
---max-retained-age-days 30`). On each trusted nightly publication:
+--max-retained-age-days 30`). The released lane applies the same argument and
+capability handling to the pinned published CLI so older releases remain
+compatible with explicit warnings while supporting versions retain every
+safeguard. On each trusted nightly publication:
 
 - The latest dashboard/run provenance always reflects the latest trusted source
   run, even when that run skipped E2E and uploaded no screenshots.
