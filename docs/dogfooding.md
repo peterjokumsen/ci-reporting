@@ -127,7 +127,7 @@ eligibility or release automation.
 
 ### Minimal lane (`dogfood.yml`)
 
-`dogfood.yml` is the zero-script proof for the public
+The `report-minimal` job in `dogfood.yml` is the zero-script proof for the public
 `reusable-report.yml` interface. It runs on every completed `ci` run and via
 manual `workflow_dispatch` with explicit run ID/attempt, calling the
 same-revision local workflow with no checkout, scripts, dogfood helpers,
@@ -156,7 +156,7 @@ non-blocking for `ci-success` and release eligibility.
 
 ### Rich opt-in lane (`dogfood.yml`)
 
-`dogfood.yml` is manual-dispatch only and exercises progressive features
+The `report-rich` job in `dogfood.yml` is manual-dispatch only (`lane=rich`) and exercises progressive features
 through `reusable-report.yml` and source-run `report-config` artifact. It
 resolves trusted pre-release candidate tooling from the latest trusted-branch CI
 run, never from the source PR run, and enables Go/Vitest/Playwright adapters,
@@ -181,7 +181,7 @@ consumer evidence. Never present an unpublished release as consumable.
 
 ## Trusted GitHub Pages publishing
 
-`publish-pages` lives in `dogfood.yml` separately from reusable workflow
+`publish-pages` lives in `dogfood.yml` as a separate privileged job from reusable workflow
 assembly. Reusable workflows still have no deployment inputs or hosting
 permissions.
 
