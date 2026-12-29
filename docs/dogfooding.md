@@ -249,8 +249,10 @@ gallery/comparison layouts (merged on `main` for upcoming `v0.4.0`); see
   feasible; missing/cancelled evidence is reported as incomplete, never
   fabricated as success or zero counts.
 - Missing/expired/incompatible/failed baselines are reported honestly with no
-  silent fallback to old or untrusted runs; artifacts are attributed to the
-  recorded attempt and downloaded by ID, and truncated, corrupt or non-regular
+  silent fallback to old or untrusted runs; attempt metadata is validated and
+  revalidated after bounded complete artifact enumeration, artifacts are
+  attributed to the recorded attempt and downloaded by ID, and concurrent
+  reruns, ambiguous boundaries, oversized/truncated/corrupt or non-regular
   screenshot artifacts are skipped before selection continues to older
   successful runs.
 - Missing/expired previous Pages snapshots assemble a fresh `nightly/` snapshot

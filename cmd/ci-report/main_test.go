@@ -246,7 +246,7 @@ if [[ "$1" == "api" ]]; then
     *"/actions/runs/77/attempts/1/jobs"*) echo '{"total_count":1,"jobs":[{"id":1,"name":"build","status":"completed","conclusion":"success"}]}' ;;
     *"/actions/runs/77/attempts/1") echo '{"id":77,"run_attempt":1,"html_url":"https://github.com/acme/widgets/actions/runs/77","event":"push","name":"build","status":"completed","conclusion":"success","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head_branch":"main","run_started_at":"2026-12-28T10:00:00Z","repository":{"full_name":"acme/widgets"},"head_repository":{"full_name":"acme/widgets"}}' ;;
     *"/actions/runs/77/artifacts"*) echo '{"total_count":0,"artifacts":[]}' ;;
-    *"/actions/runs/77") echo '{"id":77,"run_attempt":1}' ;;
+    *"/actions/runs/77") echo '{"id":77,"run_attempt":1,"head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success","run_started_at":"2026-12-28T10:00:00Z","repository":{"full_name":"acme/widgets"}}' ;;
     *"/check-runs"*) echo '{"total_count":0,"check_runs":[]}' ;;
     *) echo "unexpected $url" >&2; exit 1 ;;
   esac

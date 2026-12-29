@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/peterjokumsen/ci-reporting/internal/artifact"
 )
 
 type zipTestEntry struct {
@@ -75,16 +77,16 @@ func TestDownloadRejectsInvalidAndUntrustedArchives(t *testing.T) {
 		err := Download(context.Background(), func(context.Context, ...string) ([]byte, error) {
 			return nil, errors.New("network")
 		}, "acme/widgets", 42, destination, 1024)
-		if err == nil || !strings.Contains(err.Error(), "network") {
-			t.Fatalf("expected runner error, got %v", err)
+		if !errors.Is(err, artifact.ErrDownload) || !strings.Contains(err.Error(), "network") {
+			t.Fatalf("expected download error, got %v", err)
 		}
 	})
 	t.Run("invalid archive", func(t *testing.T) {
 		err := Download(context.Background(), func(context.Context, ...string) ([]byte, error) {
 			return []byte("not-a-zip"), nil
 		}, "acme/widgets", 42, destination, 1024)
-		if err == nil || !strings.Contains(err.Error(), "open artifact archive") {
-			t.Fatalf("expected archive error, got %v", err)
+		if !errors.Is(err, artifact.ErrIncompatible) || !strings.Contains(err.Error(), "open artifact archive") {
+			t.Fatalf("expected incompatible archive error, got %v", err)
 		}
 	})
 	for _, name := range []string{"../escape.txt", "/absolute.txt", `dir\file.txt`, "a/../b.txt"} {
@@ -93,8 +95,8 @@ func TestDownloadRejectsInvalidAndUntrustedArchives(t *testing.T) {
 			err := Download(context.Background(), func(context.Context, ...string) ([]byte, error) {
 				return archive, nil
 			}, "acme/widgets", 42, destination, 1024)
-			if err == nil || !strings.Contains(err.Error(), "unsafe path") {
-				t.Fatalf("expected unsafe path error, got %v", err)
+			if !errors.Is(err, artifact.ErrIncompatible) || !strings.Contains(err.Error(), "unsafe path") {
+				t.Fatalf("expected incompatible unsafe path error, got %v", err)
 			}
 		})
 	}
@@ -103,8 +105,8 @@ func TestDownloadRejectsInvalidAndUntrustedArchives(t *testing.T) {
 		err := Download(context.Background(), func(context.Context, ...string) ([]byte, error) {
 			return archive, nil
 		}, "acme/widgets", 42, destination, 1024)
-		if err == nil || !strings.Contains(err.Error(), "symbolic link") {
-			t.Fatalf("expected symlink error, got %v", err)
+		if !errors.Is(err, artifact.ErrIncompatible) || !strings.Contains(err.Error(), "symbolic link") {
+			t.Fatalf("expected incompatible symlink error, got %v", err)
 		}
 	})
 	t.Run("non-regular", func(t *testing.T) {
@@ -112,8 +114,8 @@ func TestDownloadRejectsInvalidAndUntrustedArchives(t *testing.T) {
 		err := Download(context.Background(), func(context.Context, ...string) ([]byte, error) {
 			return archive, nil
 		}, "acme/widgets", 42, destination, 1024)
-		if err == nil || !strings.Contains(err.Error(), "non-regular") {
-			t.Fatalf("expected non-regular error, got %v", err)
+		if !errors.Is(err, artifact.ErrIncompatible) || !strings.Contains(err.Error(), "non-regular") {
+			t.Fatalf("expected incompatible non-regular error, got %v", err)
 		}
 	})
 	t.Run("size limit", func(t *testing.T) {
@@ -121,8 +123,8 @@ func TestDownloadRejectsInvalidAndUntrustedArchives(t *testing.T) {
 		err := Download(context.Background(), func(context.Context, ...string) ([]byte, error) {
 			return archive, nil
 		}, "acme/widgets", 42, destination, 10)
-		if err == nil || !strings.Contains(err.Error(), "exceeds 10 bytes") {
-			t.Fatalf("expected size error, got %v", err)
+		if !errors.Is(err, artifact.ErrIncompatible) || !strings.Contains(err.Error(), "exceeds 10 bytes") {
+			t.Fatalf("expected incompatible size error, got %v", err)
 		}
 	})
 	t.Run("too many entries", func(t *testing.T) {
@@ -134,8 +136,8 @@ func TestDownloadRejectsInvalidAndUntrustedArchives(t *testing.T) {
 		err := Download(context.Background(), func(context.Context, ...string) ([]byte, error) {
 			return archive, nil
 		}, "acme/widgets", 42, destination, 1024)
-		if err == nil || !strings.Contains(err.Error(), "exceeds 5000 entries") {
-			t.Fatalf("expected entry count error, got %v", err)
+		if !errors.Is(err, artifact.ErrIncompatible) || !strings.Contains(err.Error(), "exceeds 5000 entries") {
+			t.Fatalf("expected incompatible entry count error, got %v", err)
 		}
 	})
 	t.Run("pre-existing symlink", func(t *testing.T) {
@@ -147,8 +149,8 @@ func TestDownloadRejectsInvalidAndUntrustedArchives(t *testing.T) {
 		err := Download(context.Background(), func(context.Context, ...string) ([]byte, error) {
 			return archive, nil
 		}, "acme/widgets", 42, target, 1024)
-		if err == nil || !strings.Contains(err.Error(), "symbolic link") {
-			t.Fatalf("expected extracted tree symlink error, got %v", err)
+		if !errors.Is(err, artifact.ErrIncompatible) || !strings.Contains(err.Error(), "symbolic link") {
+			t.Fatalf("expected incompatible extracted tree symlink error, got %v", err)
 		}
 	})
 	t.Run("destination is a file", func(t *testing.T) {
@@ -160,8 +162,8 @@ func TestDownloadRejectsInvalidAndUntrustedArchives(t *testing.T) {
 		err := Download(context.Background(), func(context.Context, ...string) ([]byte, error) {
 			return archive, nil
 		}, "acme/widgets", 42, destination, 1024)
-		if err == nil {
-			t.Fatal("expected destination directory error")
+		if !errors.Is(err, artifact.ErrFilesystem) {
+			t.Fatalf("expected filesystem destination error, got %v", err)
 		}
 	})
 	t.Run("pre-existing content exceeds limit", func(t *testing.T) {
@@ -173,8 +175,8 @@ func TestDownloadRejectsInvalidAndUntrustedArchives(t *testing.T) {
 		err := Download(context.Background(), func(context.Context, ...string) ([]byte, error) {
 			return archive, nil
 		}, "acme/widgets", 42, target, 10)
-		if err == nil || !strings.Contains(err.Error(), "exceeds 10 bytes") {
-			t.Fatalf("expected extracted tree size error, got %v", err)
+		if !errors.Is(err, artifact.ErrIncompatible) || !strings.Contains(err.Error(), "exceeds 10 bytes") {
+			t.Fatalf("expected incompatible extracted tree size error, got %v", err)
 		}
 	})
 	t.Run("missing destination for empty archive", func(t *testing.T) {
@@ -182,8 +184,8 @@ func TestDownloadRejectsInvalidAndUntrustedArchives(t *testing.T) {
 		err := Download(context.Background(), func(context.Context, ...string) ([]byte, error) {
 			return archive, nil
 		}, "acme/widgets", 42, filepath.Join(t.TempDir(), "missing"), 1024)
-		if err == nil {
-			t.Fatal("expected walk error for missing destination")
+		if !errors.Is(err, artifact.ErrFilesystem) {
+			t.Fatalf("expected filesystem walk error, got %v", err)
 		}
 	})
 }

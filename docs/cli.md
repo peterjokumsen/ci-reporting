@@ -130,17 +130,26 @@ GitHub Actions.
 Missing required flags exit `2`; GitHub API/artifact validation errors exit `1`.
 Every `gh run list` query is scoped with `--repo` from `--repository`, so baseline
 selection works without a Git checkout. Selected provenance records the run ID,
-head commit SHA, run attempt, branch and capture timestamp. Artifacts are
-attributed to the selected run attempt from attempt metadata time windows and
-downloaded by exact artifact ID; partial reruns that do not upload an artifact
-for the recorded attempt and ambiguous duplicate or unattributable artifacts are
-treated as incompatible and skipped. Screenshot PNGs are fully decoded, so
-truncated, corrupt or non-regular files mark the artifact incompatible and
-selection falls back to the next older successful run. Selection statuses
-include available, awaiting baseline, and unavailable reasons (missing, expired,
-incompatible, download failed, empty, or query failed) with distinct labels;
-the reason propagates into manifest metadata and dashboard visual provenance.
-A first run with no prior trusted baseline returns
+head commit SHA, run attempt, branch and capture timestamp. Attempt metadata
+must match the repository, run ID, attempt number and head SHA and must be a
+successfully completed attempt; selections fail closed when metadata is
+incomplete, failed, ambiguous, or changes during artifact enumeration (for
+example a concurrent rerun). Artifacts are attributed using the half-open
+attempt time window (`run_started_at` through the next attempt start), enumerated
+with bounded pagination and server-side name filtering where supported, and
+downloaded by exact artifact ID. Incomplete or duplicate enumeration is never
+treated as proof that an artifact is missing or unique; partial-rerun artifacts
+from another attempt, ambiguous duplicate or unattributable artifacts, corrupt
+archives, unsafe paths, symlinks and non-regular files are classified as
+incompatible and skipped. Genuine GitHub download failures are distinct from
+incompatible artifacts and local filesystem failures. Screenshot PNG dimensions
+are bounded to `16384` pixels per side and `33554432` pixels total before full
+decoding; truncated, corrupt, oversized or non-regular screenshots mark the
+artifact incompatible and selection falls back to the next older successful run.
+Selection statuses include available, awaiting baseline, and unavailable reasons
+(missing, expired, incompatible, download failed, empty, or query failed) with
+distinct labels; the reason propagates into manifest metadata and dashboard
+visual provenance. A first run with no prior trusted baseline returns
 `awaiting-baseline`/`no-prior-baseline`; if `gh` cannot query runs because
 `GH_TOKEN`/`GITHUB_TOKEN` is missing or lacks access, the selector returns
 `unavailable` with reason `baseline-query-failed` instead of treating the
@@ -150,9 +159,13 @@ failure as an empty baseline.
 
 Fetches exact-attempt GitHub Actions run metadata (`run.json`), jobs,
 check runs, artifact metadata, a provenance `context.json`, and any configured
-optional evidence artifact mappings into an evidence directory. The run
-attempt is validated against the API response; configured artifacts are scoped
-to the current attempt and validated for symlinks, size and destination paths.
+optional evidence artifact mappings into an evidence directory. Attempt
+metadata must match repository, run ID, attempt number, head SHA and status;
+failed conclusions remain supported for collection reporting. Attempt metadata
+is revalidated after artifact enumeration so concurrent reruns fail closed.
+Artifact enumeration uses bounded pagination and requires complete `total_count`
+coverage with unique artifact IDs; configured artifacts are scoped to the
+current attempt window and validated for symlinks, size and destination paths.
 
 | Flag | Default | Description |
 |---|---|---|
@@ -173,9 +186,13 @@ to the current attempt and validated for symlinks, size and destination paths.
 | `--lane` | `""` | Optional reporting lane label. |
 | `--release-tag` | `""` | Optional verified release tag for a released lane. |
 
-Configured artifacts are selected by artifact ID within the exact attempt time
-window (`run_started_at` through the next attempt start for historical replays),
-never by name across attempts; ambiguous duplicate artifacts fail closed. Check
+Configured artifacts are selected by artifact ID within the exact half-open
+attempt time window (`run_started_at` through the next attempt start for
+historical replays), never by name across attempts; overlapping/ambiguous
+boundaries, incomplete pagination and duplicate artifacts fail closed. Corrupt
+archives, unsafe paths, symlinks and non-regular files are classified as
+artifact-incompatible, while download and local filesystem failures remain
+distinct error classes. Check
 runs must be attributed to the source commit, and gate-authoritative checks must
 also reference the exact source workflow run and a job verified in the
 attempt-scoped jobs evidence; otherwise gate status remains unknown/unavailable

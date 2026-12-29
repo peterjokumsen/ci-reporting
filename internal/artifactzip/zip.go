@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/peterjokumsen/ci-reporting/internal/artifact"
 )
 
 const (
@@ -34,18 +36,18 @@ func Download(
 	}
 	raw, err := runner(ctx, "api", fmt.Sprintf("repos/%s/actions/artifacts/%d/zip", repository, artifactID))
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: artifact %d: %w", artifact.ErrDownload, artifactID, err)
 	}
 	reader, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
-		return fmt.Errorf("open artifact archive: %w", err)
+		return fmt.Errorf("%w: open artifact archive: %w", artifact.ErrIncompatible, err)
 	}
 	var total int64
 	entries := 0
 	for _, file := range reader.File {
 		entries++
 		if entries > maxEntries {
-			return fmt.Errorf("artifact exceeds %d entries", maxEntries)
+			return fmt.Errorf("%w: artifact exceeds %d entries", artifact.ErrIncompatible, maxEntries)
 		}
 		if err := extractZipEntry(file, destination, &total, maxBytes); err != nil {
 			return err
@@ -60,45 +62,51 @@ func extractZipEntry(file *zip.File, destination string, total *int64, maxBytes 
 		return err
 	}
 	if file.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("artifact contains symbolic link %q", file.Name)
+		return fmt.Errorf("%w: artifact contains symbolic link %q", artifact.ErrIncompatible, file.Name)
 	}
 	target := filepath.Join(destination, filepath.FromSlash(cleanName))
 	if file.FileInfo().IsDir() || strings.HasSuffix(file.Name, "/") {
-		return os.MkdirAll(target, 0o755)
+		if err := os.MkdirAll(target, 0o755); err != nil {
+			return fmt.Errorf("%w: create artifact directory: %w", artifact.ErrFilesystem, err)
+		}
+		return nil
 	}
 	if !file.Mode().IsRegular() {
-		return fmt.Errorf("artifact contains non-regular file %q", file.Name)
+		return fmt.Errorf("%w: artifact contains non-regular file %q", artifact.ErrIncompatible, file.Name)
 	}
 	if file.UncompressedSize64 > uint64(maxBytes) || *total+int64(file.UncompressedSize64) > maxBytes {
-		return fmt.Errorf("artifact exceeds %d bytes", maxBytes)
+		return fmt.Errorf("%w: artifact exceeds %d bytes", artifact.ErrIncompatible, maxBytes)
 	}
 	reader, err := file.Open()
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: open artifact entry %q: %w", artifact.ErrIncompatible, file.Name, err)
 	}
 	defer reader.Close()
 	data, err := io.ReadAll(io.LimitReader(reader, maxBytes-*total+1))
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: read artifact entry %q: %w", artifact.ErrIncompatible, file.Name, err)
 	}
 	if *total+int64(len(data)) > maxBytes {
-		return fmt.Errorf("artifact exceeds %d bytes", maxBytes)
+		return fmt.Errorf("%w: artifact exceeds %d bytes", artifact.ErrIncompatible, maxBytes)
 	}
 	*total += int64(len(data))
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-		return err
+		return fmt.Errorf("%w: create artifact directory: %w", artifact.ErrFilesystem, err)
 	}
-	return os.WriteFile(target, data, 0o644)
+	if err := os.WriteFile(target, data, 0o644); err != nil {
+		return fmt.Errorf("%w: write artifact file: %w", artifact.ErrFilesystem, err)
+	}
+	return nil
 }
 
 func safeZipEntryName(name string) (string, error) {
 	if name == "" || strings.Contains(name, "\\") || strings.ContainsRune(name, '\x00') || strings.HasPrefix(name, "/") {
-		return "", fmt.Errorf("artifact contains unsafe path %q", name)
+		return "", fmt.Errorf("%w: artifact contains unsafe path %q", artifact.ErrIncompatible, name)
 	}
 	trimmed := strings.TrimSuffix(name, "/")
 	for _, segment := range strings.Split(trimmed, "/") {
 		if segment == "" || segment == "." || segment == ".." {
-			return "", fmt.Errorf("artifact contains unsafe path %q", name)
+			return "", fmt.Errorf("%w: artifact contains unsafe path %q", artifact.ErrIncompatible, name)
 		}
 	}
 	return trimmed, nil
@@ -109,33 +117,36 @@ func validateExtractedArtifact(root string, maxBytes int64) error {
 	var total int64
 	err := filepath.WalkDir(root, func(fullPath string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			return walkErr
+			return fmt.Errorf("%w: walk extracted artifact: %w", artifact.ErrFilesystem, walkErr)
 		}
 		if fullPath == root {
 			return nil
 		}
 		entries++
 		if entries > maxEntries {
-			return fmt.Errorf("artifact exceeds %d entries", maxEntries)
+			return fmt.Errorf("%w: artifact exceeds %d entries", artifact.ErrIncompatible, maxEntries)
 		}
 		info, err := os.Lstat(fullPath)
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: inspect extracted artifact: %w", artifact.ErrFilesystem, err)
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("artifact contains symbolic link %s", filepath.Base(fullPath))
+			return fmt.Errorf("%w: artifact contains symbolic link %s", artifact.ErrIncompatible, filepath.Base(fullPath))
 		}
 		if info.IsDir() {
 			return nil
 		}
 		if !info.Mode().IsRegular() {
-			return fmt.Errorf("artifact contains non-regular file %s", filepath.Base(fullPath))
+			return fmt.Errorf("%w: artifact contains non-regular file %s", artifact.ErrIncompatible, filepath.Base(fullPath))
 		}
 		total += info.Size()
 		if total > maxBytes {
-			return fmt.Errorf("artifact exceeds %d bytes", maxBytes)
+			return fmt.Errorf("%w: artifact exceeds %d bytes", artifact.ErrIncompatible, maxBytes)
 		}
 		return nil
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	return nil
 }
