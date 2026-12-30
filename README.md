@@ -77,4 +77,4 @@ publishing the latest dashboard; defaults/R0 costs remain unchanged. See
 
 - [Quickstart](docs/quickstart.md) · [Architecture](docs/architecture.md) · [Workflow reference](docs/workflows.md) · [CLI reference](docs/cli.md)
 - [Migration](docs/migration.md) · [Public contracts](docs/contracts.md) · [Release guide](docs/release.md) · [Viewer contracts](web/README.md) · [UX/UI evidence](docs/ux-evidence/README.md) · [Consumer example](examples/consumer-repo/README.md)
-- [Dogfooding](docs/dogfooding.md) · [Contributing](CONTRIBUTING.md) · [Agent requirements](AGENTS.md)
+- [Dogfooding](docs/dogfooding.md) · [Troubleshooting](docs/troubleshooting.md) · [Contributing](CONTRIBUTING.md) · [Agent requirements](AGENTS.md)

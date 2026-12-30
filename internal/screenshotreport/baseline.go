@@ -134,8 +134,13 @@ type baselineOutcomes struct {
 	queryFailed    bool
 }
 
-// GhCommandRunner executes the GitHub CLI and preserves useful stderr in errors.
+// GhCommandRunner executes the GitHub CLI with bounded read-only retries and
+// preserves useful stderr in errors.
 func GhCommandRunner(ctx context.Context, args ...string) ([]byte, error) {
+	return ghapi.DefaultRetryCall(ctx, ghCommandRunnerOnce, args...)
+}
+
+func ghCommandRunnerOnce(ctx context.Context, args ...string) ([]byte, error) {
 	executable, err := exec.LookPath("gh")
 	if err != nil {
 		return nil, err

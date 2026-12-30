@@ -132,6 +132,9 @@ on:
       report_state:
         description: Report generation state (built when the workflow succeeded).
         value: ${{ jobs.report.outputs.report_state }}
+      evidence_completeness:
+        description: Evidence completeness from the generated dashboard (complete, partial, incomplete, or unknown when no report was built).
+        value: ${{ jobs.report.outputs.evidence_completeness }}
       dashboard_status:
         description: Generated dashboard overall status.
         value: ${{ jobs.report.outputs.dashboard_status }}
@@ -186,6 +189,7 @@ jobs:
       tooling_source: ${{ steps.tooling.outputs.tooling_source }}
       ci_report_version: ${{ steps.tooling.outputs.ci_report_version }}
       report_state: ${{ steps.build.outputs.report_state }}
+      evidence_completeness: ${{ steps.build.outputs.evidence_completeness }}
       dashboard_status: ${{ steps.build.outputs.dashboard_status }}
       gate_status: ${{ steps.build.outputs.gate_status }}
       visual_status: ${{ steps.build.outputs.visual_status }}
@@ -1013,10 +1017,12 @@ jobs:
           test -f dist/report/manifest.json
           test -f dist/report/dashboard.json
           dashboard_status="$(jq -r '.status // "unknown"' dist/report/dashboard.json)"
+          evidence_completeness="$(jq -r '.reportingStatus // "unknown"' dist/report/dashboard.json)"
           gate_status="$(jq -r '.gate.status // "unknown"' dist/report/dashboard.json)"
           visual_status="$(jq -r '.visual.status // "unknown"' dist/report/dashboard.json)"
           {
             echo "report_state=built"
+            echo "evidence_completeness=${evidence_completeness}"
             echo "dashboard_status=${dashboard_status}"
             echo "gate_status=${gate_status}"
             echo "visual_status=${visual_status}"
@@ -1391,6 +1397,7 @@ jobs:
           TOOLING_SOURCE: ${{ steps.tooling.outputs.tooling_source }}
           VERSION: ${{ steps.tooling.outputs.ci_report_version }}
           REPORT_STATE: ${{ steps.build.outputs.report_state }}
+          EVIDENCE_COMPLETENESS: ${{ steps.build.outputs.evidence_completeness }}
           DASHBOARD_STATUS: ${{ steps.build.outputs.dashboard_status }}
           GATE_STATUS: ${{ steps.build.outputs.gate_status }}
           VISUAL_STATUS: ${{ steps.build.outputs.visual_status }}
@@ -1433,13 +1440,24 @@ jobs:
             else
               echo "- Tooling: \`${tooling_source}\` pre-release candidate tooling (not a released consumer smoke test)"
             fi
-            echo "- Report state: \`${REPORT_STATE:-not-run}\`; dashboard \`${DASHBOARD_STATUS:-unavailable}\`, gate \`${GATE_STATUS:-unknown}\`, visual \`${VISUAL_STATUS:-unknown}\`, baseline \`${BASELINE_STATUS:-not-applicable}\`"
+            echo "- Report generation: \`${REPORT_STATE:-not-run}\`; evidence completeness \`${EVIDENCE_COMPLETENESS:-unknown}\`; dashboard \`${DASHBOARD_STATUS:-unavailable}\`, gate \`${GATE_STATUS:-unknown}\`, visual \`${VISUAL_STATUS:-unknown}\`, baseline \`${BASELINE_STATUS:-not-applicable}\`"
             echo "- Nightly visual retention: \`${RETENTION_STATUS:-not-applicable}\`; trusted snapshot discovery \`${SNAPSHOT_STATUS:-disabled}\` (\`${SNAPSHOT_REASON:-n/a}\`)"
             if [[ -n "${REPORT_ARTIFACT_URL:-}" ]]; then
               echo "- Report artifact: \`${REPORT_ARTIFACT_NAME}\` — [download](${REPORT_ARTIFACT_URL})"
               echo "- Site artifact: \`${SITE_ARTIFACT_NAME}\` — [download](${SITE_ARTIFACT_URL})"
+              if [[ -f dist/report/dashboard.json ]]; then
+                diagnostic_lines="$(jq -r '.diagnostics[]? | select(.severity == "error" or .severity == "warning") | "- Diagnostic `\(.severity)` `\(.code)`: \(.message)"' dist/report/dashboard.json | head -n 10 || true)"
+                if [[ -n "$diagnostic_lines" ]]; then
+                  echo "- Attention diagnostics:"
+                  while IFS= read -r line; do
+                    [[ -n "$line" ]] && echo "  $(sanitize "$line")"
+                  done <<< "$diagnostic_lines"
+                fi
+              fi
             else
-              echo "- Artifacts were not uploaded because an earlier step failed."
+              echo "- Report generation did not complete (\`${REPORT_STATE:-not-run}\`); artifacts were not uploaded. Fix the fail-closed validation/provenance/tooling error above and replay the exact source run/attempt."
             fi
+            echo "- Replay exact evidence without rerunning source CI: call this workflow with \`run_id=${run_id}\` and \`run_attempt=${run_attempt}\` (or dispatch the consumer workflow with those inputs)."
+            echo "- State semantics, diagnostic codes, recovery and replay steps: \`docs/troubleshooting.md\`."
             echo "- Permissions used: read-only repository/actions/checks access; no checkout, no secrets, no Pages/OIDC deployment."
           } >> "$GITHUB_STEP_SUMMARY"

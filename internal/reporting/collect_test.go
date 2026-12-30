@@ -15,7 +15,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/peterjokumsen/ci-reporting/internal/artifact"
 	"github.com/peterjokumsen/ci-reporting/internal/ghapi"
@@ -1021,6 +1023,90 @@ func TestCollectFetchesOptionalSonarEvidence(t *testing.T) {
 					}
 				}
 			})
+		}
+	})
+}
+
+func TestCollectSonarRetriesOnlyTransientErrors(t *testing.T) {
+	retrySleep := func(context.Context, time.Duration) error { return nil }
+	config := &Config{Sonar: &SonarConfig{Provider: ProviderSonarCloud, Job: "quality", ProjectKey: "acme_widgets"}}
+
+	t.Run("transient failure retries then succeeds", func(t *testing.T) {
+		var mu sync.Mutex
+		attempts := map[string]int{}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			attempts[r.URL.Path]++
+			attempt := attempts[r.URL.Path]
+			mu.Unlock()
+			if r.URL.Path == "/api/qualitygates/project_status" && attempt == 1 {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			switch r.URL.Path {
+			case "/api/qualitygates/project_status":
+				io.WriteString(w, `{"projectStatus":{"status":"OK"}}`)
+			case "/api/project_analyses/search":
+				io.WriteString(w, `{"analyses":[]}`)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer server.Close()
+		fake := newFakeCollectGitHub(t)
+		delete(fake.run, "pull_requests")
+		fake.run["event"] = "push"
+		fake.run["head_branch"] = "main"
+		output := filepath.Join(t.TempDir(), "evidence")
+		var stdout strings.Builder
+		if _, err := Collect(context.Background(), CollectOptions{
+			Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
+			OutputDir: output, Config: config, Runner: fake.handle,
+			HTTPClient: server.Client(), SonarBaseURL: server.URL, Out: &stdout,
+			retrySleep: retrySleep,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if attempts["/api/qualitygates/project_status"] != 2 || attempts["/api/project_analyses/search"] != 1 {
+			t.Fatalf("attempts = %v", attempts)
+		}
+		if strings.Contains(stdout.String(), "warning:") {
+			t.Fatalf("successful retry should not warn: %s", stdout.String())
+		}
+		if _, err := os.Stat(filepath.Join(output, "sonar-gate.json")); err != nil {
+			t.Fatalf("sonar gate evidence missing: %v", err)
+		}
+	})
+
+	t.Run("auth failure is explicit and not retried", func(t *testing.T) {
+		attempts := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			attempts++
+			http.Error(w, "bad credentials", http.StatusUnauthorized)
+		}))
+		defer server.Close()
+		fake := newFakeCollectGitHub(t)
+		delete(fake.run, "pull_requests")
+		fake.run["event"] = "push"
+		fake.run["head_branch"] = "main"
+		output := filepath.Join(t.TempDir(), "evidence")
+		var stdout strings.Builder
+		if _, err := Collect(context.Background(), CollectOptions{
+			Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
+			OutputDir: output, Config: config, Runner: fake.handle,
+			HTTPClient: server.Client(), SonarBaseURL: server.URL, Out: &stdout,
+			retrySleep: retrySleep,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if attempts != 2 {
+			t.Fatalf("auth failure should be requested once per endpoint (2 endpoints), got %d", attempts)
+		}
+		if !strings.Contains(stdout.String(), "non-retryable authentication") {
+			t.Fatalf("expected explicit non-retryable auth diagnostic, got %s", stdout.String())
+		}
+		if _, err := os.Stat(filepath.Join(output, "sonar-gate.json")); !os.IsNotExist(err) {
+			t.Fatal("auth failure must not fabricate sonar evidence")
 		}
 	})
 }

@@ -1179,12 +1179,94 @@ func TestReusableReportWorkflowContracts(t *testing.T) {
 	}
 	for _, output := range []string{
 		"run_id", "run_attempt", "head_sha", "head_ref", "event", "conclusion", "pr_number", "kind",
-		"tooling_source", "ci_report_version", "report_state", "dashboard_status", "gate_status",
+		"tooling_source", "ci_report_version", "report_state", "evidence_completeness", "dashboard_status", "gate_status",
 		"visual_status", "baseline_status", "retention_status", "report_artifact_name", "report_artifact_id",
 		"report_artifact_url", "site_artifact_name", "site_artifact_id", "site_artifact_url",
 	} {
 		if !strings.Contains(docs, "`"+output+"`") {
 			t.Errorf("docs/workflows.md is missing reusable-report output %s", output)
 		}
+	}
+}
+
+func TestReusableReportSummaryIncludesStatesDiagnosticsAndReplayGuidance(t *testing.T) {
+	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
+	script := extractWorkflowStepScript(t, workflow, "Append report summary")
+	run := func(t *testing.T, withReport bool, reportState string) string {
+		t.Helper()
+		dir := t.TempDir()
+		summaryPath := filepath.Join(dir, "summary.md")
+		env := map[string]string{
+			"RUN_ID":                "500",
+			"RUN_ATTEMPT":           "2",
+			"RUN_URL":               "https://github.com/acme/widgets/actions/runs/500",
+			"EVENT":                 "push",
+			"CONCLUSION":            "failure",
+			"HEAD_SHA":              strings.Repeat("a", 40),
+			"HEAD_REF":              "main",
+			"KIND":                  "nightly",
+			"TOOLING_SOURCE":        "release",
+			"VERSION":               "v0.5.0",
+			"REPORT_STATE":          reportState,
+			"EVIDENCE_COMPLETENESS": "partial",
+			"DASHBOARD_STATUS":      "failure",
+			"GATE_STATUS":           "failure",
+			"VISUAL_STATUS":         "not-run",
+			"BASELINE_STATUS":       "not-applicable",
+			"RETENTION_STATUS":      "not-applicable",
+			"SNAPSHOT_STATUS":       "disabled",
+			"SNAPSHOT_REASON":       "discovery-disabled",
+			"REPORT_ARTIFACT_NAME":  "ci-report-report",
+			"REPORT_ARTIFACT_URL":   "https://github.com/acme/widgets/actions/artifacts/1",
+			"SITE_ARTIFACT_NAME":    "ci-report-site",
+			"SITE_ARTIFACT_URL":     "https://github.com/acme/widgets/actions/artifacts/2",
+			"GITHUB_STEP_SUMMARY":   summaryPath,
+		}
+		if withReport {
+			reportDir := filepath.Join(dir, "dist", "report")
+			if err := os.MkdirAll(reportDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeJSONFixture(t, filepath.Join(reportDir, "dashboard.json"), map[string]any{
+				"reportingStatus": "partial",
+				"diagnostics": []any{
+					map[string]any{"severity": "warning", "code": "missing-web-coverage", "message": "Web coverage artifact expired; use exact-attempt replay."},
+					map[string]any{"severity": "info", "code": "info-only", "message": "not printed"},
+				},
+			})
+		} else {
+			env["REPORT_ARTIFACT_URL"] = ""
+		}
+		if _, output, err := runWorkflowStep(t, script, dir, env); err != nil {
+			t.Fatalf("summary step failed: %v\n%s", err, output)
+		}
+		data, err := os.ReadFile(summaryPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+
+	content := run(t, true, "built")
+	for _, want := range []string{
+		"Report generation: `built`; evidence completeness `partial`",
+		"Attention diagnostics:",
+		"missing-web-coverage",
+		"Web coverage artifact expired; use exact-attempt replay.",
+		"Replay exact evidence without rerunning source CI",
+		"run_id=500",
+		"run_attempt=2",
+		"docs/troubleshooting.md",
+	} {
+		if !strings.Contains(content, want) {
+			t.Errorf("summary missing %q:\n%s", want, content)
+		}
+	}
+	if strings.Contains(content, "info-only") {
+		t.Errorf("info diagnostics should not appear in attention list:\n%s", content)
+	}
+	failed := run(t, false, "not-run")
+	if !strings.Contains(failed, "Report generation did not complete") || !strings.Contains(failed, "replay the exact source run/attempt") {
+		t.Fatalf("failed summary missing actionable guidance:\n%s", failed)
 	}
 }

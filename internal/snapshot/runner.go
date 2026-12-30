@@ -6,9 +6,15 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+
+	"github.com/peterjokumsen/ci-reporting/internal/ghapi"
 )
 
 func ghRunner(ctx context.Context, args ...string) ([]byte, error) {
+	return ghapi.DefaultRetryCall(ctx, ghRunnerOnce, args...)
+}
+
+func ghRunnerOnce(ctx context.Context, args ...string) ([]byte, error) {
 	executable, err := exec.LookPath("gh")
 	if err != nil {
 		return nil, err

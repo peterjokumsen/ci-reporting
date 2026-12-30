@@ -2091,3 +2091,127 @@ test('distinguishes not-compared screenshots from unchanged and new through comp
   expect(errors).toEqual([]);
   await context.close();
 });
+
+test('renders truthful partial reports with diagnostics for recoverable evidence failures', async () => {
+  const root = join(tempRoot, 'partial-evidence');
+  const evidenceDir = join(root, 'evidence');
+  const reportDir = join(root, 'report');
+  const site = join(root, 'site');
+  const configPath = join(root, 'config.json');
+  const runUrl = 'https://github.com/acme/widgets/actions/runs/800';
+  mkdirSync(evidenceDir, { recursive: true });
+  writeFileSync(
+    join(evidenceDir, 'run.json'),
+    JSON.stringify({
+      id: 800,
+      run_attempt: 2,
+      html_url: runUrl,
+      event: 'push',
+      name: 'ci',
+      status: 'completed',
+      conclusion: 'failure',
+      head_sha: 'f'.repeat(40),
+      head_branch: 'main',
+      run_started_at: '2026-12-28T10:00:00Z',
+      updated_at: '2026-12-28T10:03:00Z',
+    }),
+  );
+  writeFileSync(
+    join(evidenceDir, 'jobs.json'),
+    JSON.stringify({
+      jobs: [
+        {
+          id: 1,
+          name: 'build',
+          status: 'completed',
+          conclusion: 'failure',
+          started_at: '2026-12-28T10:00:00Z',
+          completed_at: '2026-12-28T10:01:00Z',
+        },
+        {
+          id: 2,
+          name: 'web',
+          status: 'completed',
+          conclusion: 'success',
+          started_at: '2026-12-28T10:00:00Z',
+          completed_at: '2026-12-28T10:01:30Z',
+        },
+        { id: 3, name: 'e2e', status: 'completed', conclusion: 'skipped' },
+      ],
+    }),
+  );
+  writeFileSync(join(evidenceDir, 'web-test.json'), '{not-json');
+  writeFileSync(join(evidenceDir, 'lcov.info'), '{"not":"lcov"}\n');
+  writeFileSync(
+    configPath,
+    JSON.stringify({
+      tests: [
+        {
+          id: 'web-tests',
+          label: 'Web tests',
+          platform: 'node',
+          job: 'web',
+          adapter: 'vitest-json',
+          path: 'web-test.json',
+        },
+      ],
+      coverage: [
+        { id: 'web', label: 'Web coverage', job: 'web', adapter: 'lcov', path: 'lcov.info' },
+      ],
+      visual: { job: 'e2e', artifactName: 'screenshots', workflows: ['ci.yml'] },
+    }),
+  );
+  run('go', [
+    'run', './cmd/ci-report', 'build',
+    '--current', join(root, 'missing-current'),
+    '--app-dir', join(repoRoot, 'web', 'dist', 'browser'),
+    '--output', reportDir,
+  ]);
+  run('go', [
+    'run', './cmd/ci-report', 'dashboard',
+    '--evidence', evidenceDir,
+    '--manifest', join(reportDir, 'manifest.json'),
+    '--config', configPath,
+    '--output', join(reportDir, 'dashboard.json'),
+    '--repository', 'acme/widgets',
+    '--generated-at', '2026-12-28T10:04:00Z',
+  ]);
+  run('go', [
+    'run', './cmd/ci-report', 'assemble',
+    '--report', reportDir,
+    '--output', site,
+    '--kind', 'pr',
+    '--pr-number', '49',
+    '--run-url', runUrl,
+    '--updated-at', '2026-12-28T10:04:00Z',
+  ]);
+  cpSync(site, join(siteDir, 'partial-report'), { recursive: true });
+
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const local = await context.newPage();
+  const errors: string[] = [];
+  local.on('pageerror', (error) => errors.push(error.message));
+  await local.goto(`${baseUrl}/partial-report/pr/49/`);
+  await local.waitForSelector('#dashboard-overview-title');
+  await expect(local.locator('#dashboard-overview-title')).toContainText('failure');
+  await expect(local.locator('[data-testid="summary-reporting"]')).toContainText('partial');
+  await expect(local.locator('[data-testid="summary-gate"]')).toContainText('failure');
+  await expect(local.locator('body')).toContainText('attempt 2');
+  await expect(local.locator('body')).toContainText('Reporting attention');
+  await expect(local.locator('body')).toContainText('invalid-web-tests-test-results');
+  await expect(local.locator('body')).toContainText('invalid-web-coverage');
+  await expect(local.locator('body')).toContainText('visual-baseline-awaiting');
+  await expect(local.locator('body')).toContainText('visual-capture-unknown');
+  await expect(local.locator('body')).toContainText('visual-comparison-unknown');
+  await local.locator('[data-testid="nav-quality"]').click();
+  await local.waitForSelector('#dashboard-quality-title');
+  const quality = local.locator('body');
+  await expect(quality).toContainText('Web tests');
+  await expect(quality).toContainText('unavailable');
+  await expect(quality).toContainText('Totals unavailable for this group');
+  await local.locator('[data-testid="nav-screenshots"]').click();
+  await local.waitForSelector('.state-message');
+  await expect(local.locator('.state-message')).toContainText('No screenshots in this report');
+  expect(errors).toEqual([]);
+  await context.close();
+});

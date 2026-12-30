@@ -587,6 +587,10 @@
         "site_artifact_url": {
           "description": "Uploaded site artifact URL.",
           "value": "${{ jobs.report.outputs.site_artifact_url }}"
+        },
+        "evidence_completeness": {
+          "description": "Evidence completeness from the generated dashboard (complete, partial, incomplete, or unknown when no report was built).",
+          "value": "${{ jobs.report.outputs.evidence_completeness }}"
         }
       },
       "jobs": {

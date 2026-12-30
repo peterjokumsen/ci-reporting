@@ -112,8 +112,6 @@ func (builder *dashboardBuilder) build(repository string, generatedAt time.Time)
 	timings := builder.buildTimings()
 	links := builder.buildLinks(sonar)
 	producers := builder.buildProducers(checks)
-	status := normalizedRunStatus(run)
-	reportingStatus := builder.reportingStatus(status)
 	if builder.lane != "" {
 		builder.addDiagnostic("info", "reporting-lane", laneMessage(builder.lane, builder.release), nil, nil)
 	}
@@ -122,6 +120,14 @@ func (builder *dashboardBuilder) build(repository string, generatedAt time.Time)
 	}
 	if builder.evidence.HasContext && builder.evidence.Context.Fork {
 		builder.addDiagnostic("info", "fork-pull-request", "This report describes a pull request from a fork repository; source evidence remains untrusted data.", nil, stringPtr(run.URL))
+	}
+	state := ResolveReportState(run, builder.problems)
+	status := state.SourceStatus
+	reportingStatus := state.EvidenceCompleteness
+	if builder.missing {
+		if reportingStatus == EvidenceCompletenessComplete {
+			reportingStatus = EvidenceCompletenessPartial
+		}
 	}
 	return DashboardReport{
 		SchemaVersion:   DashboardSchemaVersion,
@@ -175,17 +181,6 @@ func (builder *dashboardBuilder) addDiagnostic(severity, code, message string, c
 	if severity == "error" || severity == "warning" {
 		builder.missing = true
 	}
-}
-
-func (builder *dashboardBuilder) reportingStatus(status string) string {
-	switch status {
-	case "cancelled", "skipped":
-		return "incomplete"
-	}
-	if builder.missing {
-		return "partial"
-	}
-	return "complete"
 }
 
 func normalizedRunStatus(run Run) string {

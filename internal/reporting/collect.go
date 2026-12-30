@@ -38,8 +38,13 @@ var (
 // APIRunner executes gh with provided arguments and returns stdout.
 type APIRunner func(ctx context.Context, args ...string) ([]byte, error)
 
-// GhAPIRunner executes the GitHub CLI and redacts token-like output.
+// GhAPIRunner executes the GitHub CLI with bounded read-only retries and
+// redacts token-like output.
 func GhAPIRunner(ctx context.Context, args ...string) ([]byte, error) {
+	return ghapi.DefaultRetryCall(ctx, ghAPIRunnerOnce, args...)
+}
+
+func ghAPIRunnerOnce(ctx context.Context, args ...string) ([]byte, error) {
 	executable, err := exec.LookPath("gh")
 	if err != nil {
 		return nil, err
@@ -87,6 +92,7 @@ type CollectOptions struct {
 	HTTPClient   *http.Client
 	SonarBaseURL string
 	Out          io.Writer
+	retrySleep   func(context.Context, time.Duration) error
 }
 
 // ArtifactStatus records how one configured artifact mapping was resolved.
@@ -839,27 +845,49 @@ func sonarQuery(values url.Values, runContext Context) url.Values {
 }
 
 func fetchSonarDocument(ctx context.Context, opts CollectOptions, documentURL string) ([]byte, bool) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, documentURL, nil)
-	if err != nil {
-		return nil, false
-	}
-	response, err := opts.HTTPClient.Do(request)
+	var body []byte
+	_, err := ghapi.RetryCall(ctx, func(ctx context.Context, _ ...string) ([]byte, error) {
+		fetched, fetchErr := fetchSonarDocumentOnce(ctx, opts, documentURL)
+		if fetchErr != nil {
+			return nil, fetchErr
+		}
+		body = fetched
+		return fetched, nil
+	}, ghapi.RetryOptions{
+		MaxAttempts: ghapi.DefaultMaxAttempts,
+		BaseDelay:   50 * time.Millisecond,
+		MaxDelay:    500 * time.Millisecond,
+		Sleep:       opts.retrySleep,
+	}, "request", documentURL)
 	if err != nil {
 		warnCollect(opts.Out, "SonarCloud evidence unavailable: "+redactSecrets(err.Error()))
 		return nil, false
 	}
+	return body, true
+}
+
+func fetchSonarDocumentOnce(ctx context.Context, opts CollectOptions, documentURL string) ([]byte, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, documentURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build request: %w", err)
+	}
+	response, err := opts.HTTPClient.Do(request)
+	if err != nil {
+		return nil, err
+	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		warnCollect(opts.Out, fmt.Sprintf("SonarCloud evidence unavailable for %s (HTTP %d)", request.URL.Path, response.StatusCode))
-		return nil, false
+		return nil, fmt.Errorf("HTTP %d for %s", response.StatusCode, request.URL.Path)
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, 2*1024*1024))
-	if err != nil || !json.Valid(body) {
-		warnCollect(opts.Out, "SonarCloud evidence response was not valid JSON")
-		return nil, false
+	if err != nil {
+		return nil, fmt.Errorf("read response: %w", err)
+	}
+	if !json.Valid(body) {
+		return nil, errors.New("response was not valid JSON")
 	}
 	body = bytes.TrimSpace(body)
-	return append(body, '\n'), true
+	return append(body, '\n'), nil
 }
 
 func warnCollect(out io.Writer, message string) {
