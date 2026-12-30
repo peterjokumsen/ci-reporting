@@ -24,6 +24,7 @@ type VisualOptions struct {
 	CaptureJob            string
 	CaptureResult         string
 	CompareResult         string
+	Scope                 string
 	MetadataOutputPath    string
 	EvidenceOutputPath    string
 }
@@ -34,6 +35,13 @@ type VisualOptions struct {
 func GenerateVisualMetadata(opts VisualOptions) (VisualEvidence, screenshotreport.ReportMetadata, error) {
 	var evidence VisualEvidence
 	var metadata screenshotreport.ReportMetadata
+	scope := strings.TrimSpace(strings.ToLower(opts.Scope))
+	if scope == "" {
+		scope = "full"
+	}
+	if scope != "full" && scope != "affected" {
+		return evidence, metadata, fmt.Errorf("visual scope must be full or affected (received: %q)", opts.Scope)
+	}
 	context, err := loadOptionalContext(opts.ContextPath)
 	if err != nil {
 		return evidence, metadata, err
@@ -52,8 +60,12 @@ func GenerateVisualMetadata(opts VisualOptions) (VisualEvidence, screenshotrepor
 	}
 	actualKeys, actualByApp := inspectScreenshotKeys(opts.ScreenshotsDir)
 	actualCount := len(actualKeys)
-	missing := missingExpectedScenarios(expected, actualKeys)
-	captureStatus, captureComplete, captureDetail := resolveCapture(captureResult, captureReason, expectedAvailable, len(expected), actualCount, missing)
+	missing := missingExpectedScenariosForScope(expected, actualKeys, actualByApp, scope)
+	expectedCount := len(expected)
+	if scope == "affected" {
+		expectedCount = countExpectedScenariosForApps(expected, actualByApp)
+	}
+	captureStatus, captureComplete, captureDetail := resolveCapture(captureResult, captureReason, expectedAvailable, expectedCount, actualCount, missing)
 	comparisonStatus, comparisonComplete, comparisonComparable, comparisonReason := resolveComparison(
 		baseline.Status, baselineReason, opts.CompareResult,
 	)
@@ -65,12 +77,12 @@ func GenerateVisualMetadata(opts VisualOptions) (VisualEvidence, screenshotrepor
 	baselineManifest := convertBaselineSelection(baseline, baselineLabel, baselineReason)
 	projects, evidenceProjects := deriveProjectVisuals(projectVisualInput{
 		context: context, baseline: baseline, baselineManifest: baselineManifest,
-		captureStatus: captureStatus, captureDetail: captureDetail,
+		scope: scope, captureStatus: captureStatus, captureDetail: captureDetail,
 		expected: expected, expectedAvailable: expectedAvailable, actualByApp: actualByApp,
 	})
 	evidence = VisualEvidence{
 		Status: overallStatus,
-		Scope:  "full",
+		Scope:  scope,
 		Reason: overallReason,
 		Baseline: VisualBaseline{
 			Status:     mapBaselineStatus(baseline.Status),
@@ -81,7 +93,7 @@ func GenerateVisualMetadata(opts VisualOptions) (VisualEvidence, screenshotrepor
 		},
 		Capture: VisualCapture{
 			Status:   captureStatus,
-			Scope:    "full",
+			Scope:    scope,
 			Complete: captureComplete,
 		},
 		Comparison: VisualComparison{
@@ -94,8 +106,8 @@ func GenerateVisualMetadata(opts VisualOptions) (VisualEvidence, screenshotrepor
 	}
 	metadata = screenshotreport.ReportMetadata{
 		Baseline:   baselineManifest,
-		Current:    convertCurrentContext(context, captureStatus),
-		Capture:    &screenshotreport.CaptureInfo{Status: captureStatus, Scope: "full", Complete: captureComplete},
+		Current:    convertCurrentContext(context, captureStatus, scope),
+		Capture:    &screenshotreport.CaptureInfo{Status: captureStatus, Scope: scope, Complete: captureComplete},
 		Comparison: &screenshotreport.ComparisonInfo{Status: comparisonStatus, Complete: comparisonComplete},
 		Projects:   projects,
 	}
@@ -217,11 +229,6 @@ func resolveCaptureResult(opts VisualOptions, context Context) (string, string, 
 	return "unknown", captureJob + " job record missing", nil
 }
 
-func inspectScreenshots(dir string, expected []screenshotreport.ExpectedScenario) (int, []string) {
-	actual, _ := inspectScreenshotKeys(dir)
-	return len(actual), missingExpectedScenarios(expected, actual)
-}
-
 func inspectScreenshotKeys(dir string) (map[string]bool, map[string]map[string]bool) {
 	actual := map[string]bool{}
 	byApp := map[string]map[string]bool{}
@@ -252,10 +259,18 @@ func inspectScreenshotKeys(dir string) (map[string]bool, map[string]map[string]b
 	return actual, byApp
 }
 
-func missingExpectedScenarios(expected []screenshotreport.ExpectedScenario, actual map[string]bool) []string {
+func missingExpectedScenariosForScope(
+	expected []screenshotreport.ExpectedScenario,
+	actual map[string]bool,
+	actualByApp map[string]map[string]bool,
+	scope string,
+) []string {
 	missing := []string{}
 	for _, scenario := range expected {
 		if !expectedScenarioRequiresCapture(scenario) {
+			continue
+		}
+		if scope == "affected" && len(actualByApp[scenario.App]) == 0 {
 			continue
 		}
 		key := scenario.App + "/" + scenario.Device + "/" + scenario.State
@@ -264,6 +279,22 @@ func missingExpectedScenarios(expected []screenshotreport.ExpectedScenario, actu
 		}
 	}
 	return missing
+}
+
+func countExpectedScenariosForApps(
+	expected []screenshotreport.ExpectedScenario,
+	apps map[string]map[string]bool,
+) int {
+	count := 0
+	for _, scenario := range expected {
+		if !expectedScenarioRequiresCapture(scenario) {
+			continue
+		}
+		if len(apps[scenario.App]) > 0 {
+			count++
+		}
+	}
+	return count
 }
 
 func expectedScenarioRequiresCapture(scenario screenshotreport.ExpectedScenario) bool {
@@ -371,6 +402,7 @@ type projectVisualInput struct {
 	context           Context
 	baseline          screenshotreport.BaselineSelection
 	baselineManifest  *screenshotreport.Baseline
+	scope             string
 	captureStatus     string
 	captureDetail     *string
 	expected          []screenshotreport.ExpectedScenario
@@ -379,18 +411,48 @@ type projectVisualInput struct {
 }
 
 func deriveProjectVisuals(input projectVisualInput) ([]screenshotreport.ProjectVisual, []VisualProject) {
-	expectedByApp := map[string]map[string]bool{}
-	for _, scenario := range input.expected {
+	expectedByApp := expectedScenariosByApp(input.expected)
+	ordered := orderedProjectApps(expectedByApp, input.actualByApp)
+	projects := make([]screenshotreport.ProjectVisual, 0, len(ordered))
+	evidenceProjects := make([]VisualProject, 0, len(ordered))
+	for _, app := range ordered {
+		actual := input.actualByApp[app]
+		if input.scope == "affected" && len(actual) == 0 {
+			continue
+		}
+		expectedKeys := expectedByApp[app]
+		status, complete, reason := projectCaptureOutcome(
+			app, input.captureStatus, input.captureDetail, input.expectedAvailable, len(expectedKeys), actual, expectedKeys,
+		)
+		if status == "" {
+			continue
+		}
+		project, visualProject := buildProjectVisuals(input, app, status, complete, reason, len(actual) > 0)
+		projects = append(projects, project)
+		evidenceProjects = append(evidenceProjects, visualProject)
+	}
+	return projects, evidenceProjects
+}
+
+func expectedScenariosByApp(expected []screenshotreport.ExpectedScenario) map[string]map[string]bool {
+	byApp := map[string]map[string]bool{}
+	for _, scenario := range expected {
 		if !expectedScenarioRequiresCapture(scenario) {
 			continue
 		}
-		if expectedByApp[scenario.App] == nil {
-			expectedByApp[scenario.App] = map[string]bool{}
+		if byApp[scenario.App] == nil {
+			byApp[scenario.App] = map[string]bool{}
 		}
-		expectedByApp[scenario.App][scenario.App+"/"+scenario.Device+"/"+scenario.State] = true
+		byApp[scenario.App][scenario.App+"/"+scenario.Device+"/"+scenario.State] = true
 	}
+	return byApp
+}
+
+func orderedProjectApps(
+	expectedByApp, actualByApp map[string]map[string]bool,
+) []string {
 	apps := map[string]bool{}
-	for app := range input.actualByApp {
+	for app := range actualByApp {
 		apps[app] = true
 	}
 	for app := range expectedByApp {
@@ -401,60 +463,42 @@ func deriveProjectVisuals(input projectVisualInput) ([]screenshotreport.ProjectV
 		ordered = append(ordered, app)
 	}
 	sort.Strings(ordered)
-	projects := make([]screenshotreport.ProjectVisual, 0, len(ordered))
-	evidenceProjects := make([]VisualProject, 0, len(ordered))
-	for _, app := range ordered {
-		actual := input.actualByApp[app]
-		expectedKeys := expectedByApp[app]
-		status, complete, reason := projectCaptureOutcome(
-			app, input.captureStatus, input.captureDetail, input.expectedAvailable, len(expectedKeys), actual, expectedKeys,
-		)
-		if status == "" {
-			continue
-		}
-		currentRun := convertCurrentContext(input.context, status)
-		project := screenshotreport.ProjectVisual{
-			App: app,
-			Capture: screenshotreport.ProjectCaptureInfo{
-				Status:   status,
-				Scope:    "full",
-				Complete: complete,
-				Reason:   reason,
-				Run:      currentRun,
-			},
-		}
-		project.Baseline = projectBaselineFromSelection(app, input.baseline, input.baselineManifest)
-		if len(actual) > 0 {
-			project.Evidence = &screenshotreport.ProjectEvidence{
-				Run:       currentRun,
-				Retained:  false,
-				Refreshed: "captured",
-			}
-		}
-		projects = append(projects, project)
+	return ordered
+}
 
-		visualProject := VisualProject{
-			App: app,
-			Capture: VisualProjectCapture{
-				App:        app,
-				Status:     status,
-				Scope:      "full",
-				Complete:   complete,
-				Reason:     stringPointerOrNil(reason),
-				Provenance: convertBaselineRun(currentRun),
-			},
-			Baseline: convertManifestBaseline(project.Baseline),
-		}
-		if project.Evidence != nil {
-			visualProject.Evidence = &VisualProjectEvidence{
-				Retained:   false,
-				Refreshed:  stringPointerOrNil("captured"),
-				Provenance: convertBaselineRun(project.Evidence.Run),
-			}
-		}
-		evidenceProjects = append(evidenceProjects, visualProject)
+func buildProjectVisuals(
+	input projectVisualInput,
+	app, status string,
+	complete *bool,
+	reason string,
+	hasCurrent bool,
+) (screenshotreport.ProjectVisual, VisualProject) {
+	currentRun := convertCurrentContext(input.context, status, input.scope)
+	project := screenshotreport.ProjectVisual{
+		App: app,
+		Capture: screenshotreport.ProjectCaptureInfo{
+			Status: status, Scope: input.scope, Complete: complete, Reason: reason, Run: currentRun,
+		},
 	}
-	return projects, evidenceProjects
+	project.Baseline = projectBaselineFromSelection(app, input.baseline, input.baselineManifest)
+	if hasCurrent {
+		project.Evidence = &screenshotreport.ProjectEvidence{Run: currentRun, Retained: false, Refreshed: "captured"}
+	}
+	visualProject := VisualProject{
+		App: app,
+		Capture: VisualProjectCapture{
+			App: app, Status: status, Scope: input.scope, Complete: complete,
+			Reason: stringPointerOrNil(reason), Provenance: convertBaselineRun(currentRun),
+		},
+		Baseline: convertManifestBaseline(project.Baseline),
+	}
+	if project.Evidence != nil {
+		visualProject.Evidence = &VisualProjectEvidence{
+			Retained: false, Refreshed: stringPointerOrNil("captured"),
+			Provenance: convertBaselineRun(project.Evidence.Run),
+		}
+	}
+	return project, visualProject
 }
 
 func projectCaptureOutcome(
@@ -664,9 +708,12 @@ func parseRunIDValue(value any) (int64, bool) {
 	return 0, false
 }
 
-func convertCurrentContext(context Context, captureStatus string) *screenshotreport.RunProvenance {
+func convertCurrentContext(context Context, captureStatus, scope string) *screenshotreport.RunProvenance {
 	if context.RunID <= 0 && context.HeadSHA == "" && context.RunURL == "" {
 		return nil
+	}
+	if scope == "" {
+		scope = "full"
 	}
 	status := "unknown"
 	switch captureStatus {
@@ -685,7 +732,7 @@ func convertCurrentContext(context Context, captureStatus string) *screenshotrep
 		Commit:  context.HeadSHA,
 		Branch:  context.Ref,
 		Status:  status,
-		Scope:   "full",
+		Scope:   scope,
 	}
 	if context.RunID > 0 {
 		provenance.RunID = context.RunID

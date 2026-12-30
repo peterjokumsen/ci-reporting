@@ -104,7 +104,7 @@ config artifact must contain exactly one regular non-symlink JSON object file
 | `tests` | Test adapters `go-test-json`, `vitest-json`, `playwright-json` with `id`, `label`, `platform`, `producer?`, `job`, `path`, `adapter` and optional `diagnosticKey`. |
 | `coverage` | Coverage adapters `go-coverprofile`, `lcov` with `id`, `label`, `job`, `path`, `adapter`, optional `source`, `reportName` and `diagnosticKey`. |
 | `sonar` | `{provider: "sonarcloud", job, projectKey}` quality evidence configuration (`job` defaults to `sonar`). |
-| `visual` | Visual settings `{job, artifactName, workflows, screenshotsPath?, expectedCoveragePath?, branch?, maxRuns?}`. `artifactName` and non-empty `workflows` are required; baseline selection uses only trusted successfully completed runs on `trusted_branch` (repository-scoped queries work without a checkout), validates attempt metadata and revalidates it after bounded paginated name-filtered artifact enumeration, records run ID, commit SHA and attempt, and downloads the exact attempt artifact by ID after attribution from half-open attempt metadata windows. Current screenshots scope compatible baseline selection per project so mixed/alternating affected projects use exact per-project baseline provenance. Reusable workflows pass the verified source run ID/creation timestamp to baseline selection, pass configured expected coverage to both baseline selection and comparison, and derive comparison `--baseline-projects` only from validated compatible project selections so mixed baseline availability does not fabricate new/removed classifications and incomplete captures suppress false removals. Concurrent reruns, partial-rerun artifacts from another attempt, ambiguous boundaries/duplicates and oversized/truncated/corrupt/non-regular PNGs are incompatible or rejected safely with accurate reason/label metadata; `visual.branch` must be omitted or match it. Missing/expired/incompatible/failed states are recorded honestly. Capability detection probes the installed CLI help for each new flag: supporting CLIs always receive the safeguards, while older published CLIs receive an explicit legacy-compatible invocation with warnings instead of silently dropping supported checks. |
+| `visual` | Visual settings `{job, artifactName, workflows, screenshotsPath?, expectedCoveragePath?, branch?, scope?, maxRuns?}` (`scope` defaults to `full`; set `affected` for affected-only capture). `artifactName` and non-empty `workflows` are required; baseline selection uses only trusted successfully completed runs on `trusted_branch` (repository-scoped queries work without a checkout), validates attempt metadata and revalidates it after bounded paginated name-filtered artifact enumeration, records run ID, commit SHA and attempt, and downloads the exact attempt artifact by ID after attribution from half-open attempt metadata windows. Current screenshots scope compatible baseline selection per project so mixed/alternating affected projects use exact per-project baseline provenance. Reusable workflows pass the verified source run ID/creation timestamp to baseline selection, pass configured expected coverage to both baseline selection and comparison, and derive comparison `--baseline-projects` only from validated compatible project selections so mixed baseline availability does not fabricate new/removed classifications and incomplete captures suppress false removals. Concurrent reruns, partial-rerun artifacts from another attempt, ambiguous boundaries/duplicates and oversized/truncated/corrupt/non-regular PNGs are incompatible or rejected safely with accurate reason/label metadata; `visual.branch` must be omitted or match it. Missing/expired/incompatible/failed states are recorded honestly. Capability detection probes the installed CLI help for each new flag: supporting CLIs always receive the safeguards, while older published CLIs receive an explicit legacy-compatible invocation with warnings instead of silently dropping supported checks. |
 | `links` | Additional `{label, url, kind}` dashboard links; HTTP(S) URLs and supported kinds (`run`, `job`, `artifact`, `cloud`, `report`, `docs`, `check`, `pages`). |
 | `producer` | Producer `id`/`label` override. |
 | `extension` | Non-reserved top-level custom dashboard fields merged after generation; replacing contract fields fails. |
@@ -296,3 +296,80 @@ The action validates `cli-version`, verifies `ci-report version`, then calls
   serialize snapshot restoration/publication with a concurrency group.
 - See [`examples/consumer-repo`](../examples/consumer-repo/README.md) for runnable
   configurations.
+
+### Trusted snapshot retention, recovery and cost bounds
+
+Manifest and dashboard contracts remain `schemaVersion: 1`; per-project
+`projects`/`retention` metadata is optional and backward compatible. Existing
+snapshots without `visual-state.json` are migrated on the next retained nightly
+assembly after validating their manifest, assets, checksums and provenance.
+
+Consumer retention pattern (pin an exact published release tag that contains
+per-project retention; never use a branch or floating latest):
+
+```yaml
+jobs:
+  report:
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    # Serialize restoration/publication for the same trusted snapshot target.
+    concurrency:
+      group: ci-report-${{ github.repository }}-nightly
+      cancel-in-progress: false
+    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@<exact-release-tag>
+    with:
+      existing_site_artifact_name: ci-report-site
+      discover_existing_site: 'true'
+      retain_visual_evidence: 'true'
+      max_retained_projects: '50'
+      max_retained_age_days: '30'
+```
+
+Recovery and rollback:
+
+- A delayed older run/attempt is rejected for replacement of a newer nightly
+  report; the newer dashboard/evidence remains published.
+- Expired snapshot discovery surfaces `snapshot_unavailable_reason:
+  expired-snapshot` through `retention.status=unavailable`; no unverified
+  snapshot is restored. Re-run the report from the desired trusted source run
+  with an explicit `existing_site_run_id` containing a valid snapshot artifact
+  (within its retention window) to rebuild retained evidence.
+- Corrupt state/assets/provenance fail closed for retained evidence and surface
+  `retention.reason=invalid-snapshot-state`; untrusted historical evidence is
+  discarded while valid current evidence and the latest dashboard still publish
+  and are persisted into a fresh state (so the next skipped capture retains that
+  fresh evidence). Restore a known-good prior snapshot via explicit
+  `existing_site_run_id`/`existing-artifact-dir` and rebuild.
+- Per-project current capture status is preserved distinctly: `partial` with
+  `affected-project-not-captured` for an affected project missing from a
+  successful capture, `not-affected` for projects known outside the affected
+  scope, and distinct `not-run`, `failed`, `partial`, `unknown` states; missing
+  capture evidence never silently resets retained evidence or fabricates a
+  current capture.
+- Explicitly retire a project with `retire_visual_projects` (or repeatable
+  `--retire-project`). Retirement is recorded; an older snapshot cannot
+  resurrect it, while a genuinely newer validated capture can reactivate it.
+- Roll back content by reassembling from an earlier trusted snapshot artifact
+  and the desired report artifact in a consumer-owned job; state/history inside
+  prior snapshot artifacts is immutable. Do not overwrite a newer snapshot with
+  an older run unless intentionally restoring/rolling back outside normal
+  publication ordering.
+- `retention.expiredProjects` and `retention.prunedProjects` distinguish age
+  expiry from `max_retained_projects` eviction; retired project IDs remain in
+  `retention.retiredProjects`.
+
+Bounded cost model (R0 — no additional paid services, secrets, jobs or source
+CI reruns):
+
+| Area | Bound / measured behavior |
+|---|---|
+| Trusted snapshot discovery | Bounded to 5 pages × 50 workflow runs (250 runs) and bounded 10-page artifact/job pagination. Stops at the first trusted matching snapshot; each candidate checks run/attempt metadata, exact artifact run/attempt/commit binding and the verified `report` publication-job window, then restore revalidates the exact artifact ID once immediately before download. Explicit references use the same validated path. Complete enumeration is required; failures/ambiguity/provenance drift fail closed. |
+| Baseline selection | Existing default `maxRuns=30` per workflow; one attempt validation + bounded artifact pagination per candidate; each selected historical artifact is downloaded once (≤256 MiB) and only applicable project files are copied into the baseline directory. |
+| Retained visual state | One latest valid snapshot per project; default max 50 projects / 30 days (configurable 1–1000 / 1–3650). `visual-state.json` metadata is bounded to 16 MiB; retained current/previous/diff assets are copied once into the assembled report and unreferenced image assets are removed. No unbounded project history is stored. |
+| API/runtime | Existing single read-only report job with existing 20-minute timeout; retention adds bounded snapshot/attempt/job verification reads plus filesystem validation/copy/checksum work only. No extra workflow jobs or source CI reruns; snapshot artifacts retain existing bounded `artifact_retention_days` (default 14 days), and downloads target the verified exact artifact ID. |
+| Storage | No duplicate per-project history; assembled nightly report contains the current report plus retained project assets needed for the latest snapshot. PR reports never store trusted snapshot state. |
+
+All validation runs offline or against existing GitHub Actions APIs using the
+existing read-only token; no additional paid service is introduced.

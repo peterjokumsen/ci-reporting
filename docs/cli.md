@@ -275,6 +275,7 @@ metadata (`--metadata`) and dashboard visual evidence.
 | `--capture-job` | `e2e` | Job name used to infer capture status. |
 | `--capture-result` | `""` | Capture command result (for example success/failure/skipped/cancelled). |
 | `--compare-result` | `""` | Visual comparison command result (success/failure/skipped). |
+| `--scope` | `full` | Visual capture scope: `full` or `affected`. Affected scope treats explicitly expected projects absent from the current capture as not affected while detecting incomplete scenarios within captured projects. |
 | `--metadata-output` | `""` | Report provenance metadata JSON output path. |
 | `--evidence-output` | `""` | Dashboard visual evidence JSON output path. |
 

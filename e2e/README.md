@@ -21,3 +21,10 @@ Playwright end-to-end validation for the real publication pipeline:
 6. Build and render a minimal generic dashboard from arbitrary run/job
    evidence (no optional test/coverage/Sonar/screenshot integrations) using
    `ci-report build`, `ci-report dashboard` and `ci-report assemble`.
+7. Exercise the real per-project retention sequence: run A captures alpha, run
+   B captures beta while retaining alpha, run C skips capture entirely while
+   retaining both, and run D recaptures alpha with its compatible baseline while
+   retaining beta. Browser assertions verify the latest dashboard remains C/D,
+   retained vs current labels and original run/attempt/SHA/baseline provenance,
+   intact current/previous/diff assets and working side-by-side/overlay/pixel
+   diff/comparison modes without broken images.

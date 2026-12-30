@@ -22,7 +22,7 @@ flowchart LR
 | Generic evidence and dashboard | `reusable-report.yml` / `ci-report collect` + `dashboard` generate `dashboard.json` automatically | Nothing in basic mode; optional evidence/config for progressive mode; advanced custom prebuilt reports may supply their own `dashboard.json` |
 | Screenshots and visual reporting | Baseline selection, comparison, manifest/report and responsive gallery/comparison rendering | Optionally captures screenshots and supplies expected coverage/config |
 | Angular viewer | Renders repository identity, URL-backed section navigation, overview summary/coverage meters, capability-aware sections, readable metadata disclosures, responsive gallery/comparison layouts and shared themes | Supplies optional dashboard/visual data (and screenshots when enabled); no viewer code required |
-| Publication assembly | Builds report sites, updates `nightly/` or `pr/<number>/`, prunes PRs, generates responsive root index cards with repository/candidate metadata and theme | Nothing in basic mode; advanced callers provide a prebuilt report artifact |
+| Publication assembly | Builds report sites, updates `nightly/` or `pr/<number>/`, prunes PRs, retains validated per-project visual evidence from trusted nightly snapshots with exact provenance/bounds/retirement, generates responsive root index cards with repository/candidate metadata and theme | Nothing in basic mode; advanced callers provide a prebuilt report artifact; opt-in nightly retention requires a serialized snapshot restoration group |
 | Hosting and deployment | Never deploys or requests Pages/OIDC credentials | Owns hosting, permissions, environments and credentials in a separate job |
 | Releases | Publishes versioned CLI/viewer archives, checksums and compatibility metadata | Pins one exact matching release tag; reusable workflows verify assets |
 
@@ -55,8 +55,10 @@ for the upcoming `v0.4.0` release; published `v0.3.0` assets predate them. See
   configuration and dashboard/visual projection.
 - `internal/reporting` — generic config-driven collection, adapters and
   dashboard generation.
-- `internal/screenshotreport` — manifest/report build, site assembly, retention,
-  baseline selection, dashboard validation and viewer compatibility.
+- `internal/screenshotreport` — manifest/report build, site assembly, per-project
+  visual retention/state validation, baseline selection, dashboard validation
+  and viewer compatibility. `internal/snapshot` performs bounded trusted
+  snapshot discovery.
 - `internal/visualdiff` — visual comparison results and diff rendering.
 - `internal/release` and `cmd/ci-release` — release resolution, validation,
   reconciliation and publication.

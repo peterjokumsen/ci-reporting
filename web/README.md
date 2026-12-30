@@ -44,10 +44,12 @@ Top-level fields:
 |---|---|---|
 | `schemaVersion` | yes | Must be `1`. |
 | `generatedAt` | yes | RFC3339 timestamp. |
-| `baseline` | no | `{ label, reason?, run? }`; label must be non-empty if present; optional reason preserves unavailable/incompatible baseline causes. |
+| `baseline` | no | `{ label, reason?, workflow?, artifactName?, artifactId?, run?, projects? }`; label must be non-empty if present; optional reason preserves unavailable/incompatible baseline causes. Mixed captures set a per-project `projects` array and avoid attributing one historical run/commit to every project. |
 | `current` | no | Source run provenance (`runId`, `attempt?`, `runUrl`, `commit`, `branch`, `pullRequest`, `capturedAt`, `status`, `scope`). |
-| `capture` | no | `{ status, scope, complete?, apps?, run? }`; statuses: `succeeded`, `failed`, `partial`, `not-run`, `unknown`; scopes: `full`, `affected`, `unknown`. |
+| `capture` | no | `{ status, scope, complete?, apps?, run? }`; statuses: `succeeded`, `failed`, `partial`, `not-run`, `not-affected`, `unknown`; scopes: `full`, `affected`, `unknown`. |
 | `comparison` | no | `{ status, complete?, run? }`; statuses: `compared`, `awaiting-baseline`, `unavailable`, `failed`, `not-run`, `unknown`. |
+| `projects` | no | Per-project visual metadata: `{ app, capture, evidence?, baseline? }`. `capture` records the **current run** status/scope/completeness/reason/run separately; `evidence` records the displayed screenshots' exact source `run`, `retained`, `reason`, `refreshed`; `baseline` records the compatible baseline provenance for that project. Backward-compatible optional extension. |
+| `retention` | no | `{ status, reason?, retainedProjects?, retiredProjects?, expiredProjects?, prunedProjects?, maxProjects?, maxAgeDays?, snapshotRun? }`; statuses: `applied`, `none`, `unavailable`. Records bounded nightly retention/merge decisions and diagnostics. |
 | `expected` | no | Expected screenshot coverage metadata (see below). Never creates screenshot entries or changes summary counts. |
 | `summary` | yes | `{ changed, new, removed, unchanged, total }` matching `entries`. |
 | `entries` | yes | Array of screenshot entries. |
@@ -58,6 +60,37 @@ safe relative paths inside the report), `diffPixels` and `comparisonPixels`
 (required positive for changed entries). Asset paths reject absolute paths,
 backslashes, colons, percent-encoded input, `.`/`..` segments and encoded
 traversal.
+
+### Per-project visual evidence and retention (manifest schema v1, backward compatible)
+
+`manifest.schemaVersion` remains `1`. Existing manifests without `projects` or
+`retention` remain valid and render with truthful legacy fallbacks. New optional
+fields distinguish:
+
+- **Current run capture** (`projects[].capture`): `succeeded`, `failed`,
+  `partial`, `not-run`, `not-affected` or `unknown`, with explicit reason and
+  scope. A skipped/not-affected project is never inferred from missing screenshots
+  alone.
+- **Displayed evidence** (`projects[].evidence`): exact original capture run ID,
+  attempt, commit, branch, capture time, status and scope. `retained: true`
+  labels historical evidence carried from a trusted snapshot; it is never
+  attributed to the latest CI run. Current-run evidence is labeled separately.
+- **Baseline** (`projects[].baseline` and mixed `baseline.projects[]`): exact
+  compatible baseline label, workflow, artifact name/ID, run ID, attempt,
+  commit, branch and capture time. Mixed baselines do not fake a single
+  top-level run.
+- **Retention** (`retention`): explicit applied/none/unavailable state,
+  retained/retired/expired/pruned projects and the trusted snapshot source run.
+  Invalid, corrupted, path-colliding or expired snapshots fail closed for
+  retained evidence and surface `unavailable` diagnostic state while the latest
+  CI dashboard and current validated evidence continue to publish.
+
+The viewer renders a per-project panel separating current capture from retained
+evidence and original provenance, labels retained cards/groups and comparison
+viewer provenance, preserves all current/previous/diff image assets and
+comparison modes (side-by-side, overlay, pixel diff, blink, current/baseline
+only), and surfaces retention notices/diagnostics in screenshots and dashboard
+quality views.
 
 ## Expected screenshot coverage
 
@@ -108,7 +141,15 @@ Optional JSON consumed by `ci-report build`:
   "baseline": { "label": "nightly run #100", "run": { "runId": 100, "commit": "abc1234" } },
   "current": { "runId": 101, "pullRequest": 42, "commit": "def5678", "runUrl": "https://github.com/example-org/example-app/actions/runs/101" },
   "capture": { "status": "succeeded", "scope": "full", "complete": true },
-  "comparison": { "status": "compared", "complete": true }
+  "comparison": { "status": "compared", "complete": true },
+  "projects": [
+    {
+      "app": "consumer-web",
+      "capture": { "status": "succeeded", "scope": "affected", "complete": true },
+      "evidence": { "run": { "runId": 101, "attempt": 1 }, "refreshed": "captured" },
+      "baseline": { "label": "nightly run #100", "run": { "runId": 100, "attempt": 1 } }
+    }
+  ]
 }
 ```
 
@@ -140,7 +181,7 @@ Top-level fields:
 | `tests` | Array of test records `{ id, label, platform, producer, status, total, passed, failed, skipped, reason }`. |
 | `coverage` | `{ status, reason, groups: [{ id, label, status, source, totals, reports, reason }] }`; totals include `linePercent`, `branchPercent`, covered/total lines and branches. |
 | `sonar` | `{ status, gateStatus, analysisId, projectKey, reason, dashboardUrl }`. |
-| `visual` | `{ status, scope, reason, baseline, capture, comparison, counts }` with explicit baseline/capture/comparison provenance and statuses. |
+| `visual` | `{ status, scope, reason, baseline, capture, comparison, counts, projects?, retention? }` with explicit baseline/capture/comparison provenance and statuses. `projects` separates latest-run capture status from retained evidence/baseline provenance; `retention` carries bounded retention status, retained/retired/expired/pruned projects and trusted snapshot provenance. Optional and backward compatible. |
 | `timings` | `{ status, elapsedSeconds, completedJobSeconds, reason, jobs }`. |
 | `diagnostics` | Array of `{ severity, code, message, checkId, url }`. |
 | `links` | Array of `{ label, url, kind }` where kind is `run`, `job`, `artifact`, `cloud`, `report`, `docs`, `check` or `pages`. |

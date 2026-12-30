@@ -1081,6 +1081,12 @@ func TestReusableReportWorkflowContracts(t *testing.T) {
 		"site_artifact_name",
 		"existing_site_artifact_name",
 		"existing_site_run_id",
+		"discover_existing_site",
+		"retain_visual_evidence",
+		"retire_visual_projects",
+		"max_retained_projects",
+		"max_retained_age_days",
+		"retention_status",
 		"report_config_artifact_name",
 		"gh release view \"$VERSION\" --repo peterjokumsen/ci-reporting",
 		"gh release download \"$VERSION\"",
@@ -1164,6 +1170,8 @@ func TestReusableReportWorkflowContracts(t *testing.T) {
 		"pre_release_tooling_run_id", "pre_release_tooling_run_attempt", "trusted_branch",
 		"max_prs", "artifact_retention_days", "report_artifact_name", "site_artifact_name",
 		"existing_site_artifact_name", "existing_site_run_id",
+		"discover_existing_site", "retain_visual_evidence", "retire_visual_projects",
+		"max_retained_projects", "max_retained_age_days",
 	} {
 		if !strings.Contains(docs, "`"+input+"`") {
 			t.Errorf("docs/workflows.md is missing reusable-report input %s", input)
@@ -1172,7 +1180,7 @@ func TestReusableReportWorkflowContracts(t *testing.T) {
 	for _, output := range []string{
 		"run_id", "run_attempt", "head_sha", "head_ref", "event", "conclusion", "pr_number", "kind",
 		"tooling_source", "ci_report_version", "report_state", "dashboard_status", "gate_status",
-		"visual_status", "baseline_status", "report_artifact_name", "report_artifact_id",
+		"visual_status", "baseline_status", "retention_status", "report_artifact_name", "report_artifact_id",
 		"report_artifact_url", "site_artifact_name", "site_artifact_id", "site_artifact_url",
 	} {
 		if !strings.Contains(docs, "`"+output+"`") {

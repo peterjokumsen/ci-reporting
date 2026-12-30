@@ -58,18 +58,26 @@ release; the published `v0.3.0` viewer predates them. See
 Baseline screenshots are not committed. The consumer workflow selects a
 baseline from the latest successful trusted `main` `ci.yml` run with
 `ci-report baseline --artifact-name viewer-screenshots --branch main
---exclude-run-id <current-run>`, then compares with `ci-report compare` and
-passes metadata/results/diff assets to `ci-report build`. Missing, expired, incompatible,
-failed or empty baselines are recorded honestly with distinct labels/reasons
-propagated to manifest metadata and the dashboard; the server-side view remains
-the production build.
+--exclude-run-id <current-run>`, passing the verified source run ID and
+creation timestamp, configured expected coverage, and compatible per-project
+scope. Comparison receives expected coverage and derives `--baseline-projects`
+only from validated compatible baseline projects so mixed availability does not
+fabricate new/removed classifications and incomplete current captures suppress
+false removals. Metadata/results/diff assets are passed to `ci-report build`.
+Missing, expired, incompatible, failed or empty baselines are recorded honestly
+with distinct labels/reasons propagated to manifest metadata and the dashboard;
+the server-side view remains the production build. Missing or malformed source
+provenance fails the workflow before baseline selection.
 
 `ci-report baseline` invokes `gh`. Workflows must provide `GH_TOKEN` (jobs need
 `actions: read`); local runs need authenticated `gh` or
 `GH_TOKEN`/`GITHUB_TOKEN`. Without auth/API access it returns `unavailable` with
 reason `baseline-query-failed`, not a first-run `awaiting-baseline`; a genuine
 first run returns `awaiting-baseline`/`no-prior-baseline`. `--exclude-run-id`
-prevents self-comparison.
+prevents self-comparison. Source-mode and released-mode dogfood steps probe CLI
+help capabilities before using newer baseline/comparison/visual flags: a CLI
+that supports a safeguard always receives it, while pinned older published CLIs
+stay compatible through an explicit warning and legacy-compatible invocation.
 
 ```sh
 cd e2e
@@ -202,6 +210,43 @@ exact tag with no `pre_release_tooling_run_id`, verify derived tag, checksums an
 native artifact outputs, and do not treat pre-release candidate runs as released
 consumer evidence. Never present an unpublished release as consumable.
 
+## Per-project visual retention (source dogfooding)
+
+The source lane uses compatible per-project baseline selection (`--current
+evidence/viewer-screenshots` when supported), verified source-run cutoffs,
+expected-coverage baseline/comparison validation, validated compatible
+baseline-project comparison scopes and trusted nightly snapshot publishing with
+per-project retention (`--retain-visual --max-retained-projects 50
+--max-retained-age-days 30`). The released lane applies the same argument and
+capability handling to the pinned published CLI so older releases remain
+compatible with explicit warnings while supporting versions retain every
+safeguard. On each trusted nightly publication:
+
+- The latest dashboard/run provenance always reflects the latest trusted source
+  run, even when that run skipped E2E and uploaded no screenshots.
+- Previously valid per-project screenshot evidence, current/previous/diff
+  assets, original run/attempt/commit, baseline artifact/run provenance and
+  comparison status remain intact and are labeled as retained/stale separately
+  from the current run's `not-run`/`not-affected`/failed/partial/unknown capture
+  status.
+- Expired snapshots (`expired-snapshot`) surface `retention.status=unavailable`
+  instead of silently restoring unverified data; corrupt state/checksums/path
+  collisions fail closed for retained evidence. Re-run the report with an
+  explicit valid snapshot run/artifact to recover.
+- PR source artifacts remain artifact-only and never read or write trusted
+  snapshot state; `publish-pages` serializes publication with its concurrency
+  group and rejects delayed older runs/lower attempts from overwriting newer
+  snapshots.
+- The released lane remains pinned to its exact published release tag until the
+  release containing per-project retention is published and verified; no
+  floating fallback is used.
+- Cost bounds remain R0: no new jobs/services/secrets/CI reruns; bounded
+  snapshot discovery (≤5 pages × 50 report runs), existing baseline lookback
+  (30 runs/workflow, ≤256 MiB artifact downloads), one latest snapshot per
+  project, default ≤50 projects/30 days, metadata state ≤16 MiB, with retained
+  assets copied only when needed. See
+  [workflows.md](workflows.md#trusted-snapshot-retention-recovery-and-cost-bounds).
+
 ## Trusted GitHub Pages publishing
 
 `publish-pages` lives in `dogfood.yml` as a separate privileged job from reusable workflow
@@ -269,6 +314,12 @@ gallery/comparison layouts (merged on `main` for upcoming `v0.4.0`); see
 
 ### Bounded retention
 
+Per-project visual retention stores one latest valid snapshot per project in
+`nightly/visual-state.json` (checksummed assets, default max 50 projects / 30
+days), with explicit retirement/expiry/pruning diagnostics and no extra paid
+storage or CI runs. See
+[workflows.md](workflows.md#trusted-snapshot-retention-recovery-and-cost-bounds).
+
 | Artifact | Retention | Notes |
 |---|---|---|
 | CI evidence (`go-*`, `web-*`, `e2e-results`, `dogfood-config`, candidate tools/viewer) | 14 days | `viewer-screenshots` 30 days for baselines |
@@ -280,6 +331,13 @@ gallery/comparison layouts (merged on `main` for upcoming `v0.4.0`); see
 | Published snapshots | current `nightly/` replaced; `max_prs: 5` in assembly | PR reports not hosted on Pages |
 
 ### Failure handling and rollback
+
+Retained visual failures fail closed: invalid/expired/corrupt snapshots never
+replace trusted evidence and surface `retention.status=unavailable`. Restore a
+known-good snapshot run explicitly (`existing_site_run_id` / explicit artifact
+download) and reassemble; state inside prior snapshot artifacts remains
+immutable. Explicitly retired projects are removed from retained evidence and
+recorded; delayed older runs/attempts cannot overwrite newer snapshots.
 
 - Failed/missing upstream jobs produce a truthful dashboard/report where
   feasible; missing/cancelled evidence is reported as incomplete, never

@@ -4,7 +4,8 @@
 [![Release automation](https://github.com/peterjokumsen/ci-reporting/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/peterjokumsen/ci-reporting/actions/workflows/release.yml) [![Publish release](https://github.com/peterjokumsen/ci-reporting/actions/workflows/publish-release.yml/badge.svg?branch=main)](https://github.com/peterjokumsen/ci-reporting/actions/workflows/publish-release.yml)
 
 Reusable CI reporting for GitHub Actions: automatically generate, view and
-publish static CI dashboards and screenshot reports from existing CI evidence.
+publish static CI dashboards and screenshot reports from existing CI evidence,
+preserving per-project visual evidence when affected-only runs skip capture.
 
 [Live demo](https://peterjokumsen.github.io/ci-reporting/) · [Quickstart](docs/quickstart.md) · [Architecture](docs/architecture.md) · [Workflow reference](docs/workflows.md)
 
@@ -13,17 +14,16 @@ publish static CI dashboards and screenshot reports from existing CI evidence.
 ## Architecture
 
 `ci-report` owns evidence collection, dashboard/report generation, publication
-layout, retention, landing pages and the Angular viewer. The upcoming `v0.4.0`
-viewer adds repository identity, URL navigation, summary/coverage meters,
-capability-aware sections, readable metadata and responsive gallery/comparison
-layouts; published `v0.3.0` predates them. Consumers own CI/deployment; see [docs/architecture.md](docs/architecture.md).
+layout, retention, landing pages and the Angular viewer (upcoming `v0.4.0`
+adds repository identity, navigation, summaries, capability sections and
+responsive galleries; `v0.3.0` predates them). Consumers own CI/deployment; see
+[docs/architecture.md](docs/architecture.md).
 
 ## Prerequisites
 
 - A normal GitHub Actions CI workflow (for example `ci.yml`).
 - Read-only job permissions `contents: read`, `actions: read`, `checks: read`.
-- Optional integrations use artifacts CI already produces; hosting credentials
-  and deployment permissions remain consumer-managed.
+- Optional integrations use existing CI artifacts; hosting credentials/deployment remain consumer-managed.
 
 ## Installation
 
@@ -67,11 +67,11 @@ prebuilt reports remain supported via `reusable-publish.yml` and the
 ### Progressive enhancements
 
 Add only what your CI already produces via `report_config` or a source-run JSON
-config artifact: gates, test/coverage adapters, SonarCloud evidence, screenshot
-baselines/comparison, links and extension fields. Defaults work unchanged. Costs
-remain R0 (no new paid services or secrets); consumers remain responsible for
-GitHub Actions minutes, artifact quotas and hosting costs. See
-[docs/workflows.md](docs/workflows.md).
+config artifact: gates, tests/coverage, SonarCloud, visual comparison, links and
+extensions. Opt-in trusted nightly retention preserves per-project visual reports
+(bounded projects/age, explicit retirement, schema v1 compatible) while always
+publishing the latest dashboard; defaults/R0 costs remain unchanged. See
+[docs/workflows.md](docs/workflows.md#trusted-snapshot-retention-recovery-and-cost-bounds).
 
 ## Documentation
 

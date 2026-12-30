@@ -171,10 +171,73 @@ func TestVisualMetadataProjectHelperEdgeCases(t *testing.T) {
 		RunURL: "https://github.com/acme/widgets/actions/runs/9",
 	}
 	for _, status := range []string{"succeeded", "partial", "failed", "not-run", "unknown"} {
-		run := convertCurrentContext(context, status)
+		run := convertCurrentContext(context, status, "full")
 		if run == nil || run.Scope != "full" || run.Attempt != 2 {
 			t.Errorf("convertCurrentContext(%s) = %+v", status, run)
 		}
+	}
+}
+
+func TestGenerateVisualMetadataAffectedScopeDoesNotMarkUncapturedProjectsIncomplete(t *testing.T) {
+	dir := t.TempDir()
+	contextPath := filepath.Join(dir, "context.json")
+	writeFixtureJSON(t, contextPath, map[string]any{
+		"repository": "acme/widgets", "headSha": strings.Repeat("a", 40),
+		"ref": "main", "runId": 500, "attempt": 1,
+		"runUrl": "https://github.com/acme/widgets/actions/runs/500",
+	})
+	screenshots := filepath.Join(dir, "screenshots")
+	writeScenarioFile(t, screenshots, "beta", "desktop", "ready")
+	expectedPath := filepath.Join(dir, "expected.json")
+	writeFixtureJSON(t, expectedPath, map[string]any{"expected": []any{
+		map[string]any{"platform": "web", "app": "alpha", "device": "desktop", "state": "ready", "theme": "light"},
+		map[string]any{"platform": "web", "app": "beta", "device": "desktop", "state": "ready", "theme": "light"},
+	}})
+	baselinePath := filepath.Join(dir, "baseline.json")
+	writeFixtureJSON(t, baselinePath, map[string]any{
+		"status": "available", "label": "per-project baselines", "reason": "available",
+		"projects": []any{map[string]any{
+			"app": "beta", "status": "available", "label": "ci.yml run #400", "reason": "available",
+			"run": map[string]any{"runId": 400, "attempt": 1, "commit": strings.Repeat("b", 40), "branch": "main"},
+		}},
+	})
+	opts := VisualOptions{
+		BaselineSelectionPath: baselinePath,
+		ExpectedCoveragePath:  expectedPath,
+		ScreenshotsDir:        screenshots,
+		ContextPath:           contextPath,
+		CaptureResult:         "success",
+		CompareResult:         "success",
+		Scope:                 "affected",
+	}
+	evidence, metadata, err := GenerateVisualMetadata(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if evidence.Scope != "affected" || evidence.Capture.Scope != "affected" ||
+		evidence.Capture.Status != "succeeded" || evidence.Capture.Complete == nil || !*evidence.Capture.Complete {
+		t.Fatalf("affected evidence = %+v", evidence)
+	}
+	if metadata.Current == nil || metadata.Current.Scope != "affected" {
+		t.Fatalf("metadata current = %+v", metadata.Current)
+	}
+	if len(metadata.Projects) != 1 || metadata.Projects[0].App != "beta" ||
+		metadata.Projects[0].Capture.Scope != "affected" || metadata.Projects[0].Capture.Status != "succeeded" {
+		t.Fatalf("affected projects = %+v", metadata.Projects)
+	}
+	cfg, err := NormalizeConfig(Config{Visual: &VisualConfig{
+		ArtifactName: "shots", Workflows: []string{"ci.yml"}, Scope: "affected",
+	}})
+	if err != nil || cfg.Visual == nil || cfg.Visual.Scope != "affected" {
+		t.Fatalf("config scope = %+v err=%v", cfg.Visual, err)
+	}
+	if _, err := NormalizeConfig(Config{Visual: &VisualConfig{
+		ArtifactName: "shots", Workflows: []string{"ci.yml"}, Scope: "partial",
+	}}); err == nil {
+		t.Fatal("invalid visual scope should fail validation")
+	}
+	if _, _, err := GenerateVisualMetadata(VisualOptions{Scope: "partial"}); err == nil {
+		t.Fatal("invalid visual metadata scope should fail")
 	}
 }
 

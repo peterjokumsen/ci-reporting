@@ -57,6 +57,57 @@ disclosures, responsive gallery/comparison layouts and shared themes without
 consumer UI code; published `v0.3.0` viewer assets predate these UX changes.
 See [UX/UI evidence](../../docs/ux-evidence/README.md).
 
+## Per-project visual retention and recovery
+
+Minimal/progressive consumers using affected-only E2E capture can opt into
+trusted nightly snapshot retention without custom scripts. Pin an exact
+published release tag that contains per-project retention (`#124`/`#109`/`#118`)
+and serialize snapshot restoration/publication:
+
+```yaml
+jobs:
+  report:
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    concurrency:
+      group: ci-report-${{ github.repository }}-nightly
+      cancel-in-progress: false
+    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@<exact-release-tag>
+    with:
+      report_config_artifact_name: report-config
+      existing_site_artifact_name: ci-report-site
+      discover_existing_site: 'true'
+      retain_visual_evidence: 'true'
+      max_retained_projects: '50'
+      max_retained_age_days: '30'
+```
+
+- Set `"visual": { "scope": "affected", ... }` in the report config (see
+  [`retention-report-config.json`](.github/ci-report/retention-report-config.json))
+  when CI captures only affected projects; expected coverage entries for
+  uncaptured unaffected projects are not treated as incomplete capture.
+- The latest CI dashboard always reflects the latest eligible trusted run.
+- Captured projects refresh only from validated compatible evidence; skipped,
+  not-affected, failed, partial, unknown, corrupt or stale-attempt projects keep
+  their prior valid evidence with exact original capture/baseline provenance.
+- Mixed/alternating affected projects select compatible baselines independently
+  and never pretend a mixed baseline came from one run/commit.
+- Explicitly retire a project with `retire_visual_projects: project-a,project-b`.
+- Recovery/rollback: expired or invalid snapshots fail closed for retained
+  evidence and surface `retention.status=unavailable`; reassemble from a known
+  valid snapshot/run with explicit `existing_site_artifact_name` +
+  `existing_site_run_id` (or restore in a consumer-owned job) when authorized.
+  Neither older runs/attempts nor PR/fork/failed sources can overwrite newer
+  trusted visual state.
+- Cost remains R0: bounded discovery lookback (5 pages × 50 runs), existing
+  bounded baseline lookback/downloads, one latest valid snapshot per project,
+  default ≤50 projects/30 days and no additional paid services, secrets, jobs or
+  source CI reruns. See
+  [workflows.md](../../docs/workflows.md#trusted-snapshot-retention-recovery-and-cost-bounds)
+  for bounds, measurements and recovery details.
+
 ## Before/after caller complexity
 
 | Measure | Advanced prebuilt caller (`ci-report.yml`) | Minimal reusable caller (`minimal-report.yml`) |
