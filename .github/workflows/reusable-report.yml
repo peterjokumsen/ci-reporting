@@ -135,6 +135,15 @@ on:
       evidence_completeness:
         description: Evidence completeness from the generated dashboard (complete, partial, incomplete, or unknown when no report was built).
         value: ${{ jobs.report.outputs.evidence_completeness }}
+      assembly_state:
+        description: Site assembly state (assembled, failed, or not-run).
+        value: ${{ jobs.report.outputs.assembly_state }}
+      report_artifact_status:
+        description: Report artifact availability (available, failed, or not-attempted).
+        value: ${{ jobs.report.outputs.report_artifact_status }}
+      site_artifact_status:
+        description: Site artifact availability (available, failed, or not-attempted).
+        value: ${{ jobs.report.outputs.site_artifact_status }}
       dashboard_status:
         description: Generated dashboard overall status.
         value: ${{ jobs.report.outputs.dashboard_status }}
@@ -188,8 +197,11 @@ jobs:
       kind: ${{ steps.collect.outputs.kind }}
       tooling_source: ${{ steps.tooling.outputs.tooling_source }}
       ci_report_version: ${{ steps.tooling.outputs.ci_report_version }}
-      report_state: ${{ steps.build.outputs.report_state }}
-      evidence_completeness: ${{ steps.build.outputs.evidence_completeness }}
+      report_state: ${{ steps.outcome.outputs.report_state }}
+      evidence_completeness: ${{ steps.outcome.outputs.evidence_completeness }}
+      assembly_state: ${{ steps.outcome.outputs.assembly_state }}
+      report_artifact_status: ${{ steps.outcome.outputs.report_artifact_status }}
+      site_artifact_status: ${{ steps.outcome.outputs.site_artifact_status }}
       dashboard_status: ${{ steps.build.outputs.dashboard_status }}
       gate_status: ${{ steps.build.outputs.gate_status }}
       visual_status: ${{ steps.build.outputs.visual_status }}
@@ -1365,6 +1377,7 @@ jobs:
 
       - name: Upload report artifact
         id: upload-report
+        if: ${{ always() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.report_artifact_name }}
@@ -1374,12 +1387,60 @@ jobs:
 
       - name: Upload assembled site artifact
         id: upload-site
+        if: ${{ always() && steps.assemble.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.site_artifact_name }}
           path: dist/site/
           if-no-files-found: error
           retention-days: ${{ inputs.artifact_retention_days }}
+
+      - name: Record workflow outcome
+        id: outcome
+        if: always()
+        shell: bash
+        env:
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          BUILD_REPORT_STATE: ${{ steps.build.outputs.report_state }}
+          BUILD_EVIDENCE_COMPLETENESS: ${{ steps.build.outputs.evidence_completeness }}
+          ASSEMBLE_OUTCOME: ${{ steps.assemble.outcome }}
+          REPORT_UPLOAD_OUTCOME: ${{ steps.upload-report.outcome }}
+          SITE_UPLOAD_OUTCOME: ${{ steps.upload-site.outcome }}
+        run: |
+          set -euo pipefail
+          case "${BUILD_OUTCOME:-skipped}" in
+            success)
+              report_state="${BUILD_REPORT_STATE:-built}"
+              evidence_completeness="${BUILD_EVIDENCE_COMPLETENESS:-unknown}"
+              ;;
+            failure)
+              report_state="failed"
+              evidence_completeness="unknown"
+              ;;
+            *)
+              report_state="not-run"
+              evidence_completeness="unknown"
+              ;;
+          esac
+          case "${ASSEMBLE_OUTCOME:-skipped}" in
+            success) assembly_state="assembled" ;;
+            failure) assembly_state="failed" ;;
+            *) assembly_state="not-run" ;;
+          esac
+          artifact_status() {
+            case "${1:-skipped}" in
+              success) echo "available" ;;
+              failure) echo "failed" ;;
+              *) echo "not-attempted" ;;
+            esac
+          }
+          {
+            echo "report_state=${report_state}"
+            echo "evidence_completeness=${evidence_completeness}"
+            echo "assembly_state=${assembly_state}"
+            echo "report_artifact_status=$(artifact_status "${REPORT_UPLOAD_OUTCOME:-skipped}")"
+            echo "site_artifact_status=$(artifact_status "${SITE_UPLOAD_OUTCOME:-skipped}")"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Append report summary
         if: always()
@@ -1396,8 +1457,11 @@ jobs:
           KIND: ${{ steps.collect.outputs.kind }}
           TOOLING_SOURCE: ${{ steps.tooling.outputs.tooling_source }}
           VERSION: ${{ steps.tooling.outputs.ci_report_version }}
-          REPORT_STATE: ${{ steps.build.outputs.report_state }}
-          EVIDENCE_COMPLETENESS: ${{ steps.build.outputs.evidence_completeness }}
+          REPORT_STATE: ${{ steps.outcome.outputs.report_state }}
+          EVIDENCE_COMPLETENESS: ${{ steps.outcome.outputs.evidence_completeness }}
+          ASSEMBLY_STATE: ${{ steps.outcome.outputs.assembly_state }}
+          REPORT_ARTIFACT_STATUS: ${{ steps.outcome.outputs.report_artifact_status }}
+          SITE_ARTIFACT_STATUS: ${{ steps.outcome.outputs.site_artifact_status }}
           DASHBOARD_STATUS: ${{ steps.build.outputs.dashboard_status }}
           GATE_STATUS: ${{ steps.build.outputs.gate_status }}
           VISUAL_STATUS: ${{ steps.build.outputs.visual_status }}
@@ -1425,6 +1489,13 @@ jobs:
           kind="$(sanitize "${KIND:-unknown}")"
           tooling_source="$(sanitize "${TOOLING_SOURCE:-unknown}")"
           version="$(sanitize "${VERSION:-}")"
+          report_state="$(sanitize "${REPORT_STATE:-not-run}")"
+          evidence_completeness="$(sanitize "${EVIDENCE_COMPLETENESS:-unknown}")"
+          assembly_state="$(sanitize "${ASSEMBLY_STATE:-not-run}")"
+          report_artifact_status="$(sanitize "${REPORT_ARTIFACT_STATUS:-not-attempted}")"
+          site_artifact_status="$(sanitize "${SITE_ARTIFACT_STATUS:-not-attempted}")"
+          report_artifact_name="$(sanitize "${REPORT_ARTIFACT_NAME:-}")"
+          site_artifact_name="$(sanitize "${SITE_ARTIFACT_NAME:-}")"
           {
             echo "## CI report"
             echo ""
@@ -1440,22 +1511,31 @@ jobs:
             else
               echo "- Tooling: \`${tooling_source}\` pre-release candidate tooling (not a released consumer smoke test)"
             fi
-            echo "- Report generation: \`${REPORT_STATE:-not-run}\`; evidence completeness \`${EVIDENCE_COMPLETENESS:-unknown}\`; dashboard \`${DASHBOARD_STATUS:-unavailable}\`, gate \`${GATE_STATUS:-unknown}\`, visual \`${VISUAL_STATUS:-unknown}\`, baseline \`${BASELINE_STATUS:-not-applicable}\`"
-            echo "- Nightly visual retention: \`${RETENTION_STATUS:-not-applicable}\`; trusted snapshot discovery \`${SNAPSHOT_STATUS:-disabled}\` (\`${SNAPSHOT_REASON:-n/a}\`)"
-            if [[ -n "${REPORT_ARTIFACT_URL:-}" ]]; then
-              echo "- Report artifact: \`${REPORT_ARTIFACT_NAME}\` — [download](${REPORT_ARTIFACT_URL})"
-              echo "- Site artifact: \`${SITE_ARTIFACT_NAME}\` — [download](${SITE_ARTIFACT_URL})"
-              if [[ -f dist/report/dashboard.json ]]; then
-                diagnostic_lines="$(jq -r '.diagnostics[]? | select(.severity == "error" or .severity == "warning") | "- Diagnostic `\(.severity)` `\(.code)`: \(.message)"' dist/report/dashboard.json | head -n 10 || true)"
-                if [[ -n "$diagnostic_lines" ]]; then
-                  echo "- Attention diagnostics:"
-                  while IFS= read -r line; do
-                    [[ -n "$line" ]] && echo "  $(sanitize "$line")"
-                  done <<< "$diagnostic_lines"
-                fi
-              fi
+            echo "- Report generation: \`${report_state}\`; evidence completeness \`${evidence_completeness}\`; dashboard \`${DASHBOARD_STATUS:-unavailable}\`, gate \`${GATE_STATUS:-unknown}\`, visual \`${VISUAL_STATUS:-unknown}\`, baseline \`${BASELINE_STATUS:-not-applicable}\`"
+            echo "- Site assembly: \`${assembly_state}\`; nightly visual retention \`${RETENTION_STATUS:-not-applicable}\`; trusted snapshot discovery \`${SNAPSHOT_STATUS:-disabled}\` (\`${SNAPSHOT_REASON:-n/a}\`)"
+            if [[ "$report_artifact_status" == "available" && -n "${REPORT_ARTIFACT_URL:-}" ]]; then
+              echo "- Report artifact: \`${report_artifact_name}\` — \`${report_artifact_status}\` — [download](${REPORT_ARTIFACT_URL})"
             else
-              echo "- Report generation did not complete (\`${REPORT_STATE:-not-run}\`); artifacts were not uploaded. Fix the fail-closed validation/provenance/tooling error above and replay the exact source run/attempt."
+              echo "- Report artifact: \`${report_artifact_name}\` — \`${report_artifact_status}\`"
+            fi
+            if [[ "$site_artifact_status" == "available" && -n "${SITE_ARTIFACT_URL:-}" ]]; then
+              echo "- Site artifact: \`${site_artifact_name}\` — \`${site_artifact_status}\` — [download](${SITE_ARTIFACT_URL})"
+            else
+              echo "- Site artifact: \`${site_artifact_name}\` — \`${site_artifact_status}\`"
+            fi
+            if [[ -f dist/report/dashboard.json ]]; then
+              diagnostic_lines="$(jq -r '.diagnostics[]? | select(.severity == "error" or .severity == "warning") | "- Diagnostic `\(.severity)` `\(.code)`: \(.message)"' dist/report/dashboard.json | head -n 10 || true)"
+              if [[ -n "$diagnostic_lines" ]]; then
+                echo "- Attention diagnostics:"
+                while IFS= read -r line; do
+                  [[ -n "$line" ]] && echo "  $(sanitize "$line")"
+                done <<< "$diagnostic_lines"
+              fi
+            fi
+            if [[ "$report_state" != "built" ]]; then
+              echo "- Report generation did not complete (\`${report_state}\`); artifacts were not expected to upload. Fix the fail-closed validation/provenance/tooling error above and replay the exact source run/attempt."
+            elif [[ "$assembly_state" != "assembled" || "$report_artifact_status" != "available" || "$site_artifact_status" != "available" ]]; then
+              echo "- Report generation succeeded but downstream execution was incomplete: site assembly \`${assembly_state}\`, report artifact \`${report_artifact_status}\`, site artifact \`${site_artifact_status}\`. Use any available artifacts above and replay the exact source run/attempt after fixing the failure."
             fi
             echo "- Replay exact evidence without rerunning source CI: call this workflow with \`run_id=${run_id}\` and \`run_attempt=${run_attempt}\` (or dispatch the consumer workflow with those inputs)."
             echo "- State semantics, diagnostic codes, recovery and replay steps: \`docs/troubleshooting.md\`."

@@ -14,26 +14,34 @@ Three states are tracked independently:
   derived from the source workflow run. It is never rewritten to `success` by
   reporting.
 - **Report generation state** (`report_state` workflow output): `built` when
-  the report directory/dashboard/site were generated, otherwise `not-run`
-  (earlier fail-closed step), `failed` or `unavailable` in internal dogfood
-  lanes.
+  the report directory/dashboard were generated, `failed` when report build
+  failed, or `not-run` when skipped before build (or `unavailable` in internal
+  dogfood lanes).
 - **Evidence completeness** (`dashboard.reportingStatus` and
   `evidence_completeness` workflow output): `complete`, `partial`, `incomplete`
   or `unknown` (when no report was generated). Missing/unavailable evidence is
   never converted to zero counts or success.
+- **Downstream execution and artifact availability** (`assembly_state`,
+  `report_artifact_status`, `site_artifact_status`): `assembled`/`failed`/
+  `not-run` for site assembly and `available`/`failed`/`not-attempted` for each
+  uploaded artifact. Report artifacts may still upload after an assembly
+  failure when report generation succeeded; site upload failure does not hide a
+  successfully uploaded report artifact. Summaries report each independently.
 
-| Scenario | Source CI conclusion | Report generation (`report_state`) | Evidence completeness | Expectation / availability |
-|---|---|---|---|---|
-| Success, all configured evidence present | `success` | `built` | `complete` | Complete report and artifacts. |
-| Failed tests/checks, evidence present | `failure` | `built` | `complete` or `partial` (diagnostics record failed evidence) | Truthful failure report; gate remains failed; no masked success. |
-| Failed/cancelled/skipped jobs with missing optional evidence | `failure`/`cancelled`/`skipped` | `built` | `partial` or `incomplete` | Useful basic report, per-section diagnostics and unavailable null counts; no fabricated zeros. |
-| Skipped/cancelled source workflow | `skipped`/`cancelled` | `built` when reporting tooling/auth is valid | `incomplete` | Report shows incomplete status; optional evidence marked unavailable. |
-| No affected projects/tasks | `success` | `built` | `complete` | Explicit verified no-affected scope, not missing evidence. |
-| Rerun attempt N | source attempt N conclusion | `built` | `complete`/`partial` | Exact attempt identity, `run-retry` info diagnostic; no mixing with earlier/later attempts. |
-| Missing or expired optional artifact | source conclusion | `built` | `partial` | `artifact-status.json` and dashboard diagnostics mark unavailable; report stays available. |
-| Malformed optional evidence | source conclusion | `built` | `partial` | `invalid-*` / `missing-*` diagnostics; counts remain null/unavailable. |
-| Unsafe artifact, invalid config, API/provenance/auth/tooling/checksum failure | any | `not-run` or failed step | `unknown` (no report) | Fail closed before publishing; no untrusted artifact or partial success. |
-| Exact-attempt replay | original source conclusion | `built` | original/partial | Same run/attempt evidence; source CI is not rerun. |
+| Scenario | Source CI conclusion | Report generation (`report_state`) | Evidence completeness | Assembly / artifacts | Expectation / availability |
+|---|---|---|---|---|---|
+| Success, all configured evidence present | `success` | `built` | `complete` | `assembled`; both artifacts `available` | Complete report and artifacts. |
+| Failed tests/checks, evidence present | `failure` | `built` | `complete` or `partial` (diagnostics record failed evidence) | `assembled`; both artifacts `available` | Truthful failure report; gate remains failed; no masked success. |
+| Failed/cancelled/skipped jobs with missing optional evidence | `failure`/`cancelled`/`skipped` | `built` | `partial` or `incomplete` | `assembled`; both artifacts `available` | Useful basic report, per-section diagnostics and unavailable null counts; no fabricated zeros. |
+| Skipped/cancelled source workflow | `skipped`/`cancelled` | `built` when reporting tooling/auth is valid | `incomplete` | `assembled`; both artifacts `available` | Report shows incomplete status; optional evidence marked unavailable. |
+| No affected projects/tasks | `success` | `built` | `complete` | `assembled`; both artifacts `available` | Explicit verified no-affected scope, not missing evidence. |
+| Rerun attempt N | source attempt N conclusion | `built` | `complete`/`partial` | `assembled`; both artifacts `available` | Exact attempt identity, `run-retry` info diagnostic; no mixing with earlier/later attempts. |
+| Missing or expired optional artifact | source conclusion | `built` | `partial` | `assembled`; both artifacts `available` | `artifact-status.json` and dashboard diagnostics mark unavailable; report stays available. |
+| Malformed optional evidence | source conclusion | `built` | `partial` | `assembled`; both artifacts `available` | `invalid-*` / `missing-*` diagnostics; counts remain null/unavailable. |
+| Site assembly fails after report build | source conclusion | `built` | from dashboard | `failed`; report artifact `available` (when upload succeeds), site `not-attempted` | Report remains available for diagnosis; outputs/summary distinguish assembly failure from generation/completeness. |
+| Artifact upload fails/skipped | source conclusion | `built`/`not-run` depending on build | from build or `unknown` | `failed`/`not-attempted` per artifact | Outputs/summary reflect each artifact independently; fail closed for missing artifact. |
+| Unsafe artifact, invalid config, API/provenance/auth/tooling/checksum failure | any | `failed` if build failed, else `not-run` | `unknown` (no report) | both `not-attempted` | Fail closed before publishing; no untrusted artifact or partial success. |
+| Exact-attempt replay | original source conclusion | `built` | original/partial | per outcome | Same run/attempt evidence; source CI is not rerun. |
 
 ## Diagnostic codes
 
@@ -107,8 +115,10 @@ helpers.
 
 | Outcome | `report` artifact | `site` artifact | Dashboard/diagnostics |
 |---|---|---|---|
-| Built complete/partial/incomplete | Yes | Yes (unless assembly failed closed) | Yes, with explicit states and diagnostics |
-| Fail closed before build | No | No | No report artifact; workflow exits failed and summary explains replay. |
+| Built complete/partial/incomplete, assembly/upload succeeded | Yes (`available`) | Yes (`available`) | Yes, with explicit states and diagnostics |
+| Built report, assembly failed | Yes when report upload succeeds (`available` or `failed`) | No (`not-attempted`) | Yes in report artifact; summary distinguishes assembly failure from generation. |
+| Upload failure after successful build/assembly | Per `report_artifact_status` (`failed`) | Per `site_artifact_status` (`failed`) | Yes when upload/workspace present; summary reports each status independently. |
+| Fail closed before/during build | No (`not-attempted`) | No (`not-attempted`) | No report artifact; workflow exits failed and summary explains replay. |
 | Replay of valid run/attempt | Yes (same exact attempt) | Yes | Deterministic states from that attempt. |
 
 No reporting failure alters consumer required checks, branch protection or CI
