@@ -117,6 +117,16 @@
         stretched.
       </output>
     }
+    @if (projectEvidenceNote(); as note) {
+      <output class="viewer-note viewer-project-note" data-testid="viewer-project-evidence">
+        {{ note }}
+      </output>
+    }
+    @if (projectBaselineNote(); as note) {
+      <output class="viewer-note viewer-project-note" data-testid="viewer-project-baseline">
+        {{ note }}
+      </output>
+    }
     @if (current.status === 'new') {
       <output class="viewer-note">New screenshot — no baseline is available yet.</output>
     } @else if (current.status === 'removed') {

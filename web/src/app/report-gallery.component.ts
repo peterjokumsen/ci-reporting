@@ -2,6 +2,8 @@ import { ChangeDetectionStrategy, Component, computed, input, output } from '@an
 import { ReportChangesSummaryComponent } from './report-changes-summary.component';
 import { formatInteger, groupPanelId } from './report-display';
 import type { ReportAppGroup } from './report-filters';
+import type { ScreenshotProjectVisual } from './manifest';
+import { captureStatusLabel } from './report-provenance';
 import {
   ReportScreenshotCardComponent,
   type CardOpenEvent,
@@ -28,6 +30,7 @@ export class ReportGalleryComponent {
   readonly changeCount = input.required<number>();
   readonly unchangedCount = input.required<number>();
   readonly showUnchangedInChanges = input.required<boolean>();
+  readonly projects = input<readonly ScreenshotProjectVisual[]>([]);
 
   readonly toggleUnchanged = output<void>();
   readonly groupToggle = output<GroupToggleEvent>();
@@ -49,5 +52,18 @@ export class ReportGalleryComponent {
 
   panelId(platform: string, app: string): string {
     return groupPanelId(platform, app);
+  }
+
+  projectFor(app: string): ScreenshotProjectVisual | null {
+    return this.projects().find((project) => project.app === app) ?? null;
+  }
+
+  captureLabel(project: ScreenshotProjectVisual | null): string | null {
+    if (!project) return null;
+    return captureStatusLabel(project.capture.status);
+  }
+
+  isRetained(project: ScreenshotProjectVisual | null): boolean {
+    return project?.evidence?.retained === true;
   }
 }

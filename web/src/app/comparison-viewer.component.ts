@@ -13,9 +13,10 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import type { ScreenshotManifestEntry } from './manifest';
+import type { ScreenshotManifestEntry, ScreenshotProjectVisual } from './manifest';
 import { MutableLinkNoticeComponent } from './mutable-link-notice.component';
 import { downloadName, imageCaption, statusIcon } from './report-display';
+import { shortCommitSha } from './report-format';
 import { VIEWER_MODES, type ViewerMode } from './report-url';
 import {
   BLINK_INTERVAL_MS,
@@ -49,6 +50,7 @@ export interface SingleImageView {
 })
 export class ComparisonViewerComponent implements OnDestroy {
   readonly entry = input.required<ScreenshotManifestEntry>();
+  readonly project = input<ScreenshotProjectVisual | null>(null);
   readonly entries = input.required<readonly ScreenshotManifestEntry[]>();
   readonly viewerIndex = input.required<number>();
   readonly mode = input.required<ViewerMode>();
@@ -79,6 +81,36 @@ export class ComparisonViewerComponent implements OnDestroy {
   readonly canNavigate = computed(() => this.entries().length > 1);
   readonly viewerTransform = computed(() => viewerTransform(this.zoom(), this.pan()));
   readonly overlayClipPath = computed(() => overlayClipPath(this.overlayPosition()));
+  readonly projectEvidenceNote = computed(() => {
+    const evidence = this.project()?.evidence;
+    if (!evidence?.run) return null;
+    const run = evidence.run;
+    const parts: string[] = [];
+    if (evidence.retained) {
+      parts.push('Retained visual evidence (not captured by the latest CI run)');
+    } else {
+      parts.push('Captured by this run');
+    }
+    if (run.runId !== undefined && run.runId !== null) parts.push(`run #${run.runId}`);
+    if (run.attempt) parts.push(`attempt ${run.attempt}`);
+    if (run.commit) parts.push(`commit ${shortCommitSha(run.commit)}`);
+    if (run.capturedAt) parts.push(`captured ${run.capturedAt}`);
+    if (evidence.reason) parts.push(evidence.reason);
+    return parts.join(' · ');
+  });
+  readonly projectBaselineNote = computed(() => {
+    const baseline = this.project()?.baseline;
+    if (!baseline) return null;
+    const parts: string[] = [`Baseline: ${baseline.label}`];
+    const run = baseline.run;
+    if (run?.runId !== undefined && run.runId !== null) parts.push(`run #${run.runId}`);
+    if (run?.attempt) parts.push(`attempt ${run.attempt}`);
+    if (run?.commit) parts.push(`commit ${shortCommitSha(run.commit)}`);
+    const artifactId = baseline.artifactId ? `#${baseline.artifactId}` : null;
+    const artifact = [baseline.artifactName, artifactId].filter(Boolean).join(' ');
+    if (artifact) parts.push(`artifact ${artifact}`);
+    return parts.join(' · ');
+  });
 
   private blinkTimer: ReturnType<typeof setInterval> | null = null;
   private panPointerId: number | null = null;

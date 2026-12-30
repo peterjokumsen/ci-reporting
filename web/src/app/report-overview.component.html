@@ -126,6 +126,128 @@
       </article>
     </div>
 
+    @if (info.retention || info.projects.length > 0) {
+      <section class="project-evidence" data-testid="project-evidence" aria-label="Per-project visual evidence">
+        <h2>Per-project visual evidence</h2>
+        @if (info.retention; as retention) {
+          <p class="retention-summary" data-testid="retention-summary">
+            <strong>{{ retention.label }}</strong>
+            @if (retention.reason) {
+              · {{ retention.reason }}
+            }
+            @if (retention.snapshotRun; as snapshot) {
+              · trusted snapshot run #{{ displayRunValue(snapshot.runId) }} attempt
+              {{ displayRunValue(snapshot.attempt) }}
+            }
+            @if (retention.retainedProjects.length > 0) {
+              · retained projects: {{ retention.retainedProjects.join(', ') }}
+            }
+            @if (retention.retiredProjects.length > 0) {
+              · retired: {{ retention.retiredProjects.map((item) => item.app).join(', ') }}
+            }
+            @if (retention.expiredProjects.length > 0) {
+              · expired: {{ retention.expiredProjects.join(', ') }}
+            }
+            @if (retention.prunedProjects.length > 0) {
+              · pruned: {{ retention.prunedProjects.join(', ') }}
+            }
+          </p>
+        }
+        @if (info.projects.length === 0) {
+          <p class="compact-muted">No per-project visual metadata was published for this report.</p>
+        } @else {
+          <div class="project-evidence-grid">
+            @for (project of info.projects; track project.app) {
+              <article
+                class="project-card"
+                [attr.data-project]="project.app"
+                data-testid="project-card"
+              >
+                <header class="project-card__header">
+                  <h3>{{ project.app }}</h3>
+                  @if (project.evidence?.state === 'retained') {
+                    <span class="evidence-pill evidence-pill--retained" data-testid="project-retained">
+                      Retained evidence
+                    </span>
+                  } @else if (project.evidence?.state === 'current') {
+                    <span class="evidence-pill evidence-pill--current">Captured in this run</span>
+                  } @else {
+                    <span class="evidence-pill evidence-pill--unavailable">No displayed evidence</span>
+                  }
+                </header>
+                <dl class="project-facts">
+                  <div>
+                    <dt>Current run capture</dt>
+                    <dd data-testid="project-capture">
+                      <strong>{{ project.captureStatusLabel }}</strong>
+                      · {{ project.captureScopeLabel }} · {{ project.captureCompleteLabel }}
+                      @if (project.captureReason) {
+                        — {{ project.captureReason }}
+                      }
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Displayed evidence</dt>
+                    <dd data-testid="project-evidence-detail">
+                      @if (project.evidence; as evidence) {
+                        {{ evidence.label }}
+                        @if (evidence.reason) {
+                          ({{ evidence.reason }})
+                        }
+                        @if (evidence.run; as run) {
+                          <br />
+                          Captured by run #{{ displayRunValue(run.runId) }} attempt
+                          {{ displayRunValue(run.attempt) }} · commit
+                          <ci-report-commit [sha]="run.commit ?? null" />
+                          @if (run.capturedAt) {
+                            · <ci-report-timestamp [value]="run.capturedAt" />
+                          }
+                          @if (safeRunUrl(run.runUrl); as runUrl) {
+                            · <a [href]="runUrl" target="_blank" rel="noopener noreferrer">Open source run</a>
+                          }
+                        }
+                      } @else {
+                        No captured or retained screenshot evidence is displayed for this project.
+                      }
+                    </dd>
+                  </div>
+                  @if (project.baselineLabel) {
+                    <div>
+                      <dt>Baseline</dt>
+                      <dd data-testid="project-baseline">
+                        {{ project.baselineLabel }}
+                        @if (project.baselineStatus) {
+                          · {{ project.baselineStatus }}
+                        }
+                        @if (project.baselineWorkflow) {
+                          · {{ project.baselineWorkflow }}
+                        }
+                        @if (project.baselineArtifact) {
+                          · artifact {{ project.baselineArtifact }}
+                        }
+                        @if (project.baselineRun; as run) {
+                          <br />
+                          Source run #{{ displayRunValue(run.runId) }} attempt
+                          {{ displayRunValue(run.attempt) }} · commit
+                          <ci-report-commit [sha]="run.commit ?? null" />
+                          @if (run.capturedAt) {
+                            · <ci-report-timestamp [value]="run.capturedAt" />
+                          }
+                          @if (safeRunUrl(run.runUrl); as runUrl) {
+                            · <a [href]="runUrl" target="_blank" rel="noopener noreferrer">Open baseline run</a>
+                          }
+                        }
+                      </dd>
+                    </div>
+                  }
+                </dl>
+              </article>
+            }
+          </div>
+        }
+      </section>
+    }
+
     @if (info.notices.length > 0) {
       <div class="overview-notices">
         @for (notice of info.notices; track notice.title + notice.body) {

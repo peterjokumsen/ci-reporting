@@ -1,12 +1,14 @@
 import type {
+  CaptureScope,
+  CaptureStatus,
   ExpectedScreenshotScenario,
   ScreenshotManifest,
   ScreenshotManifestEntry,
 } from './manifest';
 
 export interface ExpectedCoverageCaptureContext {
-  status?: 'succeeded' | 'failed' | 'partial' | 'not-run' | 'unknown';
-  scope?: 'full' | 'affected' | 'unknown';
+  status?: CaptureStatus;
+  scope?: CaptureScope;
   complete?: boolean;
   apps?: string[];
 }
@@ -65,7 +67,7 @@ export function resolveExpectedCoverage(manifest: CoverageManifest): ExpectedCov
       default:
         break;
     }
-    if (capture?.status === 'not-run') {
+    if (capture?.status === 'not-run' || capture?.status === 'not-affected') {
       return { scenario, outcome: 'not-run', actual: null };
     }
     if (capture?.scope === 'affected') {

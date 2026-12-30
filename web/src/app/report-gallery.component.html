@@ -35,6 +35,19 @@
             <span>{{ group.app }}</span>
           </button>
           <span class="platform-chip">{{ group.platform }}</span>
+          @let project = projectFor(group.app);
+          @if (project) {
+            @if (isRetained(project)) {
+              <span class="evidence-chip evidence-chip--retained" data-testid="group-retained">
+                Retained evidence
+              </span>
+            }
+            @if (captureLabel(project); as captureLabel) {
+              <span class="evidence-chip" data-testid="group-capture-status">
+                Current capture: {{ captureLabel }}
+              </span>
+            }
+          }
           <span class="group-count">
             {{ format(group.entries.length) }} screenshot{{ group.entries.length === 1 ? '' : 's' }}
           </span>
@@ -62,7 +75,11 @@
                   entry of deviceGroup.entries;
                   track entry.platform + '/' + entry.app + '/' + entry.device + '/' + entry.state
                 ) {
-                  <ci-report-screenshot-card [entry]="entry" (open)="openEntry.emit($event)" />
+                  <ci-report-screenshot-card
+                    [entry]="entry"
+                    [project]="projectFor(entry.app)"
+                    (open)="openEntry.emit($event)"
+                  />
                 }
               </div>
             </section>

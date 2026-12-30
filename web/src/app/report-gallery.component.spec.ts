@@ -49,6 +49,7 @@ async function render(
     changeCount?: number;
     unchangedCount?: number;
     showUnchangedInChanges?: boolean;
+    projects?: import('./manifest').ScreenshotProjectVisual[];
   } = {},
 ): Promise<ComponentFixture<ReportGalleryComponent>> {
   await TestBed.configureTestingModule({ imports: [ReportGalleryComponent] }).compileComponents();
@@ -59,6 +60,7 @@ async function render(
   fixture.componentRef.setInput('changeCount', inputs.changeCount ?? 1);
   fixture.componentRef.setInput('unchangedCount', inputs.unchangedCount ?? 1);
   fixture.componentRef.setInput('showUnchangedInChanges', inputs.showUnchangedInChanges ?? false);
+  fixture.componentRef.setInput('projects', inputs.projects ?? []);
   fixture.detectChanges();
   return fixture;
 }
@@ -110,6 +112,34 @@ describe('ReportGalleryComponent', () => {
     fixture.componentInstance.toggleUnchanged.subscribe(() => toggled.push(1));
     element.querySelector<HTMLButtonElement>('[data-testid="unchanged-toggle"]')!.click();
     expect(toggled).toEqual([1]);
+  });
+
+  it('labels retained group evidence and current capture status without conflating them', async () => {
+    const fixture = await render({
+      projects: [
+        {
+          app: 'consumer-dashboard',
+          capture: {
+            status: 'not-affected',
+            scope: 'affected',
+            complete: false,
+            reason: 'current-capture-not-affected',
+          },
+          evidence: {
+            retained: true,
+            reason: 'current-capture-not-affected',
+            run: { runId: 101, attempt: 1, commit: 'abc123' },
+          },
+        },
+      ],
+    });
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('[data-testid="group-retained"]')?.textContent).toContain(
+      'Retained evidence',
+    );
+    expect(element.querySelector('[data-testid="group-capture-status"]')?.textContent).toContain(
+      'Not affected',
+    );
   });
 
   it('shows distinct empty states for gallery and changes views', async () => {

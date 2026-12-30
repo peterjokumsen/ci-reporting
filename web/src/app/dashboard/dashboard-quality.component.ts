@@ -49,5 +49,27 @@ export class DashboardQualityComponent {
     return areVisualCountsComparable(this.report());
   }
 
+  retentionLabel(status: string): string {
+    switch (status) {
+      case 'applied':
+        return 'Retained visual evidence applied';
+      case 'none':
+        return 'No retained visual evidence';
+      case 'unavailable':
+        return 'Retained visual evidence unavailable';
+      default:
+        return status || 'unknown';
+    }
+  }
 
+  captureLabel(status: string): string {
+    switch (status) {
+      case 'not-affected':
+        return 'Not affected';
+      case 'not-run':
+        return 'Not run';
+      default:
+        return statusLabel(status);
+    }
+  }
 }

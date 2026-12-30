@@ -73,6 +73,97 @@ describe('ReportOverviewComponent', () => {
     expect(element.textContent).toContain('Report status details');
   });
 
+  it('renders retained per-project evidence, current capture status and original provenance separately', async () => {
+    const fixture = await render(
+      makeManifest({
+        current: {
+          runId: 103,
+          runUrl: 'https://github.com/example-org/example-app/actions/runs/103',
+          commit: 'latest123',
+          branch: 'main',
+          capturedAt: '2026-12-26T11:00:00Z',
+          status: 'partial',
+          scope: 'affected',
+        },
+        capture: { status: 'partial', scope: 'affected', complete: false },
+        projects: [
+          {
+            app: 'consumer-dashboard',
+            capture: {
+              status: 'not-affected',
+              scope: 'affected',
+              complete: false,
+              reason: 'current-capture-not-affected',
+              run: { runId: 103, attempt: 1, commit: 'latest123', branch: 'main' },
+            },
+            evidence: {
+              retained: true,
+              reason: 'current-capture-not-affected',
+              run: {
+                runId: 102,
+                attempt: 2,
+                commit: fullSha,
+                branch: 'main',
+                capturedAt: '2026-12-24T09:30:00Z',
+                runUrl: 'https://github.com/example-org/example-app/actions/runs/102',
+              },
+            },
+            baseline: {
+              label: 'ci.yml run #100',
+              workflow: 'ci.yml',
+              artifactName: 'shots',
+              artifactId: 44,
+              run: {
+                runId: 100,
+                attempt: 1,
+                commit: 'abcdef1234567890abcdef1234567890abcdef12',
+                branch: 'main',
+                capturedAt: '2026-12-23T09:30:00Z',
+                runUrl: 'https://github.com/example-org/example-app/actions/runs/100',
+              },
+            },
+          },
+        ],
+        retention: {
+          status: 'applied',
+          reason: 'retained-projects',
+          retainedProjects: ['consumer-dashboard'],
+          retiredProjects: [{ app: 'old-app', retiredAt: '2026-12-25T00:00:00Z' }],
+          maxProjects: 50,
+          maxAgeDays: 30,
+          snapshotRun: { runId: 102, attempt: 2, commit: fullSha },
+        },
+      }),
+    );
+    const element = fixture.nativeElement as HTMLElement;
+    const card = element.querySelector<HTMLElement>('[data-testid="project-card"]');
+    expect(card).not.toBeNull();
+    expect(card?.querySelector('[data-testid="project-retained"]')?.textContent).toContain(
+      'Retained evidence',
+    );
+    expect(card?.querySelector('[data-testid="project-capture"]')?.textContent).toContain(
+      'Not affected',
+    );
+    expect(card?.querySelector('[data-testid="project-evidence-detail"]')?.textContent).toContain(
+      'run #102 attempt 2',
+    );
+    expect(card?.querySelector('[data-testid="project-evidence-detail"] code.commit-short')?.textContent).toContain(
+      'f9e8d7c6b5a4',
+    );
+    expect(card?.querySelector('[data-testid="project-baseline"]')?.textContent).toContain(
+      'ci.yml run #100',
+    );
+    expect(card?.querySelector('[data-testid="project-baseline"]')?.textContent).toContain(
+      'artifact shots #44',
+    );
+    expect(element.querySelector('[data-testid="retention-summary"]')?.textContent).toContain(
+      'Retained evidence applied',
+    );
+    expect(element.querySelector('[data-testid="retention-summary"]')?.textContent).toContain(
+      'retained projects: consumer-dashboard',
+    );
+  });
+
   it('keeps missing legacy metadata truthful without fabricated hashes or dates', async () => {
     const fixture = await render(
       makeManifest({

@@ -51,6 +51,38 @@
   overflow-wrap: anywhere;
 }
 
+.entry-provenance {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0;
+  color: var(--report-text-muted);
+  font-size: var(--report-font-size-xs);
+  overflow-wrap: anywhere;
+}
+
+.retained-badge,
+.current-badge {
+  display: inline-flex;
+  padding: 0.1rem 0.4rem;
+  border: var(--report-border-width) solid var(--report-border);
+  border-radius: var(--report-radius-pill);
+  font-weight: 700;
+}
+
+.retained-badge {
+  border-color: var(--report-notice-warning-border);
+  background: var(--report-notice-warning-bg);
+  color: var(--report-notice-warning-fg);
+}
+
+.current-badge {
+  border-color: var(--report-status-new-border);
+  background: var(--report-status-new-bg);
+  color: var(--report-status-new-fg);
+}
+
 .image-button {
   display: flex;
   align-items: center;

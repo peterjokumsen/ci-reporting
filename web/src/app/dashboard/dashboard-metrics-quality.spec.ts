@@ -130,6 +130,165 @@ describe('DashboardQualityComponent', () => {
     expect(opened).toBe(1);
   });
 
+  it('distinguishes current capture status from retained visual evidence and provenance', async () => {
+    const fixture = await renderQuality(
+      makeDashboardFixture({
+        visual: {
+          ...structuredClone(GREEN_DASHBOARD_FIXTURE.visual),
+          projects: [
+            {
+              app: 'consumer-dashboard',
+              capture: {
+                app: 'consumer-dashboard',
+                status: 'not-affected',
+                scope: 'affected',
+                complete: false,
+                reason: 'current-capture-not-affected',
+                provenance: null,
+              },
+              evidence: {
+                retained: true,
+                reason: 'current-capture-not-affected',
+                refreshed: 'retained',
+                provenance: {
+                  runId: 90,
+                  attempt: 2,
+                  runUrl: 'https://github.com/example-org/example-app/actions/runs/90',
+                  commit: 'abcdef1234567890abcdef1234567890abcdef12',
+                  branch: 'main',
+                  pullRequest: null,
+                  capturedAt: '2026-12-20T10:00:00Z',
+                  status: 'succeeded',
+                  scope: 'full',
+                },
+              },
+              baseline: {
+                status: 'valid',
+                label: 'ci.yml run #80',
+                reason: null,
+                provenance: {
+                  runId: 80,
+                  attempt: 1,
+                  runUrl: 'https://github.com/example-org/example-app/actions/runs/80',
+                  commit: '1234567890abcdef1234567890abcdef12345678',
+                  branch: 'main',
+                  pullRequest: null,
+                  capturedAt: '2026-12-19T10:00:00Z',
+                  status: 'succeeded',
+                  scope: 'full',
+                },
+              },
+            },
+          ],
+          retention: {
+            status: 'applied',
+            reason: 'retained-projects',
+            retainedProjects: ['consumer-dashboard'],
+            retiredProjects: [],
+            expiredProjects: ['old-app'],
+            prunedProjects: ['pruned-app'],
+            maxProjects: 50,
+            maxAgeDays: 30,
+            snapshotProvenance: {
+              runId: 90,
+              attempt: 2,
+              runUrl: 'https://github.com/example-org/example-app/actions/runs/90',
+              commit: 'abcdef1234567890abcdef1234567890abcdef12',
+              branch: 'main',
+              pullRequest: null,
+              capturedAt: '2026-12-20T10:00:00Z',
+              status: 'succeeded',
+              scope: 'full',
+            },
+          },
+        },
+      }),
+    );
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('[data-testid="visual-retention"]')?.textContent).toContain(
+      'Retained visual evidence applied',
+    );
+    expect(element.querySelector('[data-testid="visual-retention"]')?.textContent).toContain(
+      'old-app',
+    );
+    const row = element.querySelector('[data-testid="visual-projects"] tr[data-project="consumer-dashboard"]');
+    expect(row?.textContent).toContain('Not affected');
+    expect(row?.textContent).toContain('Retained evidence');
+    expect(row?.textContent).toContain('run #90');
+    expect(row?.textContent).toContain('attempt 2');
+    expect(row?.textContent).toContain('abcdef123456');
+    expect(row?.textContent).toContain('ci.yml run #80');
+    expect(row?.textContent).toContain('1234567890ab');
+  });
+
+  it('labels retention unavailable/none/default and capture statuses truthfully', async () => {
+    for (const [status, expected] of [
+      ['unavailable', 'Retained visual evidence unavailable'],
+      ['none', 'No retained visual evidence'],
+      ['other', 'other'],
+    ] as const) {
+      const fixture = await renderQuality(
+        makeDashboardFixture({
+          visual: {
+            ...structuredClone(GREEN_DASHBOARD_FIXTURE.visual),
+            retention: {
+              status,
+              reason: null,
+              retainedProjects: [],
+              retiredProjects: [],
+              snapshotProvenance: null,
+            },
+            projects: [
+              {
+                app: 'alpha',
+                capture: {
+                  app: 'alpha',
+                  status: 'not-run',
+                  scope: 'full',
+                  complete: false,
+                  reason: null,
+                  provenance: null,
+                },
+                evidence: null,
+                baseline: null,
+              },
+            ],
+          },
+        }),
+      );
+      const element = fixture.nativeElement as HTMLElement;
+      expect(element.querySelector('[data-testid="visual-retention"]')?.textContent).toContain(
+        expected,
+      );
+      expect(element.querySelector('[data-testid="visual-projects"]')?.textContent).toContain(
+        'Not run',
+      );
+    }
+    const fixture = await renderQuality(
+      makeDashboardFixture({
+        visual: {
+          ...structuredClone(GREEN_DASHBOARD_FIXTURE.visual),
+          projects: [
+            {
+              app: 'alpha',
+              capture: {
+                app: 'alpha',
+                status: 'custom-status',
+                scope: 'full',
+                complete: true,
+                reason: null,
+                provenance: null,
+              },
+              evidence: null,
+              baseline: null,
+            },
+          ],
+        },
+      }),
+    );
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('custom-status');
+  });
+
   it('keeps unavailable/missing quality evidence explicit', async () => {
     const fixture = await renderQuality(
       makeDashboardFixture({

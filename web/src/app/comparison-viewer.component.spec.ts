@@ -46,6 +46,7 @@ async function render(
     reducedMotion?: boolean;
     copyStatus?: string | null;
     copyFallbackUrl?: string | null;
+    project?: import('./manifest').ScreenshotProjectVisual | null;
   } = {},
 ): Promise<ComponentFixture<ComparisonViewerComponent>> {
   await TestBed.configureTestingModule({
@@ -53,6 +54,7 @@ async function render(
   }).compileComponents();
   const fixture = TestBed.createComponent(ComparisonViewerComponent);
   fixture.componentRef.setInput('entry', overrides.entry ?? changed);
+  fixture.componentRef.setInput('project', overrides.project ?? null);
   fixture.componentRef.setInput('entries', overrides.entries ?? [changed, newEntry]);
   fixture.componentRef.setInput('viewerIndex', overrides.viewerIndex ?? 0);
   fixture.componentRef.setInput('mode', overrides.mode ?? 'side-by-side');
@@ -136,6 +138,57 @@ describe('ComparisonViewerComponent', () => {
     expect(closes).toBe(1);
     component.onEscape();
     expect(closes).toBe(2);
+  });
+
+  it('shows retained original capture and baseline provenance while preserving comparison modes', async () => {
+    const fixture = await render({
+      project: {
+        app: 'consumer-dashboard',
+        capture: {
+          status: 'not-affected',
+          scope: 'affected',
+          complete: false,
+          reason: 'current-capture-not-affected',
+        },
+        evidence: {
+          retained: true,
+          reason: 'current-capture-not-affected',
+          run: {
+            runId: 90,
+            attempt: 2,
+            commit: 'abcdef1234567890abcdef1234567890abcdef12',
+            capturedAt: '2026-12-20T10:00:00Z',
+          },
+        },
+        baseline: {
+          label: 'ci.yml run #80',
+          artifactName: 'shots',
+          artifactId: 80,
+          run: { runId: 80, attempt: 1, commit: '1234567890abcdef1234567890abcdef12345678' },
+        },
+      },
+    });
+    const dialog = (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>(
+      '[data-testid="lightbox"]',
+    )!;
+    const evidence = dialog.querySelector('[data-testid="viewer-project-evidence"]')?.textContent ?? '';
+    expect(evidence).toContain('Retained visual evidence (not captured by the latest CI run)');
+    expect(evidence).toContain('run #90');
+    expect(evidence).toContain('attempt 2');
+    expect(evidence).toContain('commit abcdef123456');
+    expect(evidence).toContain('current-capture-not-affected');
+    const baseline = dialog.querySelector('[data-testid="viewer-project-baseline"]')?.textContent ?? '';
+    expect(baseline).toContain('Baseline: ci.yml run #80');
+    expect(baseline).toContain('run #80');
+    expect(baseline).toContain('artifact shots #80');
+    // Comparison modes still render baseline/current/diff correctly for retained evidence.
+    clickButton(dialog, 'Pixel diff');
+    fixture.componentRef.setInput('mode', 'diff');
+    fixture.detectChanges();
+    expect(dialog.querySelector('.viewer-figure figcaption')?.textContent).toContain('Pixel diff');
+    fixture.componentRef.setInput('mode', 'overlay');
+    fixture.detectChanges();
+    expect(dialog.querySelectorAll('input[type="range"]')).toHaveLength(1);
   });
 
   it('handles keyboard navigation, focus trapping and disables form-control arrow hijacking', async () => {

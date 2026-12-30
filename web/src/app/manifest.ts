@@ -4,8 +4,21 @@ export type ScreenshotPlatform = (typeof SCREENSHOT_PLATFORMS)[number];
 export const SCREENSHOT_STATUSES = ['changed', 'new', 'removed', 'unchanged'] as const;
 export type ScreenshotStatus = (typeof SCREENSHOT_STATUSES)[number];
 
-export const CAPTURE_STATUSES = ['succeeded', 'failed', 'partial', 'not-run', 'unknown'] as const;
+export const CAPTURE_STATUSES = [
+  'succeeded',
+  'failed',
+  'partial',
+  'not-run',
+  'not-affected',
+  'unknown',
+] as const;
 export type CaptureStatus = (typeof CAPTURE_STATUSES)[number];
+
+export const RETENTION_STATUSES = ['applied', 'none', 'unavailable'] as const;
+export type RetentionStatus = (typeof RETENTION_STATUSES)[number];
+
+export const BASELINE_STATUSES = ['available', 'awaiting-baseline', 'unavailable'] as const;
+export type BaselineStatus = (typeof BASELINE_STATUSES)[number];
 
 export const COMPARISON_STATUSES = [
   'compared',
@@ -46,10 +59,65 @@ export interface ScreenshotComparisonInfo {
   run?: ScreenshotRunProvenance;
 }
 
+export interface ScreenshotBaselineProject {
+  app: string;
+  status: BaselineStatus;
+  label: string;
+  reason?: string;
+  workflow?: string;
+  artifactName?: string;
+  artifactId?: number;
+  run?: ScreenshotRunProvenance;
+}
+
 export interface ScreenshotBaseline {
   label: string;
   reason?: string;
+  workflow?: string;
+  artifactName?: string;
+  artifactId?: number;
   run?: ScreenshotRunProvenance;
+  projects?: ScreenshotBaselineProject[];
+}
+
+export interface ScreenshotProjectCapture {
+  status: CaptureStatus;
+  scope?: CaptureScope;
+  complete?: boolean;
+  reason?: string;
+  run?: ScreenshotRunProvenance;
+}
+
+export interface ScreenshotProjectEvidence {
+  run?: ScreenshotRunProvenance;
+  retained?: boolean;
+  reason?: string;
+  refreshed?: string;
+}
+
+export interface ScreenshotProjectVisual {
+  app: string;
+  capture: ScreenshotProjectCapture;
+  evidence?: ScreenshotProjectEvidence;
+  baseline?: ScreenshotBaseline;
+}
+
+export interface ScreenshotRetiredProject {
+  app: string;
+  retiredAt: string;
+  reason?: string;
+}
+
+export interface ScreenshotRetention {
+  status: RetentionStatus;
+  reason?: string;
+  retainedProjects?: string[];
+  retiredProjects?: ScreenshotRetiredProject[];
+  expiredProjects?: string[];
+  prunedProjects?: string[];
+  maxProjects?: number;
+  maxAgeDays?: number;
+  snapshotRun?: ScreenshotRunProvenance;
 }
 
 export const EXPECTED_SCENARIO_THEMES = ['light', 'dark', 'both', 'any'] as const;
@@ -105,6 +173,8 @@ export interface ScreenshotManifest {
   current?: ScreenshotRunProvenance;
   capture?: ScreenshotCaptureInfo;
   comparison?: ScreenshotComparisonInfo;
+  projects?: ScreenshotProjectVisual[];
+  retention?: ScreenshotRetention;
   expected?: ExpectedScreenshotScenario[];
   summary: ScreenshotManifestSummary;
   entries: ScreenshotManifestEntry[];
@@ -595,27 +665,377 @@ function validateComparisonInfo(value: unknown, errors: string[]): ScreenshotCom
   return errors.length === before ? result : null;
 }
 
-function validateBaseline(value: unknown, errors: string[]): ScreenshotBaseline | undefined {
+function validateBaseline(
+  value: unknown,
+  errors: string[],
+  prefix = 'baseline',
+): ScreenshotBaseline | undefined {
   if (value === undefined) return undefined;
   if (!isRecord(value) || !isNonEmptyString(value['label'])) {
-    errors.push('baseline.label must be a non-empty string');
+    errors.push(`${prefix}.label must be a non-empty string`);
     return undefined;
   }
   const baseline: ScreenshotBaseline = { label: value['label'] };
   const reason = readOptional(
     value,
     'reason',
-    'baseline',
+    prefix,
     isNonEmptyString,
     'reason must be a non-empty string',
     errors,
   );
   if (reason !== undefined) baseline.reason = reason;
+  for (const field of ['workflow', 'artifactName'] as const) {
+    const text = readOptional(
+      value,
+      field,
+      prefix,
+      isNonEmptyString,
+      `${field} must be a non-empty string`,
+      errors,
+    );
+    if (text !== undefined) baseline[field] = text;
+  }
+  const artifactId = readOptional(
+    value,
+    'artifactId',
+    prefix,
+    isCount,
+    'artifactId must be a non-negative integer',
+    errors,
+  );
+  if (artifactId !== undefined) baseline.artifactId = artifactId;
   if (value['run'] !== undefined) {
-    const run = validateRunProvenance('baseline.run', value['run'], errors);
+    const run = validateRunProvenance(`${prefix}.run`, value['run'], errors);
     if (run) baseline.run = run;
   }
+  if (value['projects'] !== undefined) {
+    baseline.projects = validateBaselineProjects(value['projects'], `${prefix}.projects`, errors);
+  }
   return baseline;
+}
+
+function validateBaselineProjects(
+  value: unknown,
+  prefix: string,
+  errors: string[],
+): ScreenshotBaselineProject[] | undefined {
+  if (!Array.isArray(value) || value.length > 1000) {
+    errors.push(`${prefix} must be a bounded array`);
+    return undefined;
+  }
+  const projects: ScreenshotBaselineProject[] = [];
+  const seen = new Set<string>();
+  let valid = true;
+  value.forEach((item, index) => {
+    const itemPrefix = `${prefix}[${index}]`;
+    if (!isRecord(item)) {
+      errors.push(`${itemPrefix} must be an object`);
+      valid = false;
+      return;
+    }
+    if (!isNonEmptyString(item['app'])) {
+      errors.push(`${itemPrefix}.app must be a non-empty string`);
+      valid = false;
+      return;
+    }
+    if (seen.has(item['app'])) {
+      errors.push(`${itemPrefix} duplicates ${item['app']}`);
+      valid = false;
+      return;
+    }
+    seen.add(item['app']);
+    if (!isAllowedValue(item['status'], BASELINE_STATUSES)) {
+      errors.push(`${itemPrefix}.status must be available, awaiting-baseline, or unavailable`);
+      valid = false;
+    }
+    if (!isNonEmptyString(item['label'])) {
+      errors.push(`${itemPrefix}.label must be a non-empty string`);
+      valid = false;
+    }
+    const project: ScreenshotBaselineProject = {
+      app: item['app'],
+      status: item['status'] as BaselineStatus,
+      label: isNonEmptyString(item['label']) ? item['label'] : '',
+    };
+    for (const field of ['reason', 'workflow', 'artifactName'] as const) {
+      const text = readOptional(
+        item,
+        field,
+        itemPrefix,
+        isNonEmptyString,
+        `${field} must be a non-empty string`,
+        errors,
+      );
+      if (text !== undefined) project[field] = text;
+    }
+    const artifactId = readOptional(
+      item,
+      'artifactId',
+      itemPrefix,
+      isCount,
+      'artifactId must be a non-negative integer',
+      errors,
+    );
+    if (artifactId !== undefined) project.artifactId = artifactId;
+    if (item['run'] !== undefined) {
+      const run = validateRunProvenance(`${itemPrefix}.run`, item['run'], errors);
+      if (run) project.run = run;
+    }
+    if (valid) projects.push(project);
+  });
+  return valid ? projects : undefined;
+}
+
+function validateOptionalStringArray(
+  value: unknown,
+  prefix: string,
+  errors: string[],
+): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!isStringArray(value) || value.length > 1000) {
+    errors.push(`${prefix} must be a bounded array of non-empty strings`);
+    return undefined;
+  }
+  return [...value];
+}
+
+function validateProjectCapture(
+  value: unknown,
+  prefix: string,
+  errors: string[],
+): ScreenshotProjectCapture | undefined {
+  if (!isRecord(value)) {
+    errors.push(`${prefix} must be an object`);
+    return undefined;
+  }
+  if (!isCaptureStatus(value['status'])) {
+    errors.push(`${prefix}.status is not a supported capture status`);
+    return undefined;
+  }
+  const capture: ScreenshotProjectCapture = { status: value['status'] };
+  const scope = readOptional(
+    value,
+    'scope',
+    prefix,
+    isCaptureScope,
+    'scope is not a supported capture scope',
+    errors,
+  );
+  if (scope !== undefined) capture.scope = scope;
+  const complete = readOptional(
+    value,
+    'complete',
+    prefix,
+    isBooleanValue,
+    'complete must be a boolean',
+    errors,
+  );
+  if (complete !== undefined) capture.complete = complete;
+  const reason = readOptional(
+    value,
+    'reason',
+    prefix,
+    isNonEmptyString,
+    'reason must be a non-empty string',
+    errors,
+  );
+  if (reason !== undefined) capture.reason = reason;
+  if (value['run'] !== undefined) {
+    const run = validateRunProvenance(`${prefix}.run`, value['run'], errors);
+    if (run) capture.run = run;
+  }
+  return capture;
+}
+
+function validateProjectEvidence(
+  value: unknown,
+  prefix: string,
+  errors: string[],
+): ScreenshotProjectEvidence | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) {
+    errors.push(`${prefix} must be an object`);
+    return undefined;
+  }
+  const evidence: ScreenshotProjectEvidence = {};
+  const retained = readOptional(
+    value,
+    'retained',
+    prefix,
+    isBooleanValue,
+    'retained must be a boolean',
+    errors,
+  );
+  if (retained !== undefined) evidence.retained = retained;
+  for (const field of ['reason', 'refreshed'] as const) {
+    const text = readOptional(
+      value,
+      field,
+      prefix,
+      isNonEmptyString,
+      `${field} must be a non-empty string`,
+      errors,
+    );
+    if (text !== undefined) evidence[field] = text;
+  }
+  if (evidence.retained === true && !evidence.reason) {
+    errors.push(`${prefix}.reason is required for retained evidence`);
+  }
+  if (value['run'] !== undefined) {
+    const run = validateRunProvenance(`${prefix}.run`, value['run'], errors);
+    if (run) evidence.run = run;
+  }
+  return evidence;
+}
+
+function validateProjects(value: unknown, errors: string[]): ScreenshotProjectVisual[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 1000) {
+    errors.push('projects must be a bounded array');
+    return undefined;
+  }
+  const projects: ScreenshotProjectVisual[] = [];
+  const seen = new Set<string>();
+  let valid = true;
+  value.forEach((item, index) => {
+    const prefix = `projects[${index}]`;
+    if (!isRecord(item)) {
+      errors.push(`${prefix} must be an object`);
+      valid = false;
+      return;
+    }
+    if (!isNonEmptyString(item['app'])) {
+      errors.push(`${prefix}.app must be a non-empty string`);
+      valid = false;
+      return;
+    }
+    if (seen.has(item['app'])) {
+      errors.push(`${prefix} duplicates ${item['app']}`);
+      valid = false;
+      return;
+    }
+    seen.add(item['app']);
+    const capture = validateProjectCapture(item['capture'], `${prefix}.capture`, errors);
+    if (!capture) {
+      valid = false;
+      return;
+    }
+    const project: ScreenshotProjectVisual = { app: item['app'], capture };
+    const evidence = validateProjectEvidence(item['evidence'], `${prefix}.evidence`, errors);
+    if (evidence !== undefined) project.evidence = evidence;
+    if (item['baseline'] !== undefined) {
+      const baseline = validateBaseline(item['baseline'], errors, `${prefix}.baseline`);
+      if (baseline) project.baseline = baseline;
+    }
+    if (valid) projects.push(project);
+  });
+  return valid ? projects : undefined;
+}
+
+function validateRetention(value: unknown, errors: string[]): ScreenshotRetention | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) {
+    errors.push('retention must be an object');
+    return undefined;
+  }
+  if (!isAllowedValue(value['status'], RETENTION_STATUSES)) {
+    errors.push('retention.status must be applied, none, or unavailable');
+    return undefined;
+  }
+  const retention: ScreenshotRetention = { status: value['status'] };
+  applyRetentionOptionalFields(value, retention, errors);
+  applyRetentionRetiredProjects(value, retention, errors);
+  applyRetentionSnapshotRun(value, retention, errors);
+  return retention;
+}
+
+function applyRetentionOptionalFields(
+  value: Record<string, unknown>,
+  retention: ScreenshotRetention,
+  errors: string[],
+): void {
+  const reason = readOptional(
+    value,
+    'reason',
+    'retention',
+    isNonEmptyString,
+    'reason must be a non-empty string',
+    errors,
+  );
+  if (reason !== undefined) retention.reason = reason;
+  for (const field of ['retainedProjects', 'expiredProjects', 'prunedProjects'] as const) {
+    const values = validateOptionalStringArray(value[field], `retention.${field}`, errors);
+    if (values !== undefined) retention[field] = values;
+  }
+  for (const field of ['maxProjects', 'maxAgeDays'] as const) {
+    const count = readOptional(
+      value,
+      field,
+      'retention',
+      isPositiveInteger,
+      `${field} must be a positive integer`,
+      errors,
+    );
+    if (count !== undefined) retention[field] = count;
+  }
+}
+
+function applyRetentionRetiredProjects(
+  value: Record<string, unknown>,
+  retention: ScreenshotRetention,
+  errors: string[],
+): void {
+  const raw = value['retiredProjects'];
+  if (raw === undefined) return;
+  if (!Array.isArray(raw) || raw.length > 1000) {
+    errors.push('retention.retiredProjects must be a bounded array');
+    return;
+  }
+  const retired: ScreenshotRetiredProject[] = [];
+  raw.forEach((item, index) => {
+    const project = validateRetiredProjectItem(item, `retention.retiredProjects[${index}]`, errors);
+    if (project) retired.push(project);
+  });
+  retention.retiredProjects = retired;
+}
+
+function validateRetiredProjectItem(
+  item: unknown,
+  prefix: string,
+  errors: string[],
+): ScreenshotRetiredProject | undefined {
+  if (!isRecord(item)) {
+    errors.push(`${prefix} must be an object`);
+    return undefined;
+  }
+  if (!isNonEmptyString(item['app'])) {
+    errors.push(`${prefix}.app must be a non-empty string`);
+    return undefined;
+  }
+  if (!isIsoTimestamp(item['retiredAt'])) {
+    errors.push(`${prefix}.retiredAt must be an ISO timestamp`);
+    return undefined;
+  }
+  const project: ScreenshotRetiredProject = { app: item['app'], retiredAt: item['retiredAt'] };
+  if (item['reason'] !== undefined) {
+    if (!isNonEmptyString(item['reason'])) {
+      errors.push(`${prefix}.reason must be a non-empty string`);
+    } else {
+      project.reason = item['reason'];
+    }
+  }
+  return project;
+}
+
+function applyRetentionSnapshotRun(
+  value: Record<string, unknown>,
+  retention: ScreenshotRetention,
+  errors: string[],
+): void {
+  if (value['snapshotRun'] === undefined) return;
+  const run = validateRunProvenance('retention.snapshotRun', value['snapshotRun'], errors);
+  if (run) retention.snapshotRun = run;
 }
 
 function validateOptionalRun(
@@ -740,6 +1160,8 @@ export function validateManifest(value: unknown): ManifestValidationResult {
   const current = validateOptionalRun(value['current'], 'current', errors);
   const capture = validateOptionalCapture(value['capture'], errors);
   const comparison = validateOptionalComparison(value['comparison'], errors);
+  const projects = validateProjects(value['projects'], errors);
+  const retention = validateRetention(value['retention'], errors);
   const expectedScenarios =
     value['expected'] === undefined
       ? undefined
@@ -760,6 +1182,8 @@ export function validateManifest(value: unknown): ManifestValidationResult {
       ...(current ? { current } : {}),
       ...(capture ? { capture } : {}),
       ...(comparison ? { comparison } : {}),
+      ...(projects ? { projects } : {}),
+      ...(retention ? { retention } : {}),
       ...(expectedScenarios ? { expected: expectedScenarios } : {}),
       summary,
       entries,

@@ -23,12 +23,14 @@ const changed: ScreenshotManifestEntry = {
 
 async function render(
   entry: ScreenshotManifestEntry,
+  project: import('./manifest').ScreenshotProjectVisual | null = null,
 ): Promise<ComponentFixture<ReportScreenshotCardComponent>> {
   await TestBed.configureTestingModule({
     imports: [ReportScreenshotCardComponent],
   }).compileComponents();
   const fixture = TestBed.createComponent(ReportScreenshotCardComponent);
   fixture.componentRef.setInput('entry', entry);
+  fixture.componentRef.setInput('project', project);
   fixture.detectChanges();
   return fixture;
 }
@@ -86,6 +88,34 @@ describe('ReportScreenshotCardComponent', () => {
       expect(element.querySelector('img')?.getAttribute('loading')).toBe('lazy');
       TestBed.resetTestingModule();
     }
+  });
+
+  it('labels retained evidence and original capture provenance separately from the current run', async () => {
+    const fixture = await render(changed, {
+      app: 'consumer-dashboard',
+      capture: {
+        status: 'not-affected',
+        scope: 'affected',
+        complete: false,
+        reason: 'current-capture-not-affected',
+        run: { runId: 102, attempt: 1, commit: 'latest123' },
+      },
+      evidence: {
+        retained: true,
+        reason: 'current-capture-not-affected',
+        run: { runId: 101, attempt: 2, commit: 'abcdef1234567890abcdef1234567890abcdef12' },
+      },
+    });
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('[data-testid="entry-retained"]')?.textContent).toContain(
+      'Retained',
+    );
+    const provenance = element.querySelector('[data-testid="entry-provenance"]')?.textContent ?? '';
+    expect(provenance).toContain('run #101');
+    expect(provenance).toContain('attempt 2');
+    expect(provenance).toContain('commit abcdef123456');
+    expect(provenance).toContain('current-capture-not-affected');
+    expect(provenance).not.toContain('run #102');
   });
 
   it('marks mobile captures for responsive card layout and preserves full image aspect ratios', async () => {

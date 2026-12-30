@@ -2,6 +2,25 @@
   display: block;
 }
 
+.evidence-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.45rem;
+  border: var(--report-border-width) solid var(--report-border);
+  border-radius: var(--report-radius-pill);
+  background: var(--report-surface-variant);
+  color: var(--report-text-muted);
+  font-size: var(--report-font-size-xs);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.evidence-chip--retained {
+  border-color: var(--report-notice-warning-border);
+  background: var(--report-notice-warning-bg);
+  color: var(--report-notice-warning-fg);
+}
+
 .group-body[hidden] {
   display: none;
 }

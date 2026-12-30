@@ -304,6 +304,7 @@ export interface DashboardVisualCounts {
 
 export interface DashboardRunProvenance {
   runId: number | null;
+  attempt?: number;
   runUrl: string;
   commit: string;
   branch: string;
@@ -311,6 +312,57 @@ export interface DashboardRunProvenance {
   capturedAt: string | null;
   status: string | null;
   scope: string | null;
+}
+
+export interface DashboardVisualBaselineProject {
+  app: string;
+  status: string;
+  label: string;
+  reason: string | null;
+  workflow?: string;
+  artifactName?: string;
+  artifactId?: number | null;
+  provenance: DashboardRunProvenance | null;
+}
+
+export interface DashboardVisualProjectCapture {
+  app: string;
+  status: string;
+  scope?: string;
+  complete: boolean | null;
+  reason: string | null;
+  provenance: DashboardRunProvenance | null;
+}
+
+export interface DashboardVisualProjectEvidence {
+  retained: boolean;
+  reason: string | null;
+  refreshed: string | null;
+  provenance: DashboardRunProvenance | null;
+}
+
+export interface DashboardVisualProject {
+  app: string;
+  capture: DashboardVisualProjectCapture;
+  evidence: DashboardVisualProjectEvidence | null;
+  baseline: {
+    status: string;
+    label: string;
+    reason: string | null;
+    provenance: DashboardRunProvenance | null;
+  } | null;
+}
+
+export interface DashboardVisualRetention {
+  status: string;
+  reason: string | null;
+  retainedProjects: string[];
+  retiredProjects: Array<{ app: string; retiredAt: string; reason: string | null }>;
+  expiredProjects?: string[];
+  prunedProjects?: string[];
+  maxProjects?: number | null;
+  maxAgeDays?: number | null;
+  snapshotProvenance: DashboardRunProvenance | null;
 }
 
 export interface DashboardVisual {
@@ -322,6 +374,7 @@ export interface DashboardVisual {
     label: string;
     reason: string | null;
     provenance: DashboardRunProvenance | null;
+    projects?: DashboardVisualBaselineProject[];
   };
   capture: {
     status: string;
@@ -335,6 +388,8 @@ export interface DashboardVisual {
     reason: string | null;
     counts: DashboardVisualCounts | null;
   };
+  projects?: DashboardVisualProject[];
+  retention?: DashboardVisualRetention | null;
   counts: DashboardVisualCounts | null;
 }
 
@@ -436,6 +491,10 @@ function isNullableString(value: unknown, max = 1000): value is string | null {
 
 function isNullableNumber(value: unknown): value is number | null {
   return value === null || (typeof value === 'number' && Number.isFinite(value) && value >= 0);
+}
+
+function isCountValue(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
 function isCountOrNull(value: unknown): value is number | null {
@@ -1151,6 +1210,12 @@ function validateProvenance(value: unknown, prefix: string, errors: string[]): v
   );
   if (!isCountOrNull(value['runId']))
     errors.push(`${prefix}.runId must be a non-negative integer or null`);
+  if (
+    value['attempt'] !== undefined &&
+    (!isCountValue(value['attempt']) || value['attempt'] === 0)
+  ) {
+    errors.push(`${prefix}.attempt must be a positive integer`);
+  }
   checkUrl(value['runUrl'], `${prefix}.runUrl`, errors, true);
   for (const key of ['commit', 'branch'])
     checkString(value[key], `${prefix}.${key}`, errors, 300, true);
@@ -1183,6 +1248,137 @@ function validateVisualBaseline(value: unknown, errors: string[]): void {
   checkString(value['label'], 'visual.baseline.label', errors, 500, true);
   checkNullableString(value['reason'], 'visual.baseline.reason', errors, 500);
   validateProvenance(value['provenance'], 'visual.baseline.provenance', errors);
+  if (value['projects'] !== undefined) validateVisualBaselineProjects(value['projects'], errors);
+}
+
+function validateVisualBaselineProjects(value: unknown, errors: string[]): void {
+  if (!Array.isArray(value) || value.length > 1000) {
+    errors.push('visual.baseline.projects must be a bounded array');
+    return;
+  }
+  value.forEach((item, index) => {
+    const prefix = `visual.baseline.projects[${index}]`;
+    if (!isRecord(item)) {
+      errors.push(`${prefix} must be an object`);
+      return;
+    }
+    requireKeys(item, ['app', 'status', 'label', 'reason', 'provenance'], prefix, errors);
+    checkString(item['app'], `${prefix}.app`, errors, 200);
+    checkString(item['status'], `${prefix}.status`, errors, 100);
+    checkString(item['label'], `${prefix}.label`, errors, 500, true);
+    checkNullableString(item['reason'], `${prefix}.reason`, errors, 500);
+    validateProvenance(item['provenance'], `${prefix}.provenance`, errors);
+    for (const field of ['workflow', 'artifactName']) {
+      if (item[field] !== undefined) checkString(item[field], `${prefix}.${field}`, errors, 300);
+    }
+    if (item['artifactId'] !== undefined && !isCountOrNull(item['artifactId'])) {
+      errors.push(`${prefix}.artifactId must be a non-negative integer or null`);
+    }
+  });
+}
+
+function validateVisualProjects(value: unknown, errors: string[]): void {
+  if (!Array.isArray(value) || value.length > 1000) {
+    errors.push('visual.projects must be a bounded array');
+    return;
+  }
+  value.forEach((item, index) => validateVisualProject(item, index, errors));
+}
+
+function validateVisualProject(item: unknown, index: number, errors: string[]): void {
+  const prefix = `visual.projects[${index}]`;
+  if (!isRecord(item)) {
+    errors.push(`${prefix} must be an object`);
+    return;
+  }
+  requireKeys(item, ['app', 'capture', 'evidence', 'baseline'], prefix, errors);
+  checkString(item['app'], `${prefix}.app`, errors, 200);
+  validateVisualProjectCapture(item['capture'], `${prefix}.capture`, errors);
+  validateVisualProjectEvidence(item['evidence'], `${prefix}.evidence`, errors);
+  validateVisualProjectBaseline(item['baseline'], `${prefix}.baseline`, errors);
+}
+
+function validateVisualProjectCapture(value: unknown, prefix: string, errors: string[]): void {
+  if (!isRecord(value)) {
+    errors.push(`${prefix} must be an object`);
+    return;
+  }
+  requireKeys(
+    value,
+    ['app', 'status', 'scope', 'complete', 'reason', 'provenance'],
+    prefix,
+    errors,
+  );
+  checkString(value['app'], `${prefix}.app`, errors, 200);
+  checkString(value['status'], `${prefix}.status`, errors, 100);
+  if (value['complete'] !== null && typeof value['complete'] !== 'boolean') {
+    errors.push(`${prefix}.complete must be boolean or null`);
+  }
+  checkNullableString(value['reason'], `${prefix}.reason`, errors, 500);
+  validateProvenance(value['provenance'], `${prefix}.provenance`, errors);
+}
+
+function validateVisualProjectEvidence(value: unknown, prefix: string, errors: string[]): void {
+  if (value === null) return;
+  if (!isRecord(value)) {
+    errors.push(`${prefix} must be an object or null`);
+    return;
+  }
+  requireKeys(value, ['retained', 'reason', 'refreshed', 'provenance'], prefix, errors);
+  if (typeof value['retained'] !== 'boolean') {
+    errors.push(`${prefix}.retained must be a boolean`);
+  }
+  checkNullableString(value['reason'], `${prefix}.reason`, errors, 500);
+  checkNullableString(value['refreshed'], `${prefix}.refreshed`, errors, 200);
+  validateProvenance(value['provenance'], `${prefix}.provenance`, errors);
+}
+
+function validateVisualProjectBaseline(value: unknown, prefix: string, errors: string[]): void {
+  if (value === null) return;
+  if (!isRecord(value)) {
+    errors.push(`${prefix} must be an object or null`);
+    return;
+  }
+  validateVisualBaseline(value, errors);
+}
+
+function validateVisualRetention(value: unknown, errors: string[]): void {
+  if (value === null) return;
+  if (!isRecord(value)) {
+    errors.push('visual.retention must be an object or null');
+    return;
+  }
+  requireKeys(
+    value,
+    [
+      'status',
+      'reason',
+      'retainedProjects',
+      'retiredProjects',
+      'maxProjects',
+      'maxAgeDays',
+      'snapshotProvenance',
+    ],
+    'visual.retention',
+    errors,
+  );
+  checkString(value['status'], 'visual.retention.status', errors, 100);
+  checkNullableString(value['reason'], 'visual.retention.reason', errors, 500);
+  for (const field of ['retainedProjects', 'expiredProjects', 'prunedProjects']) {
+    if (value[field] === undefined) continue;
+    if (!Array.isArray(value[field]) || value[field].length > 1000) {
+      errors.push(`visual.retention.${field} must be a bounded array`);
+    }
+  }
+  if (!Array.isArray(value['retiredProjects']) || value['retiredProjects'].length > 1000) {
+    errors.push('visual.retention.retiredProjects must be a bounded array');
+  }
+  for (const field of ['maxProjects', 'maxAgeDays']) {
+    if (value[field] !== null && value[field] !== undefined && !isCountValue(value[field])) {
+      errors.push(`visual.retention.${field} must be a non-negative integer or null`);
+    }
+  }
+  validateProvenance(value['snapshotProvenance'], 'visual.retention.snapshotProvenance', errors);
 }
 
 function validateVisualCapture(value: unknown, errors: string[]): void {
@@ -1237,6 +1433,8 @@ function validateVisual(value: unknown, errors: string[]): void {
   validateVisualBaseline(value['baseline'], errors);
   validateVisualCapture(value['capture'], errors);
   validateVisualComparison(value['comparison'], errors);
+  if (value['projects'] !== undefined) validateVisualProjects(value['projects'], errors);
+  if (value['retention'] !== undefined) validateVisualRetention(value['retention'], errors);
   validateCounts(value['counts'], 'visual.counts', errors);
 }
 

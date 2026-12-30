@@ -309,6 +309,268 @@ describe('validateManifest', () => {
     expect(result.manifest?.current?.attempt).toBe(1);
   });
 
+  it('validates per-project capture, retained evidence, baseline and retention contracts', () => {
+    const base = makeManifest([makeEntry()]);
+    const value = {
+      ...base,
+      capture: { status: 'partial', scope: 'affected', complete: false },
+      baseline: {
+        label: 'per-project baselines',
+        reason: 'mixed-baselines',
+        projects: [
+          {
+            app: 'consumer-dashboard',
+            status: 'available',
+            label: 'ci.yml run #90',
+            workflow: 'ci.yml',
+            artifactName: 'shots',
+            artifactId: 123,
+            run: { runId: 90, attempt: 2, commit: 'base123', branch: 'main' },
+          },
+          {
+            app: 'other-app',
+            status: 'awaiting-baseline',
+            label: 'none (no compatible baseline for other-app)',
+            reason: 'no-prior-baseline',
+          },
+        ],
+      },
+      projects: [
+        {
+          app: 'consumer-dashboard',
+          capture: {
+            status: 'not-affected',
+            scope: 'affected',
+            complete: false,
+            reason: 'current-capture-not-affected',
+            run: { runId: 100, attempt: 1, commit: 'head123', branch: 'main' },
+          },
+          evidence: {
+            retained: true,
+            reason: 'current-capture-not-affected',
+            run: { runId: 80, attempt: 2, commit: 'old123', branch: 'main' },
+          },
+          baseline: {
+            label: 'ci.yml run #90',
+            workflow: 'ci.yml',
+            artifactName: 'shots',
+            artifactId: 123,
+            run: { runId: 90, attempt: 2, commit: 'base123', branch: 'main' },
+          },
+        },
+      ],
+      retention: {
+        status: 'applied',
+        reason: 'retained-projects',
+        retainedProjects: ['consumer-dashboard'],
+        retiredProjects: [
+          { app: 'retired-app', retiredAt: '2026-12-29T00:00:00Z', reason: 'explicit-retirement' },
+        ],
+        expiredProjects: ['expired-app'],
+        prunedProjects: ['pruned-app'],
+        maxProjects: 50,
+        maxAgeDays: 30,
+        snapshotRun: { runId: 80, attempt: 2, commit: 'old123', branch: 'main' },
+      },
+    };
+    const result = validateManifest(value);
+    expect(result.valid, result.errors.join('; ')).toBe(true);
+    expect(result.manifest?.projects?.[0].evidence?.retained).toBe(true);
+    expect(result.manifest?.retention?.retiredProjects).toHaveLength(1);
+    expect(result.manifest?.baseline?.projects?.[0].artifactId).toBe(123);
+
+    const invalidCases: unknown[] = [
+      { ...value, projects: [{ ...value.projects[0], app: '' }] },
+      {
+        ...value,
+        projects: [{ ...value.projects[0], capture: { status: 'wat' } }],
+      },
+      {
+        ...value,
+        projects: [
+          {
+            ...value.projects[0],
+            evidence: { retained: true },
+          },
+        ],
+      },
+      {
+        ...value,
+        projects: [value.projects[0], value.projects[0]],
+      },
+      {
+        ...value,
+        retention: { ...value.retention, status: 'restored' },
+      },
+      {
+        ...value,
+        retention: {
+          ...value.retention,
+          retiredProjects: [{ app: 'old', retiredAt: 'yesterday' }],
+        },
+      },
+      {
+        ...value,
+        baseline: {
+          ...value.baseline,
+          projects: [{ ...value.baseline.projects[0], status: 'unknown-status' }],
+        },
+      },
+      {
+        ...value,
+        baseline: {
+          ...value.baseline,
+          projects: [value.baseline.projects[0], value.baseline.projects[0]],
+        },
+      },
+      {
+        ...value,
+        projects: [
+          {
+            ...value.projects[0],
+            baseline: { label: '' },
+          },
+        ],
+      },
+    ];
+    for (const invalid of invalidCases) {
+      const invalidResult = validateManifest(invalid);
+      expect(invalidResult.valid).toBe(false);
+      expect(invalidResult.errors.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('covers per-project, baseline and retention validation branches', () => {
+    const entry = makeEntry();
+    const baselineProject = {
+      app: 'consumer-dashboard',
+      status: 'available',
+      label: 'ci.yml run #90',
+      reason: 'available',
+      workflow: 'ci.yml',
+      artifactName: 'shots',
+      artifactId: 12,
+      run: { runId: 90, attempt: 1, commit: 'abc', branch: 'main' },
+    };
+    const project = {
+      app: 'consumer-dashboard',
+      capture: {
+        status: 'not-affected',
+        scope: 'affected',
+        complete: false,
+        reason: 'project-not-affected',
+        run: { runId: 100, attempt: 2, commit: 'def', branch: 'main' },
+      },
+      evidence: {
+        run: { runId: 90, attempt: 1, commit: 'abc', branch: 'main' },
+        retained: true,
+        reason: 'current-capture-not-affected',
+        refreshed: 'retained',
+      },
+      baseline: baselineProject,
+    };
+    const retention = {
+      status: 'applied',
+      reason: 'retained-projects',
+      retainedProjects: ['consumer-dashboard'],
+      retiredProjects: [
+        { app: 'old-app', retiredAt: '2026-12-29T00:00:00Z', reason: 'explicit-retirement' },
+      ],
+      expiredProjects: ['expired-app'],
+      prunedProjects: ['pruned-app'],
+      maxProjects: 50,
+      maxAgeDays: 30,
+      snapshotRun: { runId: 90, attempt: 1, commit: 'abc', branch: 'main' },
+    };
+    const validValue = {
+      ...makeManifest([entry]),
+      baseline: { label: 'per-project baselines', projects: [baselineProject] },
+      capture: { status: 'not-affected', scope: 'affected', complete: false, apps: ['consumer-dashboard'], run: { runId: 100 } },
+      comparison: { status: 'compared', complete: true, run: { runId: 100 } },
+      projects: [project],
+      retention,
+    };
+    const valid = validateManifest(validValue);
+    expect(valid.valid, valid.errors.join('; ')).toBe(true);
+    expect(valid.manifest?.projects?.[0].baseline?.artifactId).toBe(12);
+    expect(valid.manifest?.retention?.snapshotRun?.runId).toBe(90);
+
+    // Exercise path/report edge cases.
+    for (const path of ['back\\slash.png', 'drive:path.png', '/absolute.png', '%2e%2e/secret.png']) {
+      const result = validateManifest({
+        ...makeManifest([]),
+        entries: [{ ...entry, status: 'unchanged', images: { current: path } }],
+        summary: { changed: 0, new: 0, removed: 0, unchanged: 1, total: 1 },
+      });
+      expect(result.valid).toBe(false);
+    }
+    expect(validateManifest({ ...makeManifest([]), entries: 'bad' }).valid).toBe(false);
+    expect(validateManifest({ ...makeManifest([]), entries: [null] }).valid).toBe(false);
+    expect(validateManifest({ ...makeManifest([]), entries: [{ ...entry, images: {} }] }).valid).toBe(false);
+    expect(validateManifest({ ...makeManifest([]), entries: [{ ...entry, app: '', diffPixels: 'x' }] }).valid).toBe(false);
+    expect(validateManifest({ ...makeManifest([]), summary: null }).valid).toBe(false);
+    expect(validateManifest({ ...makeManifest([]), summary: { changed: 'x', new: 0, removed: 0, unchanged: 0, total: 0 } }).valid).toBe(false);
+    expect(validateManifest({ ...validValue, current: null }).valid).toBe(false);
+    expect(validateManifest({ ...validValue, capture: null }).valid).toBe(false);
+    expect(validateManifest({ ...validValue, comparison: null }).valid).toBe(false);
+    expect(validateManifest({ ...validValue, expected: 'bad' }).valid).toBe(false);
+    expect(validateManifest({ ...validValue, expected: [null] }).valid).toBe(false);
+
+    const invalidMutations: Array<(value: any) => void> = [
+      (v) => { v.baseline.projects = 'bad'; },
+      (v) => { v.baseline.projects = Array.from({ length: 1001 }, () => baselineProject); },
+      (v) => { v.baseline.projects = [null]; },
+      (v) => { v.baseline.projects = [{ ...baselineProject, app: '' }]; },
+      (v) => { v.baseline.projects = [v.baseline.projects[0], { ...v.baseline.projects[0] }]; },
+      (v) => { v.baseline.projects = [{ ...baselineProject, status: 'bad' }]; },
+      (v) => { v.baseline.projects = [{ ...baselineProject, label: '' }]; },
+      (v) => { v.baseline.projects = [{ ...baselineProject, reason: 4 }]; },
+      (v) => { v.baseline.projects = [{ ...baselineProject, workflow: '' }]; },
+      (v) => { v.baseline.projects = [{ ...baselineProject, artifactId: -1 }]; },
+      (v) => { v.baseline.projects = [{ ...baselineProject, run: { runId: -1 } }]; },
+      (v) => { v.retention.retainedProjects = 'bad'; },
+      (v) => { v.retention.retainedProjects = [42]; },
+      (v) => { v.retention.expiredProjects = 'bad'; },
+      (v) => { v.retention.prunedProjects = 'bad'; },
+      (v) => { v.retention.maxProjects = 0; },
+      (v) => { v.retention.maxAgeDays = -1; },
+      (v) => { v.retention.retiredProjects = 'bad'; },
+      (v) => { v.retention.retiredProjects = [null]; },
+      (v) => { v.retention.retiredProjects = [{ ...retention.retiredProjects[0], app: '' }]; },
+      (v) => { v.retention.retiredProjects = [{ ...retention.retiredProjects[0], retiredAt: 'bad' }]; },
+      (v) => { v.retention.retiredProjects = [{ ...retention.retiredProjects[0], reason: '' }]; },
+      (v) => { v.retention.snapshotRun = { runUrl: 'ftp://bad' }; },
+      (v) => { v.projects = 'bad'; },
+      (v) => { v.projects = [null]; },
+      (v) => { v.projects = [{ ...project, app: '' }]; },
+      (v) => { v.projects = [project, project]; },
+      (v) => { v.projects = [{ ...project, capture: 'bad' }]; },
+      (v) => { v.projects = [{ ...project, capture: { ...project.capture, status: 'bad' } }]; },
+      (v) => { v.projects = [{ ...project, capture: { ...project.capture, scope: 'bad' } }]; },
+      (v) => { v.projects = [{ ...project, capture: { ...project.capture, complete: 'yes' } }]; },
+      (v) => { v.projects = [{ ...project, capture: { ...project.capture, reason: '' } }]; },
+      (v) => { v.projects = [{ ...project, capture: { ...project.capture, run: { runUrl: 'ftp://bad' } } }]; },
+      (v) => { v.projects = [{ ...project, evidence: 'bad' }]; },
+      (v) => { v.projects = [{ ...project, evidence: { ...project.evidence, retained: 'yes' } }]; },
+      (v) => { v.projects = [{ ...project, evidence: { ...project.evidence, reason: '' } }]; },
+      (v) => { v.projects = [{ ...project, evidence: { ...project.evidence, refreshed: '' } }]; },
+      (v) => { v.projects = [{ ...project, evidence: { retained: true } }]; },
+      (v) => { v.projects = [{ ...project, evidence: { ...project.evidence, run: { runId: -1 } } }]; },
+      (v) => { v.projects = [{ ...project, baseline: { label: '' } }]; },
+      (v) => { v.retention.status = 'bad'; },
+    ];
+    for (const [index, mutate] of invalidMutations.entries()) {
+      const value = structuredClone(validValue);
+      mutate(value);
+      const result = validateManifest(value);
+      expect(result.valid, `mutation ${index}: ${result.errors.join('; ')}`).toBe(false);
+    }
+        // Explicitly test retention non-object separately.
+    const retentionObject = structuredClone(validValue) as any;
+    retentionObject.retention = [];
+    expect(validateManifest(retentionObject).valid).toBe(false);
+  });
+
   it('validates optional expected coverage metadata separately from entries and summary', () => {
     const scenarios = [
       {

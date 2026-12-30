@@ -135,6 +135,7 @@
           [changeCount]="state.changeEntries().length"
           [unchangedCount]="state.unchangedEntries().length"
           [showUnchangedInChanges]="state.showUnchangedInChanges()"
+          [projects]="manifest()?.projects ?? []"
           (toggleUnchanged)="state.toggleUnchangedInChanges()"
           (groupToggle)="state.toggleGroup($event.platform, $event.app)"
           (openEntry)="state.openEntry($event.entry, $event.mode)"
@@ -145,6 +146,7 @@
     @if (viewerEntry(); as entry) {
       <ci-comparison-viewer
         [entry]="entry"
+        [project]="projectFor(entry.app)"
         [entries]="state.viewerEntries()"
         [viewerIndex]="state.viewerIndex()"
         [mode]="viewerMode()"
