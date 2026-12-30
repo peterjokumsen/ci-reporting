@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "sonar": {
+    "provider": "sonarcloud",
+    "projectKey": "bad key"
+  }
+}

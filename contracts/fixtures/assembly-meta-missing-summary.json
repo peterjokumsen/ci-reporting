@@ -1,0 +1,19 @@
+{
+  "kind": "nightly",
+  "repository": "acme/widgets",
+  "updatedAt": "2026-12-28T10:05:00Z",
+  "generatedAt": "2026-12-28T10:00:00Z",
+  "title": "Nightly CI",
+  "candidateSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "candidateRef": "main",
+  "conclusion": "success",
+  "status": "success",
+  "runAttempt": 1,
+  "runId": 100,
+  "runUrl": "https://github.com/acme/widgets/actions/runs/100",
+  "hasScreenshots": true,
+  "retentionStatus": "applied",
+  "retainedProjects": [
+    "beta"
+  ]
+}

@@ -1,0 +1,804 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://peterjokumsen.github.io/ci-reporting/schemas/v1/manifest.schema.json",
+  "title": "ci-reporting screenshot manifest",
+  "description": "Public report manifest produced by ci-report build. Schema version is independent of the product version; v1 remains compatible with additive optional fields.",
+  "x-contract": {
+    "name": "manifest.json",
+    "schemaVersion": 1,
+    "stability": "stable"
+  },
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "generatedAt",
+    "summary",
+    "entries"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1,
+      "x-stability": "stable"
+    },
+    "generatedAt": {
+      "$ref": "#/$defs/timestamp",
+      "x-stability": "stable"
+    },
+    "baseline": {
+      "$ref": "#/$defs/baseline",
+      "x-stability": "stable"
+    },
+    "current": {
+      "$ref": "#/$defs/run",
+      "x-stability": "optional"
+    },
+    "capture": {
+      "$ref": "#/$defs/capture",
+      "x-stability": "optional"
+    },
+    "comparison": {
+      "$ref": "#/$defs/comparison",
+      "x-stability": "optional"
+    },
+    "projects": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/project"
+      },
+      "x-stability": "optional"
+    },
+    "retention": {
+      "$ref": "#/$defs/retention",
+      "x-stability": "optional"
+    },
+    "expected": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "#/$defs/expectedScenario"
+      },
+      "x-stability": "optional"
+    },
+    "summary": {
+      "$ref": "#/$defs/summary",
+      "x-stability": "stable"
+    },
+    "entries": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "#/$defs/entry"
+      },
+      "x-stability": "stable"
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "run": {
+      "type": "object",
+      "properties": {
+        "runId": {
+          "type": [
+            "string",
+            "integer"
+          ],
+          "minimum": 0,
+          "minLength": 1,
+          "x-stability": "stable"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "x-stability": "optional"
+        },
+        "runUrl": {
+          "type": "string",
+          "x-stability": "optional"
+        },
+        "commit": {
+          "type": "string",
+          "x-stability": "optional"
+        },
+        "branch": {
+          "type": "string",
+          "x-stability": "optional"
+        },
+        "pullRequest": {
+          "type": "integer",
+          "minimum": 1,
+          "x-stability": "optional"
+        },
+        "capturedAt": {
+          "$ref": "#/$defs/timestamp",
+          "x-stability": "optional"
+        },
+        "status": {
+          "enum": [
+            "succeeded",
+            "failed",
+            "partial",
+            "not-run",
+            "not-affected",
+            "unknown"
+          ],
+          "x-stability": "optional"
+        },
+        "scope": {
+          "enum": [
+            "full",
+            "affected",
+            "unknown"
+          ],
+          "x-stability": "optional"
+        }
+      },
+      "additionalProperties": true
+    },
+    "baseline": {
+      "type": "object",
+      "required": [
+        "label"
+      ],
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "x-stability": "stable"
+        },
+        "reason": {
+          "type": "string",
+          "x-stability": "optional"
+        },
+        "workflow": {
+          "type": "string",
+          "x-stability": "optional"
+        },
+        "artifactName": {
+          "type": "string",
+          "x-stability": "optional"
+        },
+        "artifactId": {
+          "type": "integer",
+          "minimum": 0,
+          "x-stability": "optional"
+        },
+        "run": {
+          "$ref": "#/$defs/run",
+          "x-stability": "optional"
+        },
+        "projects": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "$ref": "#/$defs/baselineProject"
+          },
+          "x-stability": "optional"
+        }
+      },
+      "additionalProperties": true
+    },
+    "baselineProject": {
+      "type": "object",
+      "required": [
+        "app",
+        "status",
+        "label"
+      ],
+      "properties": {
+        "app": {
+          "type": "string",
+          "minLength": 1,
+          "x-stability": "stable"
+        },
+        "status": {
+          "enum": [
+            "available",
+            "awaiting-baseline",
+            "unavailable"
+          ],
+          "x-stability": "stable"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "x-stability": "stable"
+        },
+        "reason": {
+          "type": "string",
+          "x-stability": "optional"
+        },
+        "workflow": {
+          "type": "string",
+          "x-stability": "optional"
+        },
+        "artifactName": {
+          "type": "string",
+          "x-stability": "optional"
+        },
+        "artifactId": {
+          "type": "integer",
+          "minimum": 0,
+          "x-stability": "optional"
+        },
+        "run": {
+          "$ref": "#/$defs/run",
+          "x-stability": "optional"
+        }
+      },
+      "additionalProperties": true
+    },
+    "capture": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "succeeded",
+            "failed",
+            "partial",
+            "not-run",
+            "not-affected",
+            "unknown"
+          ],
+          "x-stability": "stable"
+        },
+        "scope": {
+          "enum": [
+            "full",
+            "affected",
+            "unknown"
+          ],
+          "x-stability": "stable"
+        },
+        "complete": {
+          "type": "boolean",
+          "x-stability": "optional"
+        },
+        "apps": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "x-stability": "optional"
+        },
+        "run": {
+          "$ref": "#/$defs/run",
+          "x-stability": "optional"
+        }
+      },
+      "additionalProperties": true
+    },
+    "comparison": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "compared",
+            "awaiting-baseline",
+            "unavailable",
+            "failed",
+            "not-run",
+            "unknown"
+          ],
+          "x-stability": "stable"
+        },
+        "complete": {
+          "type": "boolean",
+          "x-stability": "optional"
+        },
+        "reason": {
+          "type": "string",
+          "x-stability": "optional"
+        },
+        "run": {
+          "$ref": "#/$defs/run",
+          "x-stability": "optional"
+        }
+      },
+      "additionalProperties": true
+    },
+    "project": {
+      "type": "object",
+      "required": [
+        "app",
+        "capture"
+      ],
+      "properties": {
+        "app": {
+          "type": "string",
+          "minLength": 1,
+          "x-stability": "stable"
+        },
+        "capture": {
+          "type": "object",
+          "required": [
+            "status"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "succeeded",
+                "failed",
+                "partial",
+                "not-run",
+                "not-affected",
+                "unknown"
+              ],
+              "x-stability": "stable"
+            },
+            "scope": {
+              "enum": [
+                "full",
+                "affected",
+                "unknown"
+              ],
+              "x-stability": "optional"
+            },
+            "complete": {
+              "type": "boolean",
+              "x-stability": "optional"
+            },
+            "reason": {
+              "type": "string",
+              "x-stability": "optional"
+            },
+            "run": {
+              "$ref": "#/$defs/run",
+              "x-stability": "optional"
+            }
+          },
+          "additionalProperties": true
+        },
+        "evidence": {
+          "type": "object",
+          "properties": {
+            "run": {
+              "$ref": "#/$defs/run",
+              "x-stability": "optional"
+            },
+            "retained": {
+              "type": "boolean",
+              "x-stability": "optional"
+            },
+            "reason": {
+              "type": "string",
+              "x-stability": "optional"
+            },
+            "refreshed": {
+              "type": "string",
+              "x-stability": "optional"
+            }
+          },
+          "additionalProperties": true,
+          "x-stability": "optional"
+        },
+        "baseline": {
+          "$ref": "#/$defs/baseline",
+          "x-stability": "optional"
+        }
+      },
+      "additionalProperties": true
+    },
+    "retention": {
+      "type": "object",
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "applied",
+            "none",
+            "unavailable"
+          ],
+          "x-stability": "stable"
+        },
+        "reason": {
+          "type": "string",
+          "x-stability": "optional"
+        },
+        "retainedProjects": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-stability": "optional"
+        },
+        "retiredProjects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "app",
+              "retiredAt"
+            ],
+            "properties": {
+              "app": {
+                "type": "string",
+                "minLength": 1
+              },
+              "retiredAt": {
+                "$ref": "#/$defs/timestamp"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": true
+          },
+          "x-stability": "optional"
+        },
+        "expiredProjects": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-stability": "optional"
+        },
+        "prunedProjects": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-stability": "optional"
+        },
+        "maxProjects": {
+          "type": "integer",
+          "minimum": 0,
+          "x-stability": "optional"
+        },
+        "maxAgeDays": {
+          "type": "integer",
+          "minimum": 0,
+          "x-stability": "optional"
+        },
+        "snapshotRun": {
+          "$ref": "#/$defs/run",
+          "x-stability": "optional"
+        }
+      },
+      "additionalProperties": true
+    },
+    "expectedScenario": {
+      "type": "object",
+      "required": [
+        "platform",
+        "app",
+        "device",
+        "state"
+      ],
+      "properties": {
+        "platform": {
+          "enum": [
+            "web",
+            "mobile"
+          ],
+          "x-stability": "stable"
+        },
+        "app": {
+          "type": "string",
+          "minLength": 1,
+          "x-stability": "stable"
+        },
+        "device": {
+          "type": "string",
+          "minLength": 1,
+          "x-stability": "stable"
+        },
+        "state": {
+          "type": "string",
+          "minLength": 1,
+          "x-stability": "stable"
+        },
+        "theme": {
+          "enum": [
+            "light",
+            "dark",
+            "both",
+            "any"
+          ],
+          "x-stability": "optional"
+        },
+        "outcome": {
+          "enum": [
+            "expected",
+            "unsupported",
+            "not-applicable",
+            "not-run",
+            "unknown"
+          ],
+          "x-stability": "optional"
+        }
+      },
+      "additionalProperties": true
+    },
+    "summary": {
+      "type": "object",
+      "required": [
+        "changed",
+        "new",
+        "removed",
+        "unchanged",
+        "total"
+      ],
+      "properties": {
+        "changed": {
+          "type": "integer",
+          "minimum": 0,
+          "x-stability": "stable"
+        },
+        "new": {
+          "type": "integer",
+          "minimum": 0,
+          "x-stability": "stable"
+        },
+        "removed": {
+          "type": "integer",
+          "minimum": 0,
+          "x-stability": "stable"
+        },
+        "unchanged": {
+          "type": "integer",
+          "minimum": 0,
+          "x-stability": "stable"
+        },
+        "notCompared": {
+          "type": "integer",
+          "minimum": 0,
+          "x-stability": "optional"
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "x-stability": "stable"
+        }
+      },
+      "additionalProperties": true
+    },
+    "entry": {
+      "type": "object",
+      "required": [
+        "platform",
+        "app",
+        "device",
+        "state",
+        "status",
+        "images"
+      ],
+      "properties": {
+        "platform": {
+          "enum": [
+            "web",
+            "mobile"
+          ],
+          "x-stability": "stable"
+        },
+        "app": {
+          "type": "string",
+          "minLength": 1,
+          "x-stability": "stable"
+        },
+        "device": {
+          "type": "string",
+          "minLength": 1,
+          "x-stability": "stable"
+        },
+        "state": {
+          "type": "string",
+          "minLength": 1,
+          "x-stability": "stable"
+        },
+        "status": {
+          "enum": [
+            "changed",
+            "new",
+            "removed",
+            "unchanged",
+            "not-compared"
+          ],
+          "x-stability": "stable"
+        },
+        "comparisonStatus": {
+          "enum": [
+            "awaiting-baseline",
+            "unavailable",
+            "not-run",
+            "failed",
+            "unknown"
+          ],
+          "x-stability": "optional"
+        },
+        "comparisonReason": {
+          "type": "string",
+          "minLength": 1,
+          "x-stability": "optional"
+        },
+        "images": {
+          "type": "object",
+          "properties": {
+            "current": {
+              "type": "string",
+              "minLength": 1,
+              "x-stability": "stable"
+            },
+            "previous": {
+              "type": "string",
+              "minLength": 1,
+              "x-stability": "stable"
+            },
+            "diff": {
+              "type": "string",
+              "minLength": 1,
+              "x-stability": "stable"
+            }
+          },
+          "additionalProperties": false
+        },
+        "diffPixels": {
+          "type": "integer",
+          "minimum": 0,
+          "x-stability": "optional"
+        },
+        "comparisonPixels": {
+          "type": "integer",
+          "minimum": 0,
+          "x-stability": "optional"
+        }
+      },
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "changed"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "required": [
+              "diffPixels",
+              "comparisonPixels"
+            ],
+            "properties": {
+              "images": {
+                "required": [
+                  "current",
+                  "previous",
+                  "diff"
+                ]
+              },
+              "diffPixels": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "comparisonPixels": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "new",
+                  "unchanged",
+                  "not-compared"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "images": {
+                "required": [
+                  "current"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "removed"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "images": {
+                "required": [
+                  "previous"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "not-compared"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "required": [
+              "comparisonStatus",
+              "comparisonReason"
+            ],
+            "properties": {
+              "comparisonStatus": {
+                "enum": [
+                  "awaiting-baseline",
+                  "unavailable",
+                  "not-run",
+                  "failed",
+                  "unknown"
+                ]
+              },
+              "comparisonReason": {
+                "type": "string",
+                "minLength": 1
+              },
+              "images": {
+                "properties": {
+                  "previous": false,
+                  "diff": false
+                }
+              },
+              "diffPixels": false,
+              "comparisonPixels": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "changed",
+                  "new",
+                  "removed",
+                  "unchanged"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "comparisonStatus": false,
+              "comparisonReason": false
+            }
+          }
+        }
+      ]
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"
+    }
+  }
+}

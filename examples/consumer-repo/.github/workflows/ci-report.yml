@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Download pinned ci-report CLI and compatible viewer
         env:
-          CI_REPORT_VERSION: v0.1.0
+          CI_REPORT_VERSION: v0.5.0
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -112,7 +112,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-publish.yml@v0.1.0
+    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-publish.yml@v0.5.0
     with:
       report_artifact_name: ci-report
       report_dir: dist/ci-report/report
@@ -124,7 +124,7 @@ jobs:
       pr_number: ${{ github.event_name == 'pull_request' && format('{0}', github.event.pull_request.number) || '' }}
       max_prs: '5'
       run_url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-      ci_report_version: v0.1.0
+      ci_report_version: v0.5.0
 
   deploy-pages:
     needs: publish-report

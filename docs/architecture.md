@@ -27,9 +27,10 @@ flowchart LR
 | Releases | Publishes versioned CLI/viewer archives, checksums and compatibility metadata | Pins one exact matching release tag; reusable workflows verify assets |
 
 No consumer technology stack (Go, Angular, Nx, etc.) is assumed by the generic
-path. Viewer and landing-page UX enhancements listed here are merged on `main`
-for the upcoming `v0.4.0` release; published `v0.3.0` assets predate them. See
-[workflows.md](workflows.md) for exact contracts and security boundaries.
+path. Viewer and landing-page UX enhancements listed here are included in
+published `v0.5.0` assets; `v0.3.0` predates them. See [workflows.md](workflows.md)
+for exact workflow contracts/security boundaries and [contracts.md](contracts.md)
+for versioned schemas, compatibility and migration.
 
 ## Paths
 

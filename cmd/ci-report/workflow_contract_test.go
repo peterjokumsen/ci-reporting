@@ -219,7 +219,7 @@ func TestConsumerExampleContracts(t *testing.T) {
 	workflow := readContractFile(t, root, "examples/consumer-repo/.github/workflows/ci-report.yml")
 	rejectText(t, "consumer example workflow", workflow, "@"+"latest", "publish_pages")
 	requireText(t, "consumer example workflow", workflow,
-		"CI_REPORT_VERSION: v0.1.0",
+		"CI_REPORT_VERSION: v0.5.0",
 		"ci-report version",
 		"gh release download",
 		"ci-report-cli-${CI_REPORT_VERSION}-linux-amd64.tar.gz",
@@ -233,12 +233,12 @@ func TestConsumerExampleContracts(t *testing.T) {
 		"actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
 		"name: ci-report",
 		"path: dist/ci-report/report/",
-		"uses: peterjokumsen/ci-reporting/.github/workflows/reusable-publish.yml@v0.1.0",
+		"uses: peterjokumsen/ci-reporting/.github/workflows/reusable-publish.yml@v0.5.0",
 		"report_artifact_name: ci-report",
 		"existing_site_artifact_name",
 		"existing_site_run_id",
 		"max_prs: '5'",
-		"ci_report_version: v0.1.0",
+		"ci_report_version: v0.5.0",
 		"actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d",
 		"actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf",
 		"actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346",

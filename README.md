@@ -9,15 +9,15 @@ preserving per-project visual evidence when affected-only runs skip capture.
 
 [Live demo](https://peterjokumsen.github.io/ci-reporting/) · [Quickstart](docs/quickstart.md) · [Architecture](docs/architecture.md) · [Workflow reference](docs/workflows.md)
 
-![Preview of the upcoming v0.4.0 CI report dashboard showing repository identity, section navigation, overview summary and coverage meters](docs/assets/dashboard.jpg)
+![Preview of the v0.5.0 CI report dashboard showing repository identity, section navigation, overview summary and coverage meters](docs/assets/dashboard.jpg)
 
 ## Architecture
 
 `ci-report` owns evidence collection, dashboard/report generation, publication
-layout, retention, landing pages and the Angular viewer (upcoming `v0.4.0`
-adds repository identity, navigation, summaries, capability sections and
+layout, retention, landing pages and the Angular viewer (published `v0.5.0`
+includes repository identity, navigation, summaries, capability sections and
 responsive galleries; `v0.3.0` predates them). Consumers own CI/deployment; see
-[docs/architecture.md](docs/architecture.md).
+[docs/architecture.md](docs/architecture.md) and the [public contract guide](docs/contracts.md).
 
 ## Prerequisites
 
@@ -51,15 +51,15 @@ jobs:
       contents: read
       actions: read
       checks: read
-    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.3.0
+    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.5.0
 ```
 
 Use your CI workflow's name and pin an exact release tag. The workflow derives
 the tag from its pinned reference, generates the dashboard/report automatically
 and uploads report/site artifacts without consumer checkout, scripts, custom
-JSON or tool installation. `v0.3.0` is published with matching CLI/viewer assets
-and includes `reusable-report.yml`;
-[post-release validation](docs/release.md) verified the pinned path. See [docs/quickstart.md](docs/quickstart.md) for progressive config
+JSON or tool installation. `v0.5.0` is published with matching CLI/viewer assets
+and includes `reusable-report.yml`; verified published release metadata and
+post-release validation details are in [docs/release.md](docs/release.md). See [docs/quickstart.md](docs/quickstart.md) for progressive config
 and consumer-managed deployment to GitHub Pages or any static host. Advanced
 prebuilt reports remain supported via `reusable-publish.yml` and the
 `reusable-publish-report` composite action.
@@ -76,5 +76,5 @@ publishing the latest dashboard; defaults/R0 costs remain unchanged. See
 ## Documentation
 
 - [Quickstart](docs/quickstart.md) · [Architecture](docs/architecture.md) · [Workflow reference](docs/workflows.md) · [CLI reference](docs/cli.md)
-- [Migration](docs/migration.md) · [Release guide](docs/release.md) · [Viewer contracts](web/README.md) · [UX/UI evidence](docs/ux-evidence/README.md) · [Consumer example](examples/consumer-repo/README.md)
+- [Migration](docs/migration.md) · [Public contracts](docs/contracts.md) · [Release guide](docs/release.md) · [Viewer contracts](web/README.md) · [UX/UI evidence](docs/ux-evidence/README.md) · [Consumer example](examples/consumer-repo/README.md)
 - [Dogfooding](docs/dogfooding.md) · [Contributing](CONTRIBUTING.md) · [Agent requirements](AGENTS.md)

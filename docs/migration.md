@@ -9,7 +9,7 @@ contracts and configuration, see [workflows.md](workflows.md).
 
 | Existing setup | Preserved replacement |
 |---|---|
-| Custom screenshot/report workflow | Minimal: call `reusable-report.yml@v0.3.0` directly; advanced: keep a `ci-report build` job and call `.github/workflows/reusable-publish.yml` |
+| Custom screenshot/report workflow | Minimal: call `reusable-report.yml@v0.5.0` directly; advanced: keep a `ci-report build` job and call `.github/workflows/reusable-publish.yml` |
 | Consumer-generated `dashboard.json` and scripts | Minimal: let `reusable-report.yml` collect evidence and generate `dashboard.json` automatically; progressive: add `report_config` mappings only for evidence your CI already emits |
 | Composite publish step | `.github/actions/publish-report` or reusable publish workflow artifact handoff |
 | Custom landing page | `ci-report assemble` root index and theme assets |
@@ -22,7 +22,7 @@ The runnable configurations live in
 
 Replace the existing report/publish workflows with a single `workflow_run`
 caller described in [quickstart.md](quickstart.md) using
-`reusable-report.yml@v0.3.0`. No source checkout, scripts, custom artifacts,
+`reusable-report.yml@v0.5.0`. No source checkout, scripts, custom artifacts,
 dashboard JSON or expected coverage are required for basic mode.
 
 - The workflow derives the exact release tag from its pinned reference; an
@@ -119,12 +119,13 @@ For recovery/rollback steps and bounded cost measurements, see
 - **Pinning/upgrades:** upgrade CLI and viewer together on exact tags.
   `reusable-report.yml` callers update only the pinned workflow reference;
   `reusable-publish.yml` callers also update `ci_report_version`. Never use
-  floating `latest` or branch references. Once published, upgrading to the
-  `v0.4.0` viewer brings repository identity, section navigation,
-  summary/coverage meters, capability-aware sections, readable metadata
-  disclosures and responsive gallery/comparison layouts without consumer UI
-  code; published `v0.3.0` predates these UX changes, and legacy or
-  screenshot-only reports keep truthful fallbacks.
+  floating `latest` or branch references. Published `v0.5.0` brings repository
+  identity, section navigation, summary/coverage meters, capability-aware
+  sections, readable metadata disclosures and responsive gallery/comparison
+  layouts without consumer UI code; published `v0.3.0` predates these UX
+  changes, and legacy or screenshot-only reports keep truthful fallbacks.
+  Schema versions remain `1`; see [contracts.md](contracts.md) for the concise
+  v0.x-to-v1 migration guide, support policy and compatibility matrix.
 - **Artifacts/retention:** `reusable-report.yml` defaults to 14-day artifact
   retention (configurable 1–90 days) and `max_prs: 5` (1–100). Existing site
   snapshots can be preserved with `existing_site_artifact_name` +
@@ -148,6 +149,26 @@ For recovery/rollback steps and bounded cost measurements, see
   20-minute timeout and no paid services (R0). GitHub Actions runner minutes,
   artifact/storage quotas and consumer hosting remain consumer
   responsibilities.
-- **Release status:** `v0.3.0` is published with matching CLI/viewer assets and
-  includes `reusable-report.yml`; post-release validation is recorded in
-  [release.md](release.md#post-release-validation).
+- **Release status:** verified published releases through `v0.5.0` have
+  matching CLI/viewer assets; `v0.3.0` introduced `reusable-report.yml` and
+  post-release validation is recorded in
+  [release.md](release.md#post-release-validation). See
+  [contracts.md](contracts.md) for schema support and migration.
+
+## 7. v0.x to v1 public-contract migration
+
+- Pin one verified published exact tag for the reusable workflow and matching
+  CLI/viewer assets; never mix tags or floating branches. Update `ci_report_version`
+  for `reusable-publish.yml`/the composite action with the same tag.
+- `manifest.json`, `dashboard.json`, report config, expected coverage,
+  `meta.json` and viewer `version.json` remain `schemaVersion: 1`; no document
+  rewrite is required for v1.0.0.
+- Legacy v0.x manifests/dashboards remain valid in newer viewers. Manifests
+  containing the additive `not-compared` entry state require the matching newer
+  viewer (older viewers fail closed instead of misreporting them as
+  unchanged/new).
+- Strict report-config validation fails on unknown fields; remove unsupported
+  fields before upgrading. Existing minimal and advanced callers keep their
+  inputs and artifact handoffs without new mandatory configuration.
+- See [contracts.md](contracts.md) for the schema inventory, compatibility
+  rules, support policy, compatibility matrix and breaking-change release gate.

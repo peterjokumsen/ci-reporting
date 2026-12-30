@@ -1,0 +1,46 @@
+{
+  "status": "maybe",
+  "label": "per-project baselines",
+  "reason": "partial-compatible-baselines",
+  "workflow": "ci.yml",
+  "artifactName": "screenshots",
+  "artifactId": 900,
+  "run": {
+    "runId": 90,
+    "attempt": 1,
+    "runUrl": "https://github.com/acme/widgets/actions/runs/90",
+    "commit": "cccccccccccccccccccccccccccccccccccccccc",
+    "branch": "main",
+    "capturedAt": "2026-12-27T10:00:00Z",
+    "status": "succeeded",
+    "scope": "full"
+  },
+  "pngCount": 1,
+  "destination": "evidence/baseline-screenshots",
+  "projects": [
+    {
+      "app": "alpha",
+      "status": "available",
+      "label": "ci.yml run #90",
+      "workflow": "ci.yml",
+      "artifactName": "screenshots",
+      "artifactId": 900,
+      "run": {
+        "runId": 90,
+        "attempt": 1,
+        "runUrl": "https://github.com/acme/widgets/actions/runs/90",
+        "commit": "cccccccccccccccccccccccccccccccccccccccc",
+        "branch": "main",
+        "capturedAt": "2026-12-27T10:00:00Z",
+        "status": "succeeded",
+        "scope": "full"
+      }
+    },
+    {
+      "app": "beta",
+      "status": "awaiting-baseline",
+      "label": "none (no compatible baseline for beta)",
+      "reason": "no-prior-baseline"
+    }
+  ]
+}

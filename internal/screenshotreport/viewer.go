@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/peterjokumsen/ci-reporting/internal/version"
 )
+
+var viewerVersionPattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$`)
 
 // ViewerVersionFileName is included in packaged viewer release assets.
 const ViewerVersionFileName = "version.json"
@@ -42,8 +45,12 @@ func CheckViewerCompatibility(appDir, cliVersion string) error {
 	if err := json.Unmarshal(data, &metadata); err != nil {
 		return fmt.Errorf("invalid viewer version metadata: %w", err)
 	}
-	if strings.TrimSpace(metadata.Version) == "" {
+	metadata.Version = strings.TrimSpace(metadata.Version)
+	if metadata.Version == "" {
 		return errors.New("viewer version.json version must not be empty")
+	}
+	if !viewerVersionPattern.MatchString(metadata.Version) {
+		return errors.New("viewer version.json version must be an exact semantic release tag such as v0.5.0")
 	}
 	if metadata.ManifestSchemaVersion != SchemaVersion {
 		return fmt.Errorf(

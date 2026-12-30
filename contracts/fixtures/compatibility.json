@@ -1,0 +1,350 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "id": "dashboard-valid",
+      "schema": "dashboard",
+      "file": "fixtures/dashboard-valid.json",
+      "valid": true,
+      "notes": "Published v0.x dashboard fixture from consumer example."
+    },
+    {
+      "id": "dashboard-missing-optional",
+      "schema": "dashboard",
+      "file": "fixtures/dashboard-missing-optional.json",
+      "valid": true,
+      "notes": "Optional visual projects/retention omitted."
+    },
+    {
+      "id": "dashboard-future-schema",
+      "schema": "dashboard",
+      "file": "fixtures/dashboard-future-schema.json",
+      "valid": false,
+      "notes": "Unsupported future schemaVersion must fail closed."
+    },
+    {
+      "id": "report-config-valid",
+      "schema": "report-config",
+      "file": "fixtures/report-config-valid.json",
+      "valid": true,
+      "notes": "Progressive consumer config with all sections."
+    },
+    {
+      "id": "report-config-invalid",
+      "schema": "report-config",
+      "file": "fixtures/report-config-invalid.json",
+      "valid": false,
+      "notes": "Unknown config field rejected."
+    },
+    {
+      "id": "manifest-v0.5-legacy",
+      "schema": "manifest",
+      "file": "fixtures/manifest-v0.5-legacy.json",
+      "valid": true,
+      "notes": "Representative published v0.5 manifest without optional per-project/not-compared fields."
+    },
+    {
+      "id": "manifest-missing-optional",
+      "schema": "manifest",
+      "file": "fixtures/manifest-missing-optional.json",
+      "valid": true,
+      "notes": "Minimal legacy manifest with only required fields."
+    },
+    {
+      "id": "manifest-v1-not-compared",
+      "schema": "manifest",
+      "file": "fixtures/manifest-v1-not-compared.json",
+      "valid": true,
+      "notes": "Additive not-compared state and per-project provenance."
+    },
+    {
+      "id": "manifest-future-schema",
+      "schema": "manifest",
+      "file": "fixtures/manifest-future-schema.json",
+      "valid": false,
+      "notes": "Unsupported future schemaVersion must fail closed."
+    },
+    {
+      "id": "manifest-malformed",
+      "schema": "manifest",
+      "file": "fixtures/manifest-malformed.json",
+      "valid": false,
+      "notes": "Malformed entry identity must fail validation."
+    },
+    {
+      "id": "baseline-selection-valid",
+      "schema": "baseline-selection",
+      "file": "fixtures/baseline-selection-valid.json",
+      "valid": true
+    },
+    {
+      "id": "expected-coverage-valid",
+      "schema": "expected-coverage",
+      "file": "fixtures/expected-coverage-valid.json",
+      "valid": true
+    },
+    {
+      "id": "visual-evidence-valid",
+      "schema": "visual-evidence",
+      "file": "fixtures/visual-evidence-valid.json",
+      "valid": true
+    },
+    {
+      "id": "assembly-meta-valid",
+      "schema": "assembly-meta",
+      "file": "fixtures/assembly-meta-valid.json",
+      "valid": true
+    },
+    {
+      "id": "version-valid",
+      "schema": "version",
+      "file": "fixtures/version-valid.json",
+      "valid": true
+    },
+    {
+      "id": "version-future-schema",
+      "schema": "version",
+      "file": "fixtures/version-future-schema.json",
+      "valid": false,
+      "notes": "Viewer compatibility metadata must match manifest schema 1."
+    },
+    {
+      "id": "manifest-not-compared-missing-reason",
+      "schema": "manifest",
+      "file": "fixtures/manifest-not-compared-missing-reason.json",
+      "valid": false,
+      "notes": "not-compared requires comparisonReason; rejected by schema and Angular/Go runtime validators."
+    },
+    {
+      "id": "manifest-not-compared-with-diff",
+      "schema": "manifest",
+      "file": "fixtures/manifest-not-compared-with-diff.json",
+      "valid": false,
+      "notes": "not-compared forbids previous/diff assets."
+    },
+    {
+      "id": "manifest-not-compared-with-pixels",
+      "schema": "manifest",
+      "file": "fixtures/manifest-not-compared-with-pixels.json",
+      "valid": false,
+      "notes": "not-compared forbids pixel comparison metrics."
+    },
+    {
+      "id": "manifest-changed-missing-diff",
+      "schema": "manifest",
+      "file": "fixtures/manifest-changed-missing-diff.json",
+      "valid": false,
+      "notes": "changed entries require previous/diff assets."
+    },
+    {
+      "id": "manifest-changed-zero-diff-pixels",
+      "schema": "manifest",
+      "file": "fixtures/manifest-changed-zero-diff-pixels.json",
+      "valid": false,
+      "notes": "changed entries require positive comparison metrics."
+    },
+    {
+      "id": "manifest-new-missing-current",
+      "schema": "manifest",
+      "file": "fixtures/manifest-new-missing-current.json",
+      "valid": false,
+      "notes": "new entries require current image."
+    },
+    {
+      "id": "manifest-removed-missing-previous",
+      "schema": "manifest",
+      "file": "fixtures/manifest-removed-missing-previous.json",
+      "valid": false,
+      "notes": "removed entries require previous image."
+    },
+    {
+      "id": "manifest-unchanged-with-comparison-state",
+      "schema": "manifest",
+      "file": "fixtures/manifest-unchanged-with-comparison-state.json",
+      "valid": false,
+      "notes": "comparison fields are only valid for not-compared entries."
+    },
+    {
+      "id": "dashboard-not-compared",
+      "schema": "dashboard",
+      "file": "fixtures/dashboard-not-compared.json",
+      "valid": true,
+      "notes": "Additive optional notCompared counts."
+    },
+    {
+      "id": "dashboard-missing-capture-complete",
+      "schema": "dashboard",
+      "file": "fixtures/dashboard-missing-capture-complete.json",
+      "valid": false,
+      "notes": "Runtime validator requires visual.capture.complete."
+    },
+    {
+      "id": "dashboard-invalid-check-status",
+      "schema": "dashboard",
+      "file": "fixtures/dashboard-invalid-check-status.json",
+      "valid": false,
+      "notes": "Closed check-status enum."
+    },
+    {
+      "id": "dashboard-negative-count",
+      "schema": "dashboard",
+      "file": "fixtures/dashboard-negative-count.json",
+      "valid": false,
+      "notes": "Counts must be non-negative."
+    },
+    {
+      "id": "dashboard-invalid-diagnostic-severity",
+      "schema": "dashboard",
+      "file": "fixtures/dashboard-invalid-diagnostic-severity.json",
+      "valid": false,
+      "notes": "Diagnostic severity enum error/warning/info."
+    },
+    {
+      "id": "dashboard-invalid-link-kind",
+      "schema": "dashboard",
+      "file": "fixtures/dashboard-invalid-link-kind.json",
+      "valid": false,
+      "notes": "Link kind enum matches viewer/runtime."
+    },
+    {
+      "id": "dashboard-missing-gate-results",
+      "schema": "dashboard",
+      "file": "fixtures/dashboard-missing-gate-results.json",
+      "valid": false,
+      "notes": "Gate results required."
+    },
+    {
+      "id": "dashboard-invalid-tests-type",
+      "schema": "dashboard",
+      "file": "fixtures/dashboard-invalid-tests-type.json",
+      "valid": false,
+      "notes": "Tests must be array."
+    },
+    {
+      "id": "report-config-missing-visual-artifact",
+      "schema": "report-config",
+      "file": "fixtures/report-config-missing-visual-artifact.json",
+      "valid": false,
+      "notes": "visual.artifactName required when visual section is present."
+    },
+    {
+      "id": "expected-coverage-invalid",
+      "schema": "expected-coverage",
+      "file": "fixtures/expected-coverage-invalid.json",
+      "valid": false,
+      "notes": "Unsupported theme rejected by schema and Go parser."
+    },
+    {
+      "id": "version-invalid-format",
+      "schema": "version",
+      "file": "fixtures/version-invalid-format.json",
+      "valid": false,
+      "notes": "Viewer version metadata must be a semantic v-tag."
+    },
+    {
+      "id": "version-unknown-extension",
+      "schema": "version",
+      "file": "fixtures/version-unknown-extension.json",
+      "valid": true,
+      "notes": "Unknown extension metadata ignored by Go compatibility check and allowed by schema."
+    },
+    {
+      "id": "baseline-selection-invalid-status",
+      "schema": "baseline-selection",
+      "file": "fixtures/baseline-selection-invalid-status.json",
+      "valid": false,
+      "notes": "Baseline selection status enum."
+    },
+    {
+      "id": "assembly-meta-missing-summary",
+      "schema": "assembly-meta",
+      "file": "fixtures/assembly-meta-missing-summary.json",
+      "valid": false,
+      "notes": "Assembly metadata requires summary."
+    },
+    {
+      "id": "report-config-artifact-mappings",
+      "schema": "report-config",
+      "file": "fixtures/report-config-artifact-mappings.json",
+      "valid": true,
+      "notes": "File mappings default target to file; directory mappings use path only."
+    },
+    {
+      "id": "report-config-zero-defaults",
+      "schema": "report-config",
+      "file": "fixtures/report-config-zero-defaults.json",
+      "valid": true,
+      "notes": "Zero/empty runtime defaults accepted for schemaVersion, maxArtifactBytes, gate/visual/sonar/producer fields and maxRuns."
+    },
+    {
+      "id": "report-config-artifact-path-and-file",
+      "schema": "report-config",
+      "file": "fixtures/report-config-artifact-path-and-file.json",
+      "valid": false,
+      "notes": "Artifact path and file are mutually exclusive."
+    },
+    {
+      "id": "report-config-artifact-missing-location",
+      "schema": "report-config",
+      "file": "fixtures/report-config-artifact-missing-location.json",
+      "valid": false,
+      "notes": "Artifact mapping requires either path or file."
+    },
+    {
+      "id": "report-config-artifact-target-without-file",
+      "schema": "report-config",
+      "file": "fixtures/report-config-artifact-target-without-file.json",
+      "valid": false,
+      "notes": "Artifact target is only valid for file mappings."
+    },
+    {
+      "id": "report-config-artifact-unsafe-path",
+      "schema": "report-config",
+      "file": "fixtures/report-config-artifact-unsafe-path.json",
+      "valid": false,
+      "notes": "Artifact paths must stay inside the evidence/output tree."
+    },
+    {
+      "id": "report-config-gate-job-without-required-jobs",
+      "schema": "report-config",
+      "file": "fixtures/report-config-gate-job-without-required-jobs.json",
+      "valid": false,
+      "notes": "gate.job requires at least one requiredJobs entry."
+    },
+    {
+      "id": "report-config-visual-empty-workflows",
+      "schema": "report-config",
+      "file": "fixtures/report-config-visual-empty-workflows.json",
+      "valid": false,
+      "notes": "visual.workflows must contain at least one workflow."
+    },
+    {
+      "id": "report-config-max-artifact-bytes-negative",
+      "schema": "report-config",
+      "file": "fixtures/report-config-max-artifact-bytes-negative.json",
+      "valid": false,
+      "notes": "Negative maxArtifactBytes rejected; zero is a default."
+    },
+    {
+      "id": "report-config-max-runs-out-of-range",
+      "schema": "report-config",
+      "file": "fixtures/report-config-max-runs-out-of-range.json",
+      "valid": false,
+      "notes": "visual.maxRuns must be 0 (default) or 1-100."
+    },
+    {
+      "id": "report-config-schema-version-unsupported",
+      "schema": "report-config",
+      "file": "fixtures/report-config-schema-version-unsupported.json",
+      "valid": false,
+      "notes": "Only schemaVersion 0 (default) and 1 are accepted."
+    },
+    {
+      "id": "report-config-sonar-invalid-project-key",
+      "schema": "report-config",
+      "file": "fixtures/report-config-sonar-invalid-project-key.json",
+      "valid": false,
+      "notes": "Sonar projectKey pattern matches runtime validation."
+    }
+  ]
+}

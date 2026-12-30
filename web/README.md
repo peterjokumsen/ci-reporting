@@ -6,8 +6,9 @@ from this directory and packaged as a versioned release asset
 `dashboard.json` and optional `version.json` from the report directory.
 Before/after desktop and mobile captures are in
 [docs/ux-evidence/README.md](../docs/ux-evidence/README.md). The UX behavior
-documented below is merged on `main` for the upcoming `v0.4.0` release; the
-published `v0.3.0` viewer predates these UX changes.
+documented below is included in published `v0.5.0` viewer assets; the published
+`v0.3.0` viewer predates these UX changes. Schemas and compatibility rules are
+in [docs/contracts.md](../docs/contracts.md).
 
 ## Build and test
 
@@ -294,7 +295,7 @@ and the existing overlay reveal slider behavior.
 - Release viewer archives include `version.json`:
 
   ```json
-  { "version": "v0.3.0", "manifestSchemaVersion": 1 }
+  { "version": "v0.5.0", "manifestSchemaVersion": 1 }
   ```
 
   `ci-report build` requires a matching manifest schema version and major

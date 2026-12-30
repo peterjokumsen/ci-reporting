@@ -66,7 +66,7 @@ on:
         description: Exact released tag of ci-reporting and its compatible viewer asset.
         required: false
         type: string
-        default: v0.1.0
+        default: v0.5.0
       retain_visual_evidence:
         description: Opt-in per-project visual evidence retention for nightly report assembly.
         required: false
@@ -127,7 +127,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ ! "$CI_REPORT_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]]; then
-            echo "ci_report_version must be an exact semantic release tag such as v0.1.0 (received: $CI_REPORT_VERSION)." >&2
+            echo "ci_report_version must be an exact semantic release tag such as v0.5.0 (received: $CI_REPORT_VERSION)." >&2
             exit 1
           fi
           if [[ "$KIND" != "pr" && "$KIND" != "nightly" ]]; then

@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-28T10:00:00Z",
+  "baseline": {
+    "label": "ci.yml run #90",
+    "workflow": "ci.yml",
+    "artifactName": "screenshots",
+    "artifactId": 900,
+    "run": {
+      "runId": 90,
+      "attempt": 1,
+      "runUrl": "https://github.com/acme/widgets/actions/runs/90",
+      "commit": "cccccccccccccccccccccccccccccccccccccccc",
+      "branch": "main",
+      "capturedAt": "2026-12-27T10:00:00Z",
+      "status": "succeeded",
+      "scope": "full"
+    }
+  },
+  "current": {
+    "runId": 100,
+    "attempt": 1,
+    "runUrl": "https://github.com/acme/widgets/actions/runs/100",
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "branch": "main",
+    "capturedAt": "2026-12-28T10:00:00Z",
+    "status": "succeeded",
+    "scope": "full"
+  },
+  "capture": {
+    "status": "succeeded",
+    "scope": "full",
+    "complete": true
+  },
+  "comparison": {
+    "status": "compared",
+    "complete": true
+  },
+  "summary": {
+    "changed": 0,
+    "new": 0,
+    "removed": 0,
+    "unchanged": 1,
+    "total": 1
+  },
+  "entries": [
+    {
+      "platform": "web",
+      "app": "alpha",
+      "device": "desktop",
+      "state": "ready",
+      "status": "unchanged",
+      "images": {
+        "current": "images/current/alpha/desktop/ready.png"
+      },
+      "comparisonStatus": "awaiting-baseline",
+      "comparisonReason": "no-prior-baseline"
+    }
+  ]
+}

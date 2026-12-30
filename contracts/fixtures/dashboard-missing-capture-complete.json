@@ -1,0 +1,308 @@
+{
+  "schemaVersion": 1,
+  "kind": "ci-dashboard-report",
+  "generatedAt": "2026-12-28T00:00:00Z",
+  "repository": "example-org/example-app",
+  "status": "success",
+  "reportingStatus": "complete",
+  "noAffected": false,
+  "run": {
+    "id": 1001,
+    "attempt": 1,
+    "url": "https://github.com/example-org/example-app/actions/runs/1001",
+    "event": "pull_request",
+    "workflow": "ci",
+    "status": "completed",
+    "conclusion": "success",
+    "title": "Example consumer CI report",
+    "elapsedSeconds": 42
+  },
+  "candidate": {
+    "sha": "1111111111111111111111111111111111111111",
+    "ref": "feature/example-report",
+    "baseRef": "main",
+    "baseSha": "2222222222222222222222222222222222222222",
+    "pullRequest": 12
+  },
+  "scope": {
+    "mode": "affected",
+    "reason": "pr-cumulative",
+    "validationMode": "affected",
+    "validationReason": "pr-cumulative",
+    "base": "2222222222222222222222222222222222222222",
+    "head": "1111111111111111111111111111111111111111",
+    "incrementalBase": "2222222222222222222222222222222222222222",
+    "cumulativeBase": "2222222222222222222222222222222222222222",
+    "incremental": {
+      "mode": "affected",
+      "base": "2222222222222222222222222222222222222222",
+      "head": "1111111111111111111111111111111111111111",
+      "reason": "pr-incremental",
+      "status": "planned",
+      "planStatus": "planned",
+      "targets": [
+        "build",
+        "test"
+      ],
+      "taskCount": 2,
+      "affectedProjects": [
+        "consumer-web"
+      ],
+      "affectedProjectCount": 1,
+      "affectedProjectsKnown": true,
+      "affectedProjectsTruncated": false
+    },
+    "cumulative": {
+      "mode": "affected",
+      "base": "2222222222222222222222222222222222222222",
+      "head": "1111111111111111111111111111111111111111",
+      "reason": "pr-cumulative",
+      "status": "planned",
+      "planStatus": "planned",
+      "targets": [
+        "test"
+      ],
+      "taskCount": 1,
+      "affectedProjects": [
+        "consumer-web"
+      ],
+      "affectedProjectCount": 1,
+      "affectedProjectsKnown": true,
+      "affectedProjectsTruncated": false
+    },
+    "overlap": {
+      "available": true,
+      "overlapProjectCount": 1,
+      "cumulativeOnlyProjectCount": 0,
+      "cumulativeOnlyProjects": []
+    }
+  },
+  "gate": {
+    "status": "success",
+    "authoritative": true,
+    "required": true,
+    "failedJobs": [],
+    "results": [
+      {
+        "job": "verify",
+        "result": "success",
+        "status": "success",
+        "required": true,
+        "reason": null
+      }
+    ]
+  },
+  "checks": [
+    {
+      "id": "consumer-build",
+      "label": "Consumer build and tests",
+      "producer": "verify",
+      "required": true,
+      "status": "success",
+      "reason": null,
+      "durationSeconds": 38
+    }
+  ],
+  "nx": {
+    "status": "not-applicable",
+    "reason": "The example consumer uses a simple build.",
+    "executionMode": "none",
+    "executionReason": "No task orchestrator configured.",
+    "cloud": {
+      "state": "disabled",
+      "reason": "No remote cache configured.",
+      "runUrl": ""
+    },
+    "aggregate": {
+      "total": null,
+      "passed": null,
+      "failed": null,
+      "skipped": null,
+      "cancelled": null,
+      "unknown": null,
+      "localCacheHits": null,
+      "remoteCacheHits": null,
+      "cacheMisses": null,
+      "nonCacheable": null,
+      "unknownCache": null,
+      "cacheableObserved": null,
+      "cacheHitRatePercent": null,
+      "cacheHitRateDenominator": "",
+      "tasksAvailable": false,
+      "tasksTruncated": false,
+      "incompatibleData": false,
+      "availableInvocations": 0,
+      "unavailableInvocations": 0,
+      "incompleteInvocations": 0
+    },
+    "invocations": [],
+    "slowestTasks": [],
+    "failedTasks": [],
+    "byProject": [],
+    "byTarget": [],
+    "timeline": {
+      "status": "unavailable",
+      "reason": "No task timestamps recorded.",
+      "spanSeconds": null,
+      "peakConcurrency": null,
+      "summedTaskSeconds": null,
+      "unaccountedWallSeconds": null
+    },
+    "criticalPath": {
+      "status": "unavailable",
+      "reason": "No task graph recorded.",
+      "durationSeconds": null,
+      "basis": "",
+      "path": []
+    },
+    "resourceUsage": {
+      "status": "unavailable",
+      "mode": "none",
+      "reason": "No resource metrics recorded.",
+      "source": "none",
+      "sampleCount": null
+    },
+    "workers": {
+      "requested": null,
+      "started": null,
+      "stopReason": ""
+    },
+    "credits": {
+      "measured": null,
+      "estimateCredits": null,
+      "estimateKind": null,
+      "reason": null
+    }
+  },
+  "tests": [
+    {
+      "id": "unit",
+      "label": "Unit tests",
+      "platform": "node",
+      "producer": "verify",
+      "status": "passed",
+      "total": 24,
+      "passed": 24,
+      "failed": 0,
+      "skipped": 0,
+      "reason": null
+    }
+  ],
+  "coverage": {
+    "status": "available",
+    "reason": null,
+    "groups": [
+      {
+        "id": "web",
+        "label": "Web application",
+        "status": "available",
+        "source": "coverage/lcov.info",
+        "totals": {
+          "linePercent": 86.5,
+          "branchPercent": 78.25,
+          "linesCovered": 865,
+          "linesTotal": 1000,
+          "branchesCovered": 313,
+          "branchesTotal": 400
+        },
+        "reports": [
+          {
+            "name": "consumer-web",
+            "linePercent": 86.5,
+            "branchPercent": 78.25,
+            "linesCovered": 865,
+            "linesTotal": 1000,
+            "branchesCovered": 313,
+            "branchesTotal": 400
+          }
+        ],
+        "reason": null
+      }
+    ]
+  },
+  "sonar": {
+    "status": "not-applicable",
+    "gateStatus": "",
+    "analysisId": "",
+    "projectKey": "",
+    "reason": "The example consumer does not run Sonar.",
+    "dashboardUrl": ""
+  },
+  "visual": {
+    "status": "compared",
+    "scope": "affected",
+    "reason": null,
+    "baseline": {
+      "status": "valid",
+      "label": "Example baseline",
+      "reason": null,
+      "provenance": {
+        "runId": 1000,
+        "runUrl": "https://github.com/example-org/example-app/actions/runs/1000",
+        "commit": "2222222222222222222222222222222222222222",
+        "branch": "main",
+        "pullRequest": null,
+        "capturedAt": "2026-12-27T00:00:00Z",
+        "status": "succeeded",
+        "scope": "full"
+      }
+    },
+    "capture": {
+      "status": "succeeded",
+      "scope": "affected"
+    },
+    "comparison": {
+      "status": "compared",
+      "complete": true,
+      "comparable": true,
+      "reason": null,
+      "counts": {
+        "changed": 0,
+        "new": 0,
+        "removed": 0,
+        "unchanged": 2
+      }
+    },
+    "counts": {
+      "changed": 0,
+      "new": 0,
+      "removed": 0,
+      "unchanged": 2
+    }
+  },
+  "timings": {
+    "status": "available",
+    "elapsedSeconds": 42,
+    "completedJobSeconds": 38,
+    "reason": null,
+    "jobs": [
+      {
+        "id": 2001,
+        "name": "verify",
+        "conclusion": "success",
+        "durationSeconds": 38,
+        "url": "https://github.com/example-org/example-app/actions/runs/1001/job/2001"
+      }
+    ]
+  },
+  "diagnostics": [],
+  "links": [
+    {
+      "label": "Workflow run",
+      "url": "https://github.com/example-org/example-app/actions/runs/1001",
+      "kind": "run"
+    },
+    {
+      "label": "CI report site",
+      "url": "https://example-org.github.io/example-app/pr/12/",
+      "kind": "pages"
+    }
+  ],
+  "producers": [
+    {
+      "producer": "verify",
+      "label": "Verify job",
+      "status": "success"
+    }
+  ]
+}

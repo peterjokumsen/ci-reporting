@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://peterjokumsen.github.io/ci-reporting/schemas/v1/visual-evidence.schema.json",
+  "title": "ci-reporting visual metadata evidence",
+  "x-contract": {
+    "name": "visual-evidence.json / report metadata JSON",
+    "schemaVersion": 1,
+    "stability": "optional"
+  },
+  "type": "object",
+  "properties": {
+    "status": {
+      "type": "string"
+    },
+    "scope": {
+      "enum": [
+        "full",
+        "affected",
+        "unknown"
+      ]
+    },
+    "reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "baseline": {
+      "type": "object"
+    },
+    "capture": {
+      "type": "object"
+    },
+    "comparison": {
+      "type": "object"
+    },
+    "projects": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "current": {
+      "type": "object"
+    },
+    "retention": {
+      "type": [
+        "object",
+        "null"
+      ]
+    }
+  },
+  "additionalProperties": true
+}

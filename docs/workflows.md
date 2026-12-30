@@ -18,8 +18,9 @@ configuration, permissions and security boundaries. For adoption steps, see
 | Hosting/deployment | None; never requests Pages/OIDC or write permissions | Owns GitHub Pages/static hosting, credentials, permissions and environments in a separate job |
 | Release assets | Publishes versioned CLI/viewer archives and checksums | Pins one exact matching release tag; reusable workflows verify assets |
 
-The viewer and landing-page UX features listed above are merged on `main` for
-the upcoming `v0.4.0` release; published `v0.3.0` assets predate them.
+The viewer and landing-page UX features listed above are included in published
+`v0.5.0` assets; published `v0.3.0` assets predate them. See
+[contracts.md](contracts.md) for schemas, compatibility rules and migration.
 
 `publish_pages` is never a workflow input. Consumers deploy only from their own
 job with the permissions/hosting they choose; see
@@ -40,10 +41,10 @@ jobs:
       contents: read
       actions: read
       checks: read
-    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.3.0
+    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.5.0
 ```
 
-`v0.3.0` is published with all four matching CLI/viewer assets and contains this
+`v0.5.0` is published with all four matching CLI/viewer assets and contains this
 workflow. Use an exact semantic release tag. The workflow derives the release
 tag from GitHub's `job.workflow_ref` (`...reusable-report.yml@refs/tags/vX.Y.Z`),
 rejects floating branch refs, and rejects an `ci_report_version` input that does
@@ -98,18 +99,18 @@ config artifact must contain exactly one regular non-symlink JSON object file
 
 | Field | Description |
 |---|---|
-| `schemaVersion` | Must be `1` when provided; defaults to `1`. |
+| `schemaVersion` | Must be `0` or `1` when provided; `0`/omitted defaults to `1` (only version 1 is supported after defaults). |
 | `gate` | Explicit aggregate `job`, `producer` and `requiredJobs` (objects or job-name strings). `job` requires at least one required job. When omitted, the source run conclusion is the gate. |
-| `artifacts` | Source artifact mappings: `{name, path}` for a directory or `{name, file, target?}` for one file. Missing/expired artifacts are recorded; download/API errors fail closed. |
+| `artifacts` | Source artifact mappings: `{name, path}` for a directory or `{name, file, target?}` for one file; `path`/`file` are mutually exclusive and `target` requires `file` (empty `target` defaults to `file`). Missing/expired artifacts are recorded; download/API errors fail closed. |
 | `tests` | Test adapters `go-test-json`, `vitest-json`, `playwright-json` with `id`, `label`, `platform`, `producer?`, `job`, `path`, `adapter` and optional `diagnosticKey`. |
 | `coverage` | Coverage adapters `go-coverprofile`, `lcov` with `id`, `label`, `job`, `path`, `adapter`, optional `source`, `reportName` and `diagnosticKey`. |
 | `sonar` | `{provider: "sonarcloud", job, projectKey}` quality evidence configuration (`job` defaults to `sonar`). |
-| `visual` | Visual settings `{job, artifactName, workflows, screenshotsPath?, expectedCoveragePath?, branch?, scope?, maxRuns?}` (`scope` defaults to `full`; set `affected` for affected-only capture). `artifactName` and non-empty `workflows` are required; baseline selection uses only trusted successfully completed runs on `trusted_branch` (repository-scoped queries work without a checkout), validates attempt metadata and revalidates it after bounded paginated name-filtered artifact enumeration, records run ID, commit SHA and attempt, and downloads the exact attempt artifact by ID after attribution from half-open attempt metadata windows. Current screenshots scope compatible baseline selection per project so mixed/alternating affected projects use exact per-project baseline provenance. Reusable workflows pass the verified source run ID/creation timestamp to baseline selection, pass configured expected coverage to both baseline selection and comparison, pass the validated baseline selection JSON to comparison (when the CLI supports it) and derive comparison `--baseline-projects` only from validated compatible project selections so mixed baseline availability does not fabricate new/removed classifications and incomplete captures suppress false removals. Current screenshots whose project baseline is awaiting/unavailable are recorded as explicit `not-compared` evidence with the baseline state/reason, never counted as unchanged or new; all-baselines-unavailable runs produce no `new` entries. Un-compared entries keep their current-only image accessible and have no comparison/diff assets. Concurrent reruns, partial-rerun artifacts from another attempt, ambiguous boundaries/duplicates and oversized/truncated/corrupt/non-regular PNGs are incompatible or rejected safely with accurate reason/label metadata; `visual.branch` must be omitted or match it. Missing/expired/incompatible/failed states are recorded honestly. Capability detection probes the installed CLI help for each new flag: supporting CLIs always receive the safeguards, while older published CLIs receive an explicit legacy-compatible invocation with warnings instead of silently dropping supported checks. |
+| `visual` | Visual settings `{job, artifactName, workflows, screenshotsPath?, expectedCoveragePath?, branch?, scope?, maxRuns?}` (`scope` defaults to `full`; set `affected` for affected-only capture; `maxRuns` `0`/omitted defaults to 30, max 100). `artifactName` and non-empty `workflows` are required; baseline selection uses only trusted successfully completed runs on `trusted_branch` (repository-scoped queries work without a checkout), validates attempt metadata and revalidates it after bounded paginated name-filtered artifact enumeration, records run ID, commit SHA and attempt, and downloads the exact attempt artifact by ID after attribution from half-open attempt metadata windows. Current screenshots scope compatible baseline selection per project so mixed/alternating affected projects use exact per-project baseline provenance. Reusable workflows pass the verified source run ID/creation timestamp to baseline selection, pass configured expected coverage to both baseline selection and comparison, pass the validated baseline selection JSON to comparison (when the CLI supports it) and derive comparison `--baseline-projects` only from validated compatible project selections so mixed baseline availability does not fabricate new/removed classifications and incomplete captures suppress false removals. Current screenshots whose project baseline is awaiting/unavailable are recorded as explicit `not-compared` evidence with the baseline state/reason, never counted as unchanged or new; all-baselines-unavailable runs produce no `new` entries. Un-compared entries keep their current-only image accessible and have no comparison/diff assets. Concurrent reruns, partial-rerun artifacts from another attempt, ambiguous boundaries/duplicates and oversized/truncated/corrupt/non-regular PNGs are incompatible or rejected safely with accurate reason/label metadata; `visual.branch` must be omitted or match it. Missing/expired/incompatible/failed states are recorded honestly. Capability detection probes the installed CLI help for each new flag: supporting CLIs always receive the safeguards, while older published CLIs receive an explicit legacy-compatible invocation with warnings instead of silently dropping supported checks. |
 | `links` | Additional `{label, url, kind}` dashboard links; HTTP(S) URLs and supported kinds (`run`, `job`, `artifact`, `cloud`, `report`, `docs`, `check`, `pages`). |
 | `producer` | Producer `id`/`label` override. |
 | `extension` | Non-reserved top-level custom dashboard fields merged after generation; replacing contract fields fails. |
 | `nx` | Optional explanation strings (`reason`, `executionReason`, `cloudReason`) for the explicit Nx not-applicable section. |
-| `maxArtifactBytes` | Per-artifact extraction bound (default 256 MiB). |
+| `maxArtifactBytes` | Per-artifact extraction bound (`0`/omitted defaults to 256 MiB; negative values are rejected). |
 | `trustedBranch` | Optional branch value defaulting to `main`; security checks always use the workflow `trusted_branch` input. |
 
 Basic mode requires no evidence artifacts: consumers only need a normal CI
@@ -174,7 +175,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-publish.yml@v0.3.0
+    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-publish.yml@v0.5.0
     with:
       report_artifact_name: ci-report
       report_dir: dist/ci-report/report
@@ -186,7 +187,7 @@ jobs:
       pr_number: '42'
       max_prs: '5'
       run_url: https://github.com/example-org/example-app/actions/runs/1001
-      ci_report_version: v0.3.0
+      ci_report_version: v0.5.0
 ```
 
 ### Inputs
@@ -205,7 +206,7 @@ jobs:
 | `max_prs` | no | `5` | Number of recent PR reports retained. |
 | `run_url` | no | `''` | Optional workflow run URL recorded in metadata. |
 | `updated_at` | no | `''` | Optional RFC3339 timestamp; CLI defaults to current UTC. |
-| `ci_report_version` | no | `v0.1.0` | Exact release tag for the checksum-verified CLI release asset; CLI version is verified against this tag. |
+| `ci_report_version` | no | `v0.5.0` | Exact release tag for the checksum-verified CLI release asset; CLI version is verified against this tag. |
 | `retain_visual_evidence` | no | `'false'` | Opt-in per-project visual evidence retention for nightly report assembly. |
 | `retire_visual_projects` | no | `''` | Comma-separated project/app identities to retire explicitly from retained nightly visual evidence. |
 | `max_retained_projects` | no | `'50'` | Maximum retained/displayed visual projects (1–1000). |
@@ -256,7 +257,7 @@ Assembles a site snapshot in a caller job that already has a version-pinned
 | `max-prs` | no | `5` | PR retention count. |
 | `run-url` | no | `''` | Optional source run URL. |
 | `updated-at` | no | `''` | Optional RFC3339 update timestamp. |
-| `cli-version` | no | `v0.1.0` | Exact expected CLI version; fails if the CLI is missing or mismatched. |
+| `cli-version` | no | `v0.5.0` | Exact expected CLI version; fails if the CLI is missing or mismatched. |
 | `retain-visual-evidence` | no | `'false'` | Opt-in nightly per-project visual evidence retention. |
 | `retire-visual-projects` | no | `''` | Comma-separated project/app identities to retire explicitly. |
 | `max-retained-projects` | no | `'50'` | Maximum retained/displayed visual projects (1–1000). |
