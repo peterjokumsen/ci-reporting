@@ -609,6 +609,29 @@ func TestBuildWebReportIncludesOptionalProvenance(t *testing.T) {
 	}
 }
 
+func TestBuildWebReportEmptyCaptureDowngradesCompleteComparison(t *testing.T) {
+	root := t.TempDir()
+	complete := true
+	manifest, err := BuildWebReport(BuildOptions{
+		Current: filepath.Join(root, "empty-current"),
+		Output:  filepath.Join(root, "report"),
+		Comparison: &ComparisonInfo{
+			Status:   "compared",
+			Complete: &complete,
+			Reason:   "claimed-complete",
+		},
+		GeneratedAt: time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Comparison == nil || manifest.Comparison.Status != "not-run" ||
+		manifest.Comparison.Complete == nil || *manifest.Comparison.Complete ||
+		manifest.Comparison.Reason != "no-current-screenshots" {
+		t.Fatalf("empty capture comparison = %+v", manifest.Comparison)
+	}
+}
+
 func TestBuildWebReportWritesExpectedCoverageSeparately(t *testing.T) {
 	root := t.TempDir()
 	current := filepath.Join(root, "current")

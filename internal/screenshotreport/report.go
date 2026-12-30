@@ -18,8 +18,9 @@ import (
 )
 
 const (
-	defaultCurrentDir = "dist/.playwright/screenshots"
-	defaultOutputDir  = "dist/ci-report/report"
+	defaultCurrentDir          = "dist/.playwright/screenshots"
+	defaultOutputDir           = "dist/ci-report/report"
+	reasonNoCurrentScreenshots = "no-current-screenshots"
 )
 
 // BuildOptions configures converting Playwright screenshots and visual-diff
@@ -186,6 +187,14 @@ func resolveBuildProvenance(
 	}
 	if provenance.capture != nil {
 		provenance.capture = normalizeCaptureInfo(provenance.capture, expected, currentFiles)
+	}
+	if len(currentFiles) == 0 && provenance.comparison != nil && provenance.comparison.Status == comparisonStatusCompared {
+		comparison := *provenance.comparison
+		complete := false
+		comparison.Status = statusNotRun
+		comparison.Complete = &complete
+		comparison.Reason = reasonNoCurrentScreenshots
+		provenance.comparison = &comparison
 	}
 	return provenance
 }

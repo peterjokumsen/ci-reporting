@@ -37,6 +37,7 @@ const (
 	reasonNoCompatibleBaseline = "no-compatible-baseline"
 	reasonNoBaselineAvailable  = "no-baseline-available"
 	reasonBaselineFilesMissing = "baseline-files-missing"
+	reasonNoCurrentScreenshots = "no-current-screenshots"
 	htmlDivClose               = "    </div>\n"
 )
 
@@ -415,6 +416,14 @@ func buildProjectComparisons(
 }
 
 func buildComparisonOutcome(opts CompareOptions, projects []ProjectComparison) *ComparisonOutcome {
+	if len(projects) == 0 {
+		return &ComparisonOutcome{
+			Status:   statusNotRun,
+			Complete: false,
+			Reason:   reasonNoCurrentScreenshots,
+			Projects: projects,
+		}
+	}
 	outcome := &ComparisonOutcome{Status: "compared", Complete: true, Projects: projects}
 	compared := 0
 	notCompared := 0
@@ -424,13 +433,6 @@ func buildComparisonOutcome(opts CompareOptions, projects []ProjectComparison) *
 		} else {
 			notCompared++
 		}
-	}
-	if len(projects) == 0 {
-		if opts.BaselineStatus == statusAwaitingBaseline || opts.BaselineStatus == statusUnavailable {
-			outcome.Status = opts.BaselineStatus
-			outcome.Reason = opts.BaselineReason
-		}
-		return outcome
 	}
 	if notCompared == 0 {
 		return outcome

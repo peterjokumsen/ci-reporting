@@ -318,6 +318,9 @@ func TestCompareWithoutBaselineOrScreenshots(t *testing.T) {
 	if results.Summary.Changed != 0 || results.Summary.New != 0 || results.Summary.Removed != 0 {
 		t.Fatalf("summary = %+v", results.Summary)
 	}
+	if results.Comparison == nil || results.Comparison.Complete || results.Comparison.Status != "not-run" || results.Comparison.Reason != "no-current-screenshots" {
+		t.Fatalf("empty capture must not report a complete comparison: %+v", results.Comparison)
+	}
 	report, err := os.ReadFile(filepath.Join(output, "index.html"))
 	if err != nil {
 		t.Fatal(err)
@@ -666,6 +669,77 @@ func TestCompareAllBaselinesUnavailableNeverCreatesNewEntries(t *testing.T) {
 				if entry.Status != status || entry.Reason != "no-prior-baseline" {
 					t.Fatalf("not compared entry = %+v", entry)
 				}
+			}
+		})
+	}
+}
+
+func TestCompareEmptyCaptureNeverReportsCompleteComparison(t *testing.T) {
+	cases := []struct {
+		name           string
+		baselineFile   bool
+		opts           CompareOptions
+		currentIsEmpty bool
+	}{
+		{
+			name:           "missing current with available baseline",
+			baselineFile:   true,
+			currentIsEmpty: false,
+		},
+		{
+			name:           "empty current directory with available baseline",
+			baselineFile:   true,
+			currentIsEmpty: true,
+		},
+		{
+			name:           "missing current with awaiting baseline state",
+			baselineFile:   true,
+			currentIsEmpty: false,
+			opts:           CompareOptions{BaselineStatus: "awaiting-baseline", BaselineReason: "no-prior-baseline"},
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			root := t.TempDir()
+			baseline := filepath.Join(root, "baseline")
+			current := filepath.Join(root, "current")
+			output := filepath.Join(root, "out")
+			resultsFile := filepath.Join(output, "results.json")
+			if testCase.baselineFile {
+				writeTestPNG(t, filepath.Join(baseline, "alpha", "desktop", "ready.png"), 2, 2, white, nil)
+			}
+			if testCase.currentIsEmpty {
+				if err := os.MkdirAll(current, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			opts := testCase.opts
+			opts.Current = current
+			opts.Baseline = baseline
+			opts.Output = output
+			opts.Results = resultsFile
+			opts.BaselineLabel = "empty capture baseline"
+			if err := Compare(opts); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(resultsFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var results Results
+			if err := json.Unmarshal(data, &results); err != nil {
+				t.Fatal(err)
+			}
+			if results.Comparison == nil || results.Comparison.Complete ||
+				results.Comparison.Status != "not-run" || results.Comparison.Reason != "no-current-screenshots" {
+				t.Fatalf("empty capture comparison = %+v", results.Comparison)
+			}
+			if results.Summary.Current != 0 || results.Summary.New != 0 || results.Summary.Removed != 0 ||
+				results.Summary.Unchanged != 0 || results.Summary.NotCompared != 0 {
+				t.Fatalf("empty capture summary = %+v", results.Summary)
+			}
+			if len(results.Comparison.Projects) != 0 {
+				t.Fatalf("empty capture projects = %+v", results.Comparison.Projects)
 			}
 		})
 	}

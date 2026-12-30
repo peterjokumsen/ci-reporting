@@ -67,7 +67,7 @@ func GenerateVisualMetadata(opts VisualOptions) (VisualEvidence, screenshotrepor
 	}
 	captureStatus, captureComplete, captureDetail := resolveCapture(captureResult, captureReason, expectedAvailable, expectedCount, actualCount, missing)
 	comparisonStatus, comparisonComplete, comparisonComparable, comparisonReason := resolveComparison(
-		baseline, opts.CompareResult,
+		baseline, opts.CompareResult, actualCount,
 	)
 	overallStatus := resolveVisualStatus(captureStatus, captureComplete, comparisonStatus)
 	overallReason := comparisonReason
@@ -141,7 +141,10 @@ func loadOptionalContext(path string) (Context, error) {
 	return context, nil
 }
 
-const baselineSelectionMissing = "baseline-selection-missing"
+const (
+	baselineSelectionMissing   = "baseline-selection-missing"
+	reasonNoCurrentScreenshots = "no-current-screenshots"
+)
 
 func missingBaselineSelection(defaultLabel string) (screenshotreport.BaselineSelection, string, string, error) {
 	return screenshotreport.BaselineSelection{
@@ -612,6 +615,7 @@ func nonEmptyReason(reason, fallback string) string {
 func resolveComparison(
 	baseline screenshotreport.BaselineSelection,
 	compareResult string,
+	actualCount int,
 ) (string, *bool, *bool, *string) {
 	reason := baseline.Reason
 	if reason == "" {
@@ -621,6 +625,10 @@ func resolveComparison(
 	case screenshotreport.BaselineStatusAvailable:
 		switch strings.ToLower(strings.TrimSpace(compareResult)) {
 		case "success", "succeeded":
+			if actualCount == 0 {
+				detail := reasonNoCurrentScreenshots
+				return statusNotRun, boolPtr(false), boolPtr(false), &detail
+			}
 			if !allProjectBaselinesAvailable(baseline.Projects) {
 				detail := "some projects were not compared because a compatible baseline was unavailable"
 				return "compared", boolPtr(false), boolPtr(true), &detail
