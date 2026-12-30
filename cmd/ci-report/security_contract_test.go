@@ -331,3 +331,25 @@ test ! -e "$2/too-big.bin"
 		})
 	}
 }
+
+func TestReleaseLifecycleDocumentationContracts(t *testing.T) {
+	root := repoRoot(t)
+	releaseDoc := readContractFile(t, root, "docs/release.md")
+	requireText(t, "docs/release.md", releaseDoc,
+		"0.x to 1.0 transition and release-candidate approval",
+		"Release-As: 1.0.0",
+		"v1.0.0-rc.1",
+		"Maintainer-only approval checklist",
+		"Exact tags versus a mutable v1 alias",
+		"not provided",
+		"Dependabot",
+		"ci_report_version",
+		"Rollback runbook and checklists",
+		"Published releases and tags are immutable",
+		"rehearse-release.sh",
+		"ci-release verify",
+		"no network, no API token",
+		"Published complete release",
+		"Published missing/partial/duplicate/mismatched asset",
+	)
+}

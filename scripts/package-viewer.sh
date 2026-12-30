@@ -18,6 +18,14 @@ if [[ ! -f "$dist_dir/index.html" ]]; then
   echo "Viewer build is missing index.html in $dist_dir" >&2
   exit 1
 fi
+if find "$dist_dir" -type l -print -quit | grep -q .; then
+  echo "Viewer build contains symbolic links, which are not supported in release archives" >&2
+  exit 1
+fi
+if find "$dist_dir" ! -type f ! -type d -print -quit | grep -q .; then
+  echo "Viewer build contains non-regular files, which are not supported in release archives" >&2
+  exit 1
+fi
 
 mkdir -p "$output_dir"
 staging="$(mktemp -d)"

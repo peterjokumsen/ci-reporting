@@ -46,6 +46,8 @@ func RunCLI(ctx context.Context, args []string, stdout, stderr io.Writer, getenv
 		err = runPlan(ctx, args[1:], stdout, stderr, getenv)
 	case "publish":
 		err = runPublish(ctx, args[1:], stdout, stderr, getenv)
+	case "verify":
+		err = runVerify(ctx, args[1:], stdout, stderr, getenv)
 	case "help", "-h", "--help":
 		printUsage(stdout)
 		return 0
@@ -62,9 +64,10 @@ func RunCLI(ctx context.Context, args []string, stdout, stderr io.Writer, getenv
 }
 
 func printUsage(out io.Writer) {
-	fmt.Fprintln(out, "Usage: ci-release plan|publish [options]")
+	fmt.Fprintln(out, "Usage: ci-release plan|publish|verify [options]")
 	fmt.Fprintln(out, "  plan     Resolve and validate a release target from the workflow event")
 	fmt.Fprintln(out, "  publish  Reconcile, verify and publish a validated release")
+	fmt.Fprintln(out, "  verify   Verify staged release assets offline without API access or publication")
 }
 
 func tokenFromEnv(getenv func(string) string) string {
@@ -211,6 +214,29 @@ func runPublish(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 		Out:        stdout,
 	}
 	return Publish(ctx, client, opts)
+}
+
+func runVerify(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
+	config := commandConfig{
+		tag:       envDefault(getenv, "RELEASE_TAG"),
+		assetsDir: envDefault(getenv, "RELEASE_ASSETS_DIR"),
+	}
+	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&config.tag, "tag", config.tag, "Exact release tag")
+	fs.StringVar(&config.assetsDir, "assets-dir", config.assetsDir, "Directory containing the four staged release assets")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if strings.TrimSpace(config.assetsDir) == "" {
+		return errors.New("verify requires an assets directory")
+	}
+	files, err := LoadAndVerifyLocalAssets(ctx, strings.TrimSpace(config.tag), config.assetsDir)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "Verified staged release assets for %s (%d files); no remote mutation performed\n", config.tag, len(files))
+	return nil
 }
 
 // WriteGitHubOutputs appends validated plan outputs for subsequent workflow

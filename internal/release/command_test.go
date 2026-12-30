@@ -101,3 +101,53 @@ func TestValidateRepoAndUploadURLFallback(t *testing.T) {
 		t.Fatalf("unexpected fallback upload URL: %s", fallback)
 	}
 }
+
+func TestCLIVerifyRunsOfflineWithoutCredentials(t *testing.T) {
+	tag := "v1.2.3"
+	dir, assets := stagedAssets(t, tag)
+	var stdout, stderr bytes.Buffer
+	code := RunCLI(context.Background(), []string{"verify", "--tag", tag, "--assets-dir", dir}, &stdout, &stderr, func(string) string { return "" })
+	if code != 0 {
+		t.Fatalf("verify code=%d stderr=%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "Verified staged release assets for v1.2.3 (4 files); no remote mutation performed") {
+		t.Fatalf("unexpected verify stdout: %q", stdout.String())
+	}
+	if strings.Contains(stdout.String()+stderr.String(), "token") {
+		t.Fatal("offline verify should not require or print credentials")
+	}
+
+	missingDir := t.TempDir()
+	stdout.Reset()
+	stderr.Reset()
+	if code := RunCLI(context.Background(), []string{"verify", "--tag", tag, "--assets-dir", missingDir}, &stdout, &stderr, func(string) string { return "" }); code != 1 {
+		t.Fatalf("missing assets verify code=%d", code)
+	}
+	if code := RunCLI(context.Background(), []string{"verify", "--tag", tag}, &stdout, &stderr, func(string) string { return "" }); code != 1 || !strings.Contains(stderr.String(), "requires an assets directory") {
+		t.Fatalf("missing dir argument code=%d stderr=%s", code, stderr.String())
+	}
+
+	// Tampering with any staged file is detected before any network access.
+	assets[cliArchiveName(tag)] = append([]byte(nil), assets[cliArchiveName(tag)]...)
+	assets[cliArchiveName(tag)][0] ^= 0xff
+	broken := writeAssetsDir(t, assets)
+	stdout.Reset()
+	stderr.Reset()
+	if code := RunCLI(context.Background(), []string{"verify", "--tag", tag, "--assets-dir", broken}, &stdout, &stderr, func(string) string { return "" }); code != 1 || !strings.Contains(stderr.String(), "checksum mismatch") {
+		t.Fatalf("tampered verify code=%d stderr=%s", code, stderr.String())
+	}
+
+	// Failed packaging (missing viewer metadata) fails closed without API access.
+	brokenAssets := validReleaseAssets(t, tag)
+	viewer := makeTarGz(t, map[string]struct {
+		Data string
+		Mode int64
+	}{"./index.html": {Data: "viewer"}})
+	replaceArchiveWithChecksum(t, brokenAssets, viewerArchiveName(tag), viewer)
+	brokenDir := writeAssetsDir(t, brokenAssets)
+	stdout.Reset()
+	stderr.Reset()
+	if code := RunCLI(context.Background(), []string{"verify", "--tag", tag, "--assets-dir", brokenDir}, &stdout, &stderr, func(string) string { return "" }); code != 1 || !strings.Contains(stderr.String(), "missing version.json") {
+		t.Fatalf("failed packaging verify code=%d stderr=%s", code, stderr.String())
+	}
+}
