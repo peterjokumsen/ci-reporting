@@ -39,8 +39,10 @@ func rejectText(t *testing.T, name, content string, forbidden ...string) {
 func TestPublishingWorkflowContracts(t *testing.T) {
 	root := repoRoot(t)
 	reusable := readContractFile(t, root, ".github/workflows/reusable-publish.yml")
-	rejectText(t, "reusable-publish.yml", reusable, "publish_pages", "@"+"latest", "actions/checkout")
+	rejectText(t, "reusable-publish.yml", reusable, "publish_pages", "@"+"latest", "actions/checkout", "gh release view")
 	requireText(t, "reusable-publish.yml", reusable,
+		"JOB_WORKFLOW_SHA: ${{ job.workflow_sha }}",
+		"releases/tags/",
 		"report_artifact_name",
 		"report_dir",
 		"output_dir",

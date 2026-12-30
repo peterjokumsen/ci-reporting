@@ -948,3 +948,84 @@ func TestCLIPublishUsesExplicitRepositoryAndEnvironment(t *testing.T) {
 		t.Fatalf("invalid release id: code=%d stderr=%s", code, stderr.String())
 	}
 }
+
+func TestPublishDuplicateDispatchWithIndependentlyPackagedAssetsIsIdempotent(t *testing.T) {
+	tag := "v1.2.3"
+	m := newMockGitHub(t)
+	setupValidRelease(m, testReleaseID, tag, testSHA, true)
+	dirA, assetsA := stagedAssets(t, tag)
+	client := newTestClient(t, m, nil)
+	if err := Publish(t.Context(), client, publishOptions(testReleaseID, tag, testSHA, dirA)); err != nil {
+		t.Fatalf("first Publish failed: %v", err)
+	}
+	mutationsAfterFirst := m.mutationCounts()
+
+	assetsB := validReleaseAssets(t, tag)
+	viewerB := makeTarGz(t, map[string]struct {
+		Data string
+		Mode int64
+	}{
+		"./index.html":   {Data: "<html>independent rebuild</html>"},
+		"./version.json": {Data: `{"version":"` + tag + `","manifestSchemaVersion":1}`},
+	})
+	replaceArchiveWithChecksum(t, assetsB, viewerArchiveName(tag), viewerB)
+	cliB := makeTarGz(t, map[string]struct {
+		Data string
+		Mode int64
+	}{
+		"ci-report": {Data: "#!/bin/sh\n# independent rebuild\necho 'ci-report " + tag + "'\n", Mode: 0o755},
+	})
+	replaceArchiveWithChecksum(t, assetsB, cliArchiveName(tag), cliB)
+	if bytes.Equal(assetsA[viewerArchiveName(tag)], assetsB[viewerArchiveName(tag)]) || bytes.Equal(assetsA[cliArchiveName(tag)], assetsB[cliArchiveName(tag)]) {
+		t.Fatal("independently packaged fixtures must differ from published bytes")
+	}
+	dirB := writeAssetsDir(t, assetsB)
+
+	// Freshly built archives for a duplicate dispatch must not be required to
+	// byte-match previously published assets.
+	verifyOpts := publishOptions(testReleaseID, tag, testSHA, dirB)
+	verifyOpts.Mode = ModeVerifyPublished
+	var out bytes.Buffer
+	verifyOpts.Out = &out
+	if err := Publish(t.Context(), client, verifyOpts); err != nil {
+		t.Fatalf("verify-published with independently packaged local assets failed: %v", err)
+	}
+	if got := m.mutationCounts(); len(got) != len(mutationsAfterFirst) {
+		t.Fatalf("verify-published mutated release: before=%v after=%v", mutationsAfterFirst, got)
+	}
+	for method, count := range mutationsAfterFirst {
+		if got := m.mutationCounts()[method]; got != count {
+			t.Fatalf("verify-published performed %s mutation: before=%d after=%d", method, count, got)
+		}
+	}
+	if !strings.Contains(out.String(), "Verified published release") {
+		t.Fatalf("expected published verification log, got: %s", out.String())
+	}
+
+	// Published verification also works with no staged assets at all.
+	noAssets := verifyOpts
+	noAssets.AssetsDir = ""
+	if err := Publish(t.Context(), client, noAssets); err != nil {
+		t.Fatalf("verify-published without local assets failed: %v", err)
+	}
+	if got := m.mutationCounts(); got["POST"] != mutationsAfterFirst["POST"] || got["PATCH"] != mutationsAfterFirst["PATCH"] || got["DELETE"] != mutationsAfterFirst["DELETE"] {
+		t.Fatalf("assetless published verification mutated release: %v", got)
+	}
+
+	// A stale publish-existing plan also verifies the published release with
+	// independently packaged staged assets without replacing published bytes.
+	staleOpts := publishOptions(testReleaseID, tag, testSHA, dirB)
+	if err := Publish(t.Context(), client, staleOpts); err != nil {
+		t.Fatalf("stale publish-existing duplicate dispatch failed: %v", err)
+	}
+	if got := m.mutationCounts(); got["POST"] != mutationsAfterFirst["POST"] || got["PATCH"] != mutationsAfterFirst["PATCH"] || got["DELETE"] != mutationsAfterFirst["DELETE"] {
+		t.Fatalf("stale duplicate dispatch mutated release: %v", got)
+	}
+	release := m.releaseSnapshot(testReleaseID)
+	for _, name := range assetNames(tag) {
+		matches := assetByName(release, name)
+		if len(matches) != 1 || !bytes.Equal(matches[0].Data, assetsA[name]) {
+			t.Fatalf("published asset %s changed during duplicate dispatch", name)
+		}
+	}
+}

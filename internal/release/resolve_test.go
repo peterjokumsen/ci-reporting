@@ -113,6 +113,14 @@ func TestResolveRepositoryDispatchRejectsInconsistentState(t *testing.T) {
 			want:    "target commit",
 		},
 		{
+			name: "branch target commitish rejected",
+			setup: func(m *mockGitHub) {
+				m.releases[testReleaseID].TargetCommitish = "main"
+			},
+			request: ResolveRequest{Event: EventRepositoryDispatch, Tag: "v0.1.0", ReleaseID: "500898224", ExpectedSHA: testSHA},
+			want:    "target commit",
+		},
+		{
 			name: "missing target commitish",
 			setup: func(m *mockGitHub) {
 				m.releases[testReleaseID].TargetCommitish = ""

@@ -133,9 +133,24 @@ func TestSecurityDocumentationAndWorkflowBoundaries(t *testing.T) {
 	for _, relative := range []string{
 		".github/workflows/reusable-report.yml",
 		".github/workflows/reusable-publish.yml",
+		".github/workflows/dogfood.yml",
 	} {
 		content := readContractFile(t, root, relative)
-		rejectText(t, relative, content, "secrets.", "contents: write", "pages: write", "id-token: write", "persist-credentials: true")
+		rejectText(t, relative, content, "secrets.", "gh release view")
+		if relative != ".github/workflows/dogfood.yml" {
+			requireText(t, relative, content,
+				"JOB_WORKFLOW_SHA: ${{ job.workflow_sha }}",
+				"releases/tags/",
+				"verify_release_metadata",
+			)
+		}
+	}
+	for _, relative := range []string{
+		".github/workflows/reusable-report.yml",
+		".github/workflows/reusable-publish.yml",
+	} {
+		content := readContractFile(t, root, relative)
+		rejectText(t, relative, content, "contents: write", "pages: write", "id-token: write", "persist-credentials: true")
 	}
 }
 
@@ -200,12 +215,13 @@ func TestCheckReleaseAvailabilityRejectsAmbiguousReleaseAndAssetSets(t *testing.
 	baseRelease := func(id int, tag string) map[string]any {
 		return map[string]any{
 			"id": id, "tag_name": tag, "draft": false, "prerelease": false,
-			"html_url": "https://github.com/o/r/releases/tag/" + tag,
+			"html_url":         "https://github.com/o/r/releases/tag/" + tag,
+			"target_commitish": strings.Repeat("a", 40),
 			"assets": []any{
-				map[string]any{"name": "ci-report-viewer-" + tag + ".tar.gz"},
-				map[string]any{"name": "ci-report-viewer-" + tag + ".tar.gz.sha256"},
-				map[string]any{"name": "ci-report-cli-" + tag + "-linux-amd64.tar.gz"},
-				map[string]any{"name": "ci-report-cli-" + tag + "-linux-amd64.tar.gz.sha256"},
+				map[string]any{"id": 11, "name": "ci-report-viewer-" + tag + ".tar.gz", "size": 10, "state": "uploaded"},
+				map[string]any{"id": 12, "name": "ci-report-viewer-" + tag + ".tar.gz.sha256", "size": 10, "state": "uploaded"},
+				map[string]any{"id": 13, "name": "ci-report-cli-" + tag + "-linux-amd64.tar.gz", "size": 10, "state": "uploaded"},
+				map[string]any{"id": 14, "name": "ci-report-cli-" + tag + "-linux-amd64.tar.gz.sha256", "size": 10, "state": "uploaded"},
 			},
 		}
 	}
@@ -213,24 +229,41 @@ func TestCheckReleaseAvailabilityRejectsAmbiguousReleaseAndAssetSets(t *testing.
 	duplicateReleaseA := baseRelease(1, tag)
 	duplicateReleaseB := baseRelease(2, tag)
 	duplicateAsset := baseRelease(3, tag)
-	duplicateAsset["assets"] = append(duplicateAsset["assets"].([]any), map[string]any{"name": "ci-report-viewer-" + tag + ".tar.gz"})
+	duplicateAsset["assets"] = append(duplicateAsset["assets"].([]any), map[string]any{"id": 15, "name": "ci-report-viewer-" + tag + ".tar.gz", "size": 10, "state": "uploaded"})
 	unexpectedAsset := baseRelease(4, tag)
-	unexpectedAsset["assets"] = append(unexpectedAsset["assets"].([]any), map[string]any{"name": "unexpected.bin"})
+	unexpectedAsset["assets"] = append(unexpectedAsset["assets"].([]any), map[string]any{"id": 16, "name": "unexpected.bin", "size": 10, "state": "uploaded"})
+	wrongCommit := baseRelease(5, tag)
+	wrongCommit["target_commitish"] = strings.Repeat("b", 40)
+	stringID := baseRelease(6, tag)
+	stringID["id"] = "RE_kwDOExample"
+	badState := baseRelease(7, tag)
+	badState["assets"].([]any)[0].(map[string]any)["state"] = "starter"
+	badSize := baseRelease(8, tag)
+	badSize["assets"].([]any)[0].(map[string]any)["size"] = 0
 	cases := []struct {
-		name       string
-		releases   []map[string]any
-		wantReason string
-		wantID     string
+		name          string
+		releases      []map[string]any
+		wantReason    string
+		wantID        string
+		wantAvailable string
 	}{
 		{name: "duplicate release tag", releases: []map[string]any{duplicateReleaseA, duplicateReleaseB}, wantReason: "duplicate-release-tag", wantID: "1"},
 		{name: "duplicate asset", releases: []map[string]any{duplicateAsset}, wantReason: "duplicate-release-assets:ci-report-viewer-" + tag + ".tar.gz", wantID: "3"},
 		{name: "unexpected asset", releases: []map[string]any{unexpectedAsset}, wantReason: "unexpected-release-assets:unexpected.bin", wantID: "4"},
+		{name: "wrong tag commit", releases: []map[string]any{wrongCommit}, wantReason: "invalid-release-metadata", wantID: "5"},
+		{name: "graphql string id", releases: []map[string]any{stringID}, wantReason: "invalid-release-metadata", wantID: ""},
+		{name: "non-uploaded asset", releases: []map[string]any{badState}, wantReason: "invalid-release-metadata", wantID: "7"},
+		{name: "zero asset size", releases: []map[string]any{badSize}, wantReason: "invalid-release-metadata", wantID: "8"},
+		{name: "verified REST metadata", releases: []map[string]any{baseRelease(9, tag)}, wantReason: "verified-assets-present", wantID: "9", wantAvailable: "true"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			writeJSONFixture(t, filepath.Join(dir, "releases.json"), tc.releases)
-			writeExecutable(t, filepath.Join(dir, "gh"), "#!/usr/bin/env bash\nset -euo pipefail\nif [[ \"$1\" == \"api\" ]]; then cat \"$MOCK_DIR/releases.json\"; exit 0; fi\nexit 1\n")
+			writeJSONFixture(t, filepath.Join(dir, "tag-ref.json"), map[string]any{
+				"ref": "refs/tags/" + tag, "object": map[string]any{"type": "commit", "sha": strings.Repeat("a", 40)},
+			})
+			writeExecutable(t, filepath.Join(dir, "gh"), "#!/usr/bin/env bash\nset -euo pipefail\nif [[ \"$1\" == \"api\" ]]; then\n  if [[ \"$2\" == */git/ref/tags/* ]]; then cat \"$MOCK_DIR/tag-ref.json\"; else cat \"$MOCK_DIR/releases.json\"; fi\n  exit 0\nfi\nexit 1\n")
 			outputFile := filepath.Join(dir, "output.txt")
 			output, err := runScript(t, root, "check-release-availability.sh", []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "MOCK_DIR=" + dir}, "o/r", tag, outputFile)
 			if err != nil {
@@ -241,7 +274,15 @@ func TestCheckReleaseAvailabilityRejectsAmbiguousReleaseAndAssetSets(t *testing.
 				t.Fatal(err)
 			}
 			text := string(data)
-			for _, want := range []string{"available=false", "reason=" + tc.wantReason, "release_id=" + tc.wantID} {
+			available := tc.wantAvailable
+			if available == "" {
+				available = "false"
+			}
+			wants := []string{"available=" + available, "reason=" + tc.wantReason}
+			if tc.wantID != "" {
+				wants = append(wants, "release_id="+tc.wantID)
+			}
+			for _, want := range wants {
 				if !strings.Contains(text, want) {
 					t.Fatalf("output missing %q:\n%s", want, text)
 				}
@@ -575,6 +616,10 @@ func TestReleaseLifecycleDocumentationContracts(t *testing.T) {
 		"concurrent same-filename replacement",
 		"credential-free CLI execution",
 		"canonical",
+		"releases/tags",
+		"independently packaged",
+		"numeric REST release/asset IDs",
+		"digest",
 	)
 }
 
@@ -594,7 +639,7 @@ func TestPinnedReleaseValidationDocumentationContracts(t *testing.T) {
 		"Verified release metadata",
 		"Actual pinned-consumer evidence",
 		"v1.0.0-rc.1",
-		"isPrerelease=true",
+		"prerelease=true",
 		"v0.4.1",
 		"570a4c6",
 		"separately approved change",
@@ -603,6 +648,11 @@ func TestPinnedReleaseValidationDocumentationContracts(t *testing.T) {
 		"candidate/pre-release tooling",
 		"authorized release",
 		"do not close without authorization",
+		"releases/tags",
+		"numeric",
+		"independently packaged assets",
+		"target_commitish",
+		"uploaded",
 	)
 }
 
@@ -612,18 +662,18 @@ func TestVerifyReleaseMetadataSupportsRCAndRejectsInconsistentState(t *testing.T
 	commit := strings.Repeat("a", 40)
 	makeMetadata := func(tag string, draft, prerelease bool, target string, mutate func([]any) []any) []byte {
 		assets := []any{
-			map[string]any{"id": 1, "name": "ci-report-cli-" + tag + "-linux-amd64.tar.gz", "state": "uploaded"},
-			map[string]any{"id": 2, "name": "ci-report-cli-" + tag + "-linux-amd64.tar.gz.sha256", "state": "uploaded"},
-			map[string]any{"id": 3, "name": "ci-report-viewer-" + tag + ".tar.gz", "state": "uploaded"},
-			map[string]any{"id": 4, "name": "ci-report-viewer-" + tag + ".tar.gz.sha256", "state": "uploaded"},
+			map[string]any{"id": 1, "name": "ci-report-cli-" + tag + "-linux-amd64.tar.gz", "state": "uploaded", "size": 100, "digest": "sha256:" + strings.Repeat("1", 64)},
+			map[string]any{"id": 2, "name": "ci-report-cli-" + tag + "-linux-amd64.tar.gz.sha256", "state": "uploaded", "size": 106, "digest": "sha256:" + strings.Repeat("2", 64)},
+			map[string]any{"id": 3, "name": "ci-report-viewer-" + tag + ".tar.gz", "state": "uploaded", "size": 200, "digest": "sha256:" + strings.Repeat("3", 64)},
+			map[string]any{"id": 4, "name": "ci-report-viewer-" + tag + ".tar.gz.sha256", "state": "uploaded", "size": 97, "digest": "sha256:" + strings.Repeat("4", 64)},
 		}
 		if mutate != nil {
 			assets = mutate(assets)
 		}
 		data, err := json.Marshal(map[string]any{
-			"id": 42, "url": "https://github.com/peterjokumsen/ci-reporting/releases/tag/" + tag,
-			"tagName": tag, "isDraft": draft, "isPrerelease": prerelease,
-			"targetCommitish": target, "assets": assets,
+			"id": 42, "html_url": "https://github.com/peterjokumsen/ci-reporting/releases/tag/" + tag,
+			"tag_name": tag, "draft": draft, "prerelease": prerelease,
+			"target_commitish": target, "assets": assets,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -664,6 +714,26 @@ func TestVerifyReleaseMetadataSupportsRCAndRejectsInconsistentState(t *testing.T
 			assets[0].(map[string]any)["state"] = "starter"
 			return assets
 		}),
+		"missing state": makeMetadata("v1.0.0-rc.1", false, true, commit, func(assets []any) []any {
+			delete(assets[0].(map[string]any), "state")
+			return assets
+		}),
+		"zero size": makeMetadata("v1.0.0-rc.1", false, true, commit, func(assets []any) []any {
+			assets[0].(map[string]any)["size"] = 0
+			return assets
+		}),
+		"string node id": makeMetadata("v1.0.0-rc.1", false, true, commit, func(assets []any) []any {
+			assets[0].(map[string]any)["id"] = "RA_kwDOExample"
+			return assets
+		}),
+		"invalid digest": makeMetadata("v1.0.0-rc.1", false, true, commit, func(assets []any) []any {
+			assets[0].(map[string]any)["digest"] = "sha256:not-hex"
+			return assets
+		}),
+		"branch target": makeMetadata("v1.0.0-rc.1", false, true, "main", nil),
+		"graphql shape": func() []byte {
+			return []byte(`{"id":"RE_kwDOExample","isDraft":false,"isPrerelease":true,"tagName":"v1.0.0-rc.1","targetCommitish":"` + commit + `","assets":[]}`)
+		}(),
 	}
 	for name, metadata := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -124,12 +124,13 @@ func TestCheckReleaseAvailabilityCases(t *testing.T) {
 			name: "published complete",
 			releases: []map[string]any{{
 				"id": 55, "tag_name": "v0.1.0", "draft": false, "prerelease": false,
-				"html_url": "https://github.com/o/r/releases/tag/v0.1.0",
+				"html_url":         "https://github.com/o/r/releases/tag/v0.1.0",
+				"target_commitish": strings.Repeat("a", 40),
 				"assets": []any{
-					map[string]any{"name": "ci-report-viewer-v0.1.0.tar.gz"},
-					map[string]any{"name": "ci-report-viewer-v0.1.0.tar.gz.sha256"},
-					map[string]any{"name": "ci-report-cli-v0.1.0-linux-amd64.tar.gz"},
-					map[string]any{"name": "ci-report-cli-v0.1.0-linux-amd64.tar.gz.sha256"},
+					map[string]any{"id": 1, "name": "ci-report-viewer-v0.1.0.tar.gz", "size": 10, "state": "uploaded"},
+					map[string]any{"id": 2, "name": "ci-report-viewer-v0.1.0.tar.gz.sha256", "size": 10, "state": "uploaded"},
+					map[string]any{"id": 3, "name": "ci-report-cli-v0.1.0-linux-amd64.tar.gz", "size": 10, "state": "uploaded"},
+					map[string]any{"id": 4, "name": "ci-report-cli-v0.1.0-linux-amd64.tar.gz.sha256", "size": 10, "state": "uploaded"},
 				},
 			}},
 			wantAvail: "true", wantReason: "verified-assets-present", wantRelease: "55",
@@ -161,9 +162,15 @@ func TestCheckReleaseAvailabilityCases(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			writeJSONFixture(t, filepath.Join(dir, "releases.json"), tc.releases)
+			writeJSONFixture(t, filepath.Join(dir, "tag-ref.json"), map[string]any{
+				"ref": "refs/tags/v0.1.0", "object": map[string]any{"type": "commit", "sha": strings.Repeat("a", 40)},
+			})
 			writeExecutable(t, filepath.Join(dir, "gh"), `#!/usr/bin/env bash
 set -euo pipefail
-if [[ "$1" == "api" ]]; then cat "$MOCK_DIR/releases.json"; exit 0; fi
+if [[ "$1" == "api" ]]; then
+  if [[ "$2" == */git/ref/tags/* ]]; then cat "$MOCK_DIR/tag-ref.json"; else cat "$MOCK_DIR/releases.json"; fi
+  exit 0
+fi
 exit 1
 `)
 			outputFile := filepath.Join(dir, "output.txt")
@@ -966,5 +973,70 @@ fi
 		if _, err := runScript(t, root, "fetch-sonar-evidence.sh", nil, args...); err == nil {
 			t.Errorf("expected validation failure for %v", args)
 		}
+	}
+}
+
+func TestDogfoodReleasedLaneDownloadsRESTVerifiedAssets(t *testing.T) {
+	root := repoRoot(t)
+	workflow := readContractFile(t, root, ".github/workflows/dogfood.yml")
+	script := extractWorkflowStepScript(t, workflow, "Download and verify pinned release assets")
+	workspace := t.TempDir()
+	fixtureDir := filepath.Join(workspace, "fixture")
+	createReleaseFixture(t, filepath.Join(fixtureDir, "release"), releaseFixtureOptions{tag: "v9.9.9"})
+	writeFakeToolingGitHub(t, workspace, fixtureDir)
+	for _, relative := range []string{"scripts/archive-verification.sh", "internal/release/assets/archive-verification.sh"} {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(relative)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		target := filepath.Join(workspace, filepath.FromSlash(relative))
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, data, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := map[string]string{
+		"GH_TOKEN":          "token-value",
+		"CI_REPORT_VERSION": "v9.9.9",
+		"FIXTURE_DIR":       fixtureDir,
+		"PATH":              filepath.Join(workspace, "fake-bin") + string(os.PathListSeparator) + os.Getenv("PATH"),
+	}
+	if _, output, err := runWorkflowStep(t, script, workspace, env); err != nil {
+		t.Fatalf("dogfood released download step failed: %v\n%s", err, output)
+	}
+	for _, relative := range []string{"dist/release/viewer/index.html", "dist/release/cli/ci-report"} {
+		if _, err := os.Stat(filepath.Join(workspace, filepath.FromSlash(relative))); err != nil {
+			t.Fatalf("missing extracted released asset %s: %v", relative, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(fixtureDir, "tag-ref-sha"), []byte(strings.Repeat("b", 40)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	workspace2 := t.TempDir()
+	fixtureDir2 := filepath.Join(workspace2, "fixture")
+	createReleaseFixture(t, filepath.Join(fixtureDir2, "release"), releaseFixtureOptions{tag: "v9.9.9"})
+	writeFakeToolingGitHub(t, workspace2, fixtureDir2)
+	if err := os.WriteFile(filepath.Join(fixtureDir2, "tag-ref-sha"), []byte(strings.Repeat("b", 40)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, relative := range []string{"scripts/archive-verification.sh", "internal/release/assets/archive-verification.sh"} {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(relative)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		target := filepath.Join(workspace2, filepath.FromSlash(relative))
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, data, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env["FIXTURE_DIR"] = fixtureDir2
+	env["PATH"] = filepath.Join(workspace2, "fake-bin") + string(os.PathListSeparator) + os.Getenv("PATH")
+	if _, output, err := runWorkflowStep(t, script, workspace2, env); err == nil {
+		t.Fatalf("moved release tag commit should fail:\n%s", output)
 	}
 }

@@ -10,17 +10,23 @@ pinned-release validation.
 ## Current status (2026-12-30)
 
 - Latest published stable release is `v0.6.0` at commit `17e0f0c` (release-please
-  PR #142). `main` currently equals that commit and includes stack #141
-  (#137, #99, #102) plus the local Sonar runner/config/docs (#148–#150).
-- Stack #146 (#143/#101 security, #144/#100 release lifecycle, #145/#105
-  readiness) is open/unreleased. **No v1 prerelease/RC has been published or
-  authorized yet; no release currently contains stack #146.**
+  PR #142). `main` has advanced beyond it: merged stack #146
+  (#143/#101 security, #144/#100 release lifecycle, #145/#105 readiness) plus
+  the subsequent security/release-verification remediation are unreleased.
+  Those changes are **not** included in `v0.6.0` or any other published tag.
+- Stack #146 is merged on `main`; the follow-up remediation stack remains
+  open/unreleased. **No v1 prerelease/RC has been published or authorized yet;
+  no release currently contains stack #146 or its remediation.**
 - Published stable releases `v0.1.0` through `v0.6.0` are all non-draft,
   non-prerelease with four versioned assets. No published prerelease/RC exists.
 - All four recent stable releases (`v0.4.0`, `v0.4.1`, `v0.5.0`, `v0.6.0`) were
   independently downloaded read-only and passed strict checksum/archive and
   isolated CLI version verification with `scripts/verify-release-assets.sh`
   (viewer `version.json` matched each tag with `manifestSchemaVersion: 1`).
+- Their REST release metadata was revalidated read-only with numeric release
+  IDs, numeric unique asset IDs, exact tag commits, `uploaded` states, positive
+  sizes and checksums/digests; GraphQL node-ID release queries are no longer
+  used because they are incompatible with numeric REST verification.
 - Live exact-tag consumer, workspace/Pages, browser and RC validation remains
   **pending an authorized release and consumer change**; it must not be claimed
   from candidate tooling or downloaded-asset checks alone.
@@ -54,7 +60,7 @@ workflow execution, Pages hosting or rollback behavior.
 
 | Level | What it proves | Current evidence |
 |---|---|---|
-| **Verified release metadata** | GitHub release is published/non-draft, prerelease flag matches the tag form, has exactly four named assets with immutable IDs and a target commit. Does not download/verify asset bytes. | `releases` API/`gh release view` checks for `v0.4.0`–`v0.6.0`; workflow metadata validators reject inconsistent prerelease/draft/tag/asset metadata. |
+| **Verified release metadata** | GitHub REST release is published/non-draft, prerelease flag matches the tag form, has exact tag-commit binding, exactly four named assets with positive numeric unique IDs, `uploaded` states, positive sizes and checksums/digests. Does not download/verify asset bytes. | REST `releases/tags` checks with numeric IDs for `v0.4.0`–`v0.6.0`; workflow metadata validators reject GraphQL node IDs, inconsistent prerelease/draft/tag-commit/asset-size/state/digest metadata. |
 | **Downloaded asset verification** | Exact release assets were downloaded, strict checksums/archives extracted safely, viewer/CLI metadata/version checks passed, optionally via isolated clean-room execution. Still not consumer workflow behavior. | `v0.4.0`, `v0.4.1`, `v0.5.0`, `v0.6.0` strict verification + hashes above; `v1.0.0-rc.1` supported by validators but no RC published. |
 | **Candidate/source validation** | Local Go/web/E2E tests, release rehearsal, workflow contract tests, source-mode dogfood and pre-release candidate tooling work on a candidate commit. **Not pinned-release evidence.** | All local tests/rehearsals/contracts and source-mode tests pass for stack #146; dogfood minimal/rich lanes use pre-release candidate tooling and are explicitly excluded. |
 | **Actual pinned-consumer evidence** | A consumer repository/workflow pinned to one exact published tag ran successfully with that tag's verified workflow/tooling/assets, with run ID/attempt, artifact links, browser/Pages evidence and rollback record. | Historical `v0.3.0` consumer validation only; current `v0.6.0` and future `v1.0.0-rc.1` consumer/workspace proof **pending authorization**; released dogfood lane still intentionally pinned to legacy `v0.1.0`. |
@@ -70,10 +76,12 @@ For an authorized exact stable or prerelease/RC tag (for example
    with `scripts/verify-release-assets.sh`; isolated CLI `ci-report <tag>`
    output and viewer `version.json` (`version == tag`,
    `manifestSchemaVersion == 1`).
-3. Release metadata validation: `isPrerelease` must be `true` for a suffix tag
-   such as `v1.0.0-rc.1` and `false` for `v1.0.0`; draft, moved tag, target
-   commit mismatch, missing/duplicate/unexpected assets or inconsistent
-   prerelease flags fail closed.
+3. Release metadata validation against GitHub's REST release response: numeric
+   release/asset IDs, exact `target_commitish` equal to the peeled tag commit,
+   positive sizes, `uploaded` states, checksums/digests, and REST `prerelease`
+   must be `true` for a suffix tag such as `v1.0.0-rc.1` and `false` for
+   `v1.0.0`; draft, moved tag, target commit mismatch, missing/duplicate/
+   unexpected assets or inconsistent prerelease flags fail closed.
 4. Consumer repository, base commit/ref, workflow reference tag, run ID, run
    attempt, conclusion, artifact IDs/links and site URL where applicable.
 5. Test/coverage/SonarCloud/CI outcomes, browser screenshots (desktop/mobile,
@@ -84,8 +92,9 @@ For an authorized exact stable or prerelease/RC tag (for example
 TAG=<authorized-exact-tag>
 OUT="/tmp/opencode/pinned-${TAG}"
 rm -rf "$OUT" && mkdir -p "$OUT"
-gh release view "$TAG" --repo peterjokumsen/ci-reporting \
-  --json id,url,tagName,isDraft,isPrerelease,assets,targetCommitish
+gh api "repos/peterjokumsen/ci-reporting/releases/tags/${TAG}" \
+  --jq '{id,tag_name,draft,prerelease,target_commitish,html_url,assets:[.assets[]|{id,name,size,state,digest}]}'
+gh api "repos/peterjokumsen/ci-reporting/git/ref/tags/${TAG}"
 gh release download "$TAG" --repo peterjokumsen/ci-reporting --dir "$OUT" \
   --pattern "ci-report-viewer-${TAG}.tar.gz" \
   --pattern "ci-report-viewer-${TAG}.tar.gz.sha256" \
@@ -134,7 +143,7 @@ infrastructure.
 
 | Row | Issue(s) | Scenario / assertions | Status |
 |---|---|---|---|
-| M1 | #105 | Release metadata/assets accept stable `vX.Y.Z` with `isPrerelease=false` and authorized RC `v1.0.0-rc.1` with `isPrerelease=true`; reject draft, moved/mismatched tag commit, wrong prerelease flag, missing/duplicate/unexpected assets, bad checksums/archive layout or mismatched CLI/viewer versions. | Metadata + downloaded assets verified for stable `v0.4.0`–`v0.6.0`; RC workflow supported by validators/tests; authorized `v1.0.0-rc.1` pending |
+| M1 | #105 | REST release metadata/assets accept stable `vX.Y.Z` with `prerelease=false` and authorized RC `v1.0.0-rc.1` with `prerelease=true`; require numeric REST release/asset IDs, exact tag-commit binding, `uploaded` states, positive sizes and checksums/digests; reject GraphQL node IDs, draft, moved/mismatched tag commit, wrong prerelease flag, missing/duplicate/unexpected assets, bad checksums/archive layout or mismatched CLI/viewer versions. | REST metadata + downloaded assets verified read-only for stable `v0.4.0`–`v0.6.0`; RC workflow supported by validators/tests; authorized `v1.0.0-rc.1` pending |
 | M2 | #69–#74 | Released viewer shows consumer repository identity/document titles, consistent header/theme controls, return-to-index/deep navigation, capability-aware Nx/affected sections, overview summary/coverage meters, compact provenance and responsive gallery/comparison; legacy/no-metadata/long-name fallbacks. Record desktop/mobile light/dark screenshots from released assets. | Code included in `v0.4.0`–`v0.6.0` (downloaded assets verified); released-asset browser/consumer evidence pending |
 | M3 | #96, #118 | Multi-project affected-only captures select compatible per-project baselines across alternating/overlapping scopes, retries, missing/expired/corrupt/partial evidence; mixed baseline provenance stays per-project; no false new/removed. | #96 fix in `v0.4.1`–`v0.6.0`; #118 in `v0.5.0`–`v0.6.0`; synthetic/unit tests merged; pinned workspace consumer proof pending |
 | M4 | #102, #137 | Failed/cancelled/partial/retried PR and trusted main runs report honest states; un-compared screenshots differ from unchanged/new; report state/evidence completeness/assembly/artifact statuses are separate; exact attempt replay. | Code included in `v0.6.0` (downloaded assets verified); actual pinned-release validation pending |
@@ -143,7 +152,7 @@ infrastructure.
 | M7 | #105 | Progressive consumer uses `report_config_artifact_name` and optional config/evidence adapters (tests, coverage, Sonar, visual, links, extension); malformed/unsafe/expired config artifacts and absent evidence fail closed/unknown without fabricated success. | Pending authorized exact release/consumer change |
 | M8 | #105 | Advanced prebuilt path uses `ci-report build` + `reusable-publish.yml@<exact-tag>` and composite action: matching `ci_report_version`/`cli-version` and workflow tag, existing snapshot restore, PR/nightly assembly, consumer-managed static deployment under nested path without workflow deployment permissions. | Pending authorized exact release/consumer change |
 | M9 | #118, #124, #105 | Approved multi-project/sharded Nx workspace consumer (`peterjokumsen-nx-workspace` #336/#337) pins exact tag; alpha-only, beta-only and alpha+beta; visual-producing main followed by visual-skipping main preserves other projects; verify real Pages URLs only after authorized consumer merge. | Pending separate consumer authorization and exact release |
-| M10 | #100 | RC/release rehearsal: offline packaging/verify dry-run, duplicate dispatch idempotency, moved-tag/missing-draft/partial-asset fail-closed, concurrent same-filename asset replacement rejection, interrupted publication resume, upgrade pin and rollback to previous known-good exact release without retag/overwrite. | Local dry-run/automated/unit tests passed; live RC/consumer rehearsal pending authorization |
+| M10 | #100 | RC/release rehearsal: offline packaging/verify dry-run, published-release verification separated from draft reconciliation (freshly built archives need not match published bytes), duplicate dispatch idempotency with independently packaged assets, moved-tag/missing-draft/partial-asset fail-closed, concurrent same-filename asset replacement rejection, interrupted publication resume, upgrade pin and rollback to previous known-good exact release without retag/overwrite. | Local dry-run/automated/unit/workflow-script tests passed; live RC/consumer rehearsal pending authorization |
 
 ## Prepared exact-tag dogfood and consumer validation
 

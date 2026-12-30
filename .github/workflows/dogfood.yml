@@ -727,7 +727,10 @@ jobs:
           rm -rf dist/release
           mkdir -p dist/release
           release_tag_commit="$(resolve_github_ref_commit "$release_repo" "refs/tags/$tag")"
-          release_metadata="$(gh release view "$tag" --repo "$release_repo" --json id,isDraft,isPrerelease,tagName,targetCommitish,assets,url)"
+          if ! release_metadata="$(gh api "repos/${release_repo}/releases/tags/${tag}")"; then
+            echo "Failed to read REST release metadata for ${tag}." >&2
+            exit 1
+          fi
           if ! verify_release_metadata "$tag" "$release_metadata" "$release_tag_commit"; then
             echo "Pinned release ${tag} failed immutable metadata verification for commit ${release_tag_commit}." >&2
             exit 1
