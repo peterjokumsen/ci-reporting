@@ -188,8 +188,8 @@ on `0.x` at a minor bump). The approved transition is:
    `gh workflow run publish-release.yml --ref main -f version=v1.0.0-rc.1`.
    The workflow creates a draft pre-release, builds/verifies the four assets
    from that exact commit and publishes only after remote verification.
-4. Run the pinned-release validation matrix (the v1 readiness matrix maintained
-   under #105) against that exact RC tag. Candidate/pre-release tooling does not substitute for released
+4. Run the [pinned-release validation matrix](pinned-release-validation.md)
+   against that exact RC tag. Candidate/pre-release tooling does not substitute for released
    asset validation.
 5. Only after maintainer review of the RC evidence and explicit authorization,
    merge the stable release-please PR. `release.yml` then reconciles the stable
@@ -375,7 +375,7 @@ Published stable releases verified through remote GitHub release metadata on
 
 | Release | Published | Status / assets |
 |---|---|---|
-| `v0.5.0` | 2026-12-30 | Published, non-draft, non-prerelease; all four versioned assets present (viewer archive/checksum, CLI archive/checksum). Latest published release verified by this documentation update. |
+| `v0.5.0` | 2026-12-30 | Published, non-draft, non-prerelease; all four versioned assets present and independently checksum/version verified with `scripts/verify-release-assets.sh` (evidence in [pinned-release-validation.md](pinned-release-validation.md)). Latest published release verified by this documentation update. |
 | `v0.4.1` | 2026-12-29 | Published, non-draft, non-prerelease; all four assets present. |
 | `v0.4.0` | 2026-12-29 | Published, non-draft, non-prerelease; includes the UX/UI viewer changes. |
 | `v0.3.0` | 2026-12-28 | Published with four assets; introduced `reusable-report.yml`. Remote verification recorded matching checksums, viewer `version.json` (`v0.3.0`, schema `1`), CLI `ci-report v0.3.0`; a pinned-release consumer run verified the path. |

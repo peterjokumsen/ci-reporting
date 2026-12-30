@@ -357,3 +357,21 @@ func TestReleaseLifecycleDocumentationContracts(t *testing.T) {
 		"canonical",
 	)
 }
+
+func TestPinnedReleaseValidationDocumentationContracts(t *testing.T) {
+	root := repoRoot(t)
+	pinned := readContractFile(t, root, "docs/pinned-release-validation.md")
+	requireText(t, "docs/pinned-release-validation.md", pinned,
+		"Validation matrix",
+		"pending",
+		"#69", "#74", "#96", "#109", "#116", "#118", "#124",
+		"Evidence record template",
+		"ci-report-cli-v0.5.0-linux-amd64.tar.gz",
+		"bd87acb77a9579c0d903994eb85e159429d03a6734cb967f1cd40b22c9f8de24",
+		"cb5326f20974def67b7157371593442810d44ed73b98484d35a69366a0656344",
+		"scripts/rehearse-release.sh",
+		"candidate/pre-release tooling",
+		"authorized release",
+		"do not close without authorization",
+	)
+}
