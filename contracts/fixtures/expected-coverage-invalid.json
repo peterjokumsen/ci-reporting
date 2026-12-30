@@ -1,0 +1,25 @@
+{
+  "expected": [
+    {
+      "platform": "web",
+      "app": "consumer-web",
+      "device": "desktop-chrome",
+      "state": "ready",
+      "theme": "sepia"
+    },
+    {
+      "platform": "web",
+      "app": "consumer-web",
+      "device": "mobile-chrome",
+      "state": "ready",
+      "theme": "light"
+    },
+    {
+      "platform": "web",
+      "app": "consumer-web",
+      "device": "tablet-chrome",
+      "state": "ready",
+      "theme": "light"
+    }
+  ]
+}

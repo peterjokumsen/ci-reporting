@@ -13,20 +13,25 @@ fields with `x-stability` (`stable`, `optional`, `extension`, or
 
 | Contract | Schema | Fixtures / validation |
 |---|---|---|
-| Report manifest (`manifest.json`) | [`schemas/manifest.schema.json`](../schemas/manifest.schema.json) | `manifest-v0.5-legacy`, `manifest-missing-optional`, `manifest-v1-not-compared`, future-schema and malformed negative fixtures |
-| Dashboard report (`dashboard.json`) | [`schemas/dashboard.schema.json`](../schemas/dashboard.schema.json) | `dashboard-valid`, `dashboard-missing-optional`, `dashboard-future-schema` |
-| Report configuration (`report_config` / config artifact) | [`schemas/report-config.schema.json`](../schemas/report-config.schema.json) | `report-config-valid`, `report-config-invalid` (strict unknown-field rejection) |
-| Baseline selection (`baseline.json`) | [`schemas/baseline-selection.schema.json`](../schemas/baseline-selection.schema.json) | `baseline-selection-valid` |
-| Visual evidence / report metadata (`visual-evidence.json`, `--metadata`) | [`schemas/visual-evidence.schema.json`](../schemas/visual-evidence.schema.json) | `visual-evidence-valid` |
-| Expected coverage (`expected-coverage.json`) | [`schemas/expected-coverage.schema.json`](../schemas/expected-coverage.schema.json) | `expected-coverage-valid` |
-| Assembly metadata (`meta.json` and root-index projections) | [`schemas/assembly-meta.schema.json`](../schemas/assembly-meta.schema.json) | `assembly-meta-valid` |
-| Viewer release metadata (`version.json`) | [`schemas/version.schema.json`](../schemas/version.schema.json) | `version-valid`, `version-future-schema` |
+| Report manifest (`manifest.json`) | [`schemas/v1/manifest.schema.json`](../schemas/v1/manifest.schema.json) | `manifest-v0.5-legacy`, `manifest-missing-optional`, `manifest-v1-not-compared`, future-schema and malformed negative fixtures |
+| Dashboard report (`dashboard.json`) | [`schemas/dashboard.schema.json`](../schemas/v1/dashboard.schema.json) | `dashboard-valid`, `dashboard-missing-optional`, `dashboard-future-schema` |
+| Report configuration (`report_config` / config artifact) | [`schemas/report-config.schema.json`](../schemas/v1/report-config.schema.json) | `report-config-valid`, `report-config-invalid` (strict unknown-field rejection) |
+| Baseline selection (`baseline.json`) | [`schemas/baseline-selection.schema.json`](../schemas/v1/baseline-selection.schema.json) | `baseline-selection-valid` |
+| Visual evidence / report metadata (`visual-evidence.json`, `--metadata`) | [`schemas/visual-evidence.schema.json`](../schemas/v1/visual-evidence.schema.json) | `visual-evidence-valid` |
+| Expected coverage (`expected-coverage.json`) | [`schemas/expected-coverage.schema.json`](../schemas/v1/expected-coverage.schema.json) | `expected-coverage-valid` |
+| Assembly metadata (`meta.json` and root-index projections) | [`schemas/assembly-meta.schema.json`](../schemas/v1/assembly-meta.schema.json) | `assembly-meta-valid` |
+| Viewer release metadata (`version.json`) | [`schemas/version.schema.json`](../schemas/v1/version.schema.json) | `version-valid`, `version-future-schema` |
 
 `contracts/fixtures/compatibility.json` lists every positive/negative fixture
-case. The same files are exercised by:
+case, including conditional `not-compared` entry requirements (comparison
+status/reason, current-only images, no pixel metrics/diff), changed/new/removed
+image and metric requirements, and dashboard/schema negative cases aligned with
+runtime validators. The same files are exercised by:
 
-- Go schema validation and runtime validators (`internal/contracts/contracts_test.go`,
-  `internal/screenshotreport`, `internal/reporting`);
+- Standards-compliant JSON Schema validation (`santhosh-tekuri/jsonschema/v6`
+  against draft 2020-12) plus Go runtime validators
+  (`internal/contracts/contracts_test.go`, `internal/screenshotreport`,
+  `internal/reporting`);
 - Angular producer/viewer validation (`web/src/app/contracts.spec.ts`,
   `manifest.spec.ts`, `dashboard-report.spec.ts`);
 - full release tooling verification (`ci-report build` checks viewer

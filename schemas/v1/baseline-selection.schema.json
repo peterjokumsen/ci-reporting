@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://peterjokumsen.github.io/ci-reporting/schemas/v1/baseline-selection.schema.json",
+  "title": "ci-reporting baseline selection",
+  "x-contract": {
+    "name": "baseline selection JSON",
+    "schemaVersion": 1,
+    "stability": "optional",
+    "note": "Selected baseline evidence for comparison/visual metadata; not itself versioned on disk."
+  },
+  "type": "object",
+  "required": [
+    "status",
+    "label",
+    "reason"
+  ],
+  "properties": {
+    "status": {
+      "enum": [
+        "available",
+        "awaiting-baseline",
+        "unavailable"
+      ]
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1
+    },
+    "reason": {
+      "type": "string"
+    },
+    "workflow": {
+      "type": "string"
+    },
+    "artifactName": {
+      "type": "string"
+    },
+    "artifactId": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "run": {
+      "$ref": "manifest.schema.json#/$defs/run"
+    },
+    "pngCount": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "destination": {
+      "type": "string"
+    },
+    "projects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "app",
+          "status",
+          "label"
+        ],
+        "properties": {
+          "app": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "enum": [
+              "available",
+              "awaiting-baseline",
+              "unavailable"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "reason": {
+            "type": "string"
+          },
+          "workflow": {
+            "type": "string"
+          },
+          "artifactName": {
+            "type": "string"
+          },
+          "artifactId": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "run": {
+            "$ref": "manifest.schema.json#/$defs/run"
+          }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

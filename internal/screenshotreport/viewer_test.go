@@ -54,6 +54,11 @@ func TestCheckViewerCompatibility(t *testing.T) {
 			cli:     "v0.1.0",
 			want:    "must not be empty",
 		},
+		"invalid-version-format": {
+			content: `{"version":"0.1.0","manifestSchemaVersion":1}`,
+			cli:     "v0.1.0",
+			want:    "exact semantic release tag",
+		},
 		"malformed": {
 			content: `not json`,
 			cli:     "v0.1.0",

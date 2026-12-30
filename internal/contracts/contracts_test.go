@@ -7,10 +7,10 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	"reflect"
-	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/peterjokumsen/ci-reporting/internal/reporting"
 	"github.com/peterjokumsen/ci-reporting/internal/screenshotreport"
@@ -27,12 +27,13 @@ func repoRoot(t *testing.T) string {
 
 func loadJSON(t *testing.T, path string) any {
 	t.Helper()
-	data, err := os.ReadFile(path)
+	file, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var value any
-	if err := json.Unmarshal(data, &value); err != nil {
+	defer file.Close()
+	value, err := jsonschema.UnmarshalJSON(file)
+	if err != nil {
 		t.Fatalf("parse %s: %v", path, err)
 	}
 	return value
@@ -47,211 +48,57 @@ func loadObject(t *testing.T, path string) map[string]any {
 	return value
 }
 
-type schemaSet struct {
-	root string
-	docs map[string]map[string]any
+type compiledSchemas struct {
+	byName map[string]*jsonschema.Schema
 }
 
-func newSchemaSet(t *testing.T, root string) *schemaSet {
+func compilePublishedSchemas(t *testing.T, root string) compiledSchemas {
 	t.Helper()
-	set := &schemaSet{root: root, docs: map[string]map[string]any{}}
-	return set
+	files, err := filepath.Glob(filepath.Join(root, "schemas", "v1", "*.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) == 0 {
+		t.Fatal("no published schemas found under schemas/v1")
+	}
+	compiler := jsonschema.NewCompiler()
+	ids := map[string]string{}
+	for _, path := range files {
+		doc := loadObject(t, path)
+		id, _ := doc["$id"].(string)
+		if id == "" {
+			t.Fatalf("%s is missing $id", path)
+		}
+		if err := compiler.AddResource(id, doc); err != nil {
+			t.Fatalf("register schema %s: %v", path, err)
+		}
+		ids[filepath.Base(path)] = id
+	}
+	compiled := compiledSchemas{byName: map[string]*jsonschema.Schema{}}
+	for name, id := range ids {
+		schema, err := compiler.Compile(id)
+		if err != nil {
+			t.Fatalf("compile schema %s (%s): %v", name, id, err)
+		}
+		compiled.byName[name] = schema
+	}
+	return compiled
 }
 
-func (set *schemaSet) load(t *testing.T, name string) (map[string]any, string) {
+func (schemas compiledSchemas) validate(t *testing.T, fixturePath, schemaFile string) []string {
 	t.Helper()
-	if doc, ok := set.docs[name]; ok {
-		return doc, name
+	schema, ok := schemas.byName[schemaFile]
+	if !ok {
+		return []string{"uncompiled schema " + schemaFile}
 	}
-	path := filepath.Join(set.root, "schemas", name)
-	doc := loadObject(t, path)
-	set.docs[name] = doc
-	return doc, name
+	err := schema.Validate(loadJSON(t, fixturePath))
+	if err == nil {
+		return nil
+	}
+	return []string{err.Error()}
 }
 
-func (set *schemaSet) validate(t *testing.T, fixturePath, schemaName string) []string {
-	t.Helper()
-	value := loadJSON(t, fixturePath)
-	doc, fileName := set.load(t, schemaName)
-	return set.validateNode(value, doc, doc, fileName)
-}
-
-func (set *schemaSet) validateNode(value any, schema map[string]any, rootDoc map[string]any, fileName string) []string {
-	var problems []string
-	if ref, ok := schema["$ref"].(string); ok {
-		refFile, pointer, _ := strings.Cut(ref, "#")
-		targetDoc, targetRoot, targetFile := rootDoc, rootDoc, fileName
-		if refFile != "" {
-			loaded, err := os.ReadFile(filepath.Join(set.root, "schemas", filepath.Clean(filepath.Join(filepath.Dir(fileName), refFile))))
-			if err != nil {
-				return []string{"unresolvable $ref " + ref}
-			}
-			var decoded map[string]any
-			if err := json.Unmarshal(loaded, &decoded); err != nil {
-				return []string{"invalid referenced schema " + ref}
-			}
-			targetDoc, targetRoot = decoded, decoded
-			targetFile = filepath.Clean(filepath.Join(filepath.Dir(fileName), refFile))
-		}
-		target, ok := resolvePointer(targetDoc, pointer)
-		if !ok {
-			return []string{"unresolvable $ref pointer " + ref}
-		}
-		return set.validateNode(value, target, targetRoot, targetFile)
-	}
-	if branches, ok := schema["anyOf"].([]any); ok {
-		passed := false
-		for _, branch := range branches {
-			branchSchema, _ := branch.(map[string]any)
-			if len(set.validateNode(value, branchSchema, rootDoc, fileName)) == 0 {
-				passed = true
-				break
-			}
-		}
-		if !passed {
-			return append(problems, "value did not match anyOf")
-		}
-	}
-	if constant, ok := schema["const"]; ok {
-		if !reflect.DeepEqual(value, constant) {
-			problems = append(problems, "value does not match const")
-		}
-	}
-	if enum, ok := schema["enum"].([]any); ok {
-		matched := false
-		for _, option := range enum {
-			if reflect.DeepEqual(value, option) {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			problems = append(problems, "value is not in enum")
-		}
-	}
-	if typeSpec, ok := schema["type"]; ok && !matchesType(value, typeSpec) {
-		problems = append(problems, "wrong type")
-		return problems
-	}
-	if object, ok := value.(map[string]any); ok {
-		if required, ok := schema["required"].([]any); ok {
-			for _, item := range required {
-				name, _ := item.(string)
-				if _, exists := object[name]; !exists {
-					problems = append(problems, "missing required "+name)
-				}
-			}
-		}
-		properties, _ := schema["properties"].(map[string]any)
-		for key, child := range object {
-			childSchema, known := properties[key].(map[string]any)
-			if !known {
-				if additional, ok := schema["additionalProperties"].(bool); ok && !additional {
-					problems = append(problems, "unexpected property "+key)
-				}
-				continue
-			}
-			problems = append(problems, set.validateNode(child, childSchema, rootDoc, fileName)...)
-		}
-	}
-	if array, ok := value.([]any); ok {
-		if itemSchema, ok := schema["items"].(map[string]any); ok {
-			for _, item := range array {
-				problems = append(problems, set.validateNode(item, itemSchema, rootDoc, fileName)...)
-			}
-		}
-		if maxItems, ok := schema["maxItems"].(float64); ok && len(array) > int(maxItems) {
-			problems = append(problems, "too many items")
-		}
-	}
-	if text, ok := value.(string); ok {
-		if minLength, ok := schema["minLength"].(float64); ok && len(text) < int(minLength) {
-			problems = append(problems, "string too short")
-		}
-		if maxLength, ok := schema["maxLength"].(float64); ok && len(text) > int(maxLength) {
-			problems = append(problems, "string too long")
-		}
-		if pattern, ok := schema["pattern"].(string); ok {
-			compiled, err := regexp.Compile(pattern)
-			if err != nil || !compiled.MatchString(text) {
-				problems = append(problems, "string does not match pattern")
-			}
-		}
-	}
-	if number, ok := value.(float64); ok {
-		if minimum, ok := schema["minimum"].(float64); ok && number < minimum {
-			problems = append(problems, "number below minimum")
-		}
-		if maximum, ok := schema["maximum"].(float64); ok && number > maximum {
-			problems = append(problems, "number above maximum")
-		}
-	}
-	return problems
-}
-
-func resolvePointer(doc map[string]any, pointer string) (map[string]any, bool) {
-	pointer = strings.TrimPrefix(pointer, "/")
-	if pointer == "" {
-		return doc, true
-	}
-	var current any = doc
-	for _, segment := range strings.Split(pointer, "/") {
-		object, ok := current.(map[string]any)
-		if !ok {
-			return nil, false
-		}
-		current, ok = object[segment]
-		if !ok {
-			return nil, false
-		}
-	}
-	result, ok := current.(map[string]any)
-	return result, ok
-}
-
-func matchesType(value any, typeSpec any) bool {
-	matches := func(name string) bool {
-		switch name {
-		case "object":
-			_, ok := value.(map[string]any)
-			return ok
-		case "array":
-			_, ok := value.([]any)
-			return ok
-		case "string":
-			_, ok := value.(string)
-			return ok
-		case "boolean":
-			_, ok := value.(bool)
-			return ok
-		case "integer":
-			number, ok := value.(float64)
-			return ok && number == float64(int64(number))
-		case "number":
-			_, ok := value.(float64)
-			return ok
-		case "null":
-			return value == nil
-		default:
-			return false
-		}
-	}
-	switch typed := typeSpec.(type) {
-	case string:
-		return matches(typed)
-	case []any:
-		for _, item := range typed {
-			if name, ok := item.(string); ok && matches(name) {
-				return true
-			}
-		}
-		return false
-	default:
-		return false
-	}
-}
-
-func TestSchemasAreVersionedMachineReadable(t *testing.T) {
+func TestSchemasAreVersionedMachineReadableWithConsistentPublishedPaths(t *testing.T) {
 	root := repoRoot(t)
 	expected := []string{
 		"manifest.schema.json",
@@ -264,17 +111,25 @@ func TestSchemasAreVersionedMachineReadable(t *testing.T) {
 		"version.schema.json",
 	}
 	for _, name := range expected {
-		doc := loadObject(t, filepath.Join(root, "schemas", name))
-		id, _ := doc["$id"].(string)
-		if !strings.Contains(id, "/schemas/v1/") {
-			t.Errorf("%s $id must be versioned under /schemas/v1/: %q", name, id)
+		path := filepath.Join(root, "schemas", "v1", name)
+		doc := loadObject(t, path)
+		wantID := "https://peterjokumsen.github.io/ci-reporting/schemas/v1/" + name
+		if doc["$id"] != wantID {
+			t.Errorf("%s $id = %v, want %s", name, doc["$id"], wantID)
+		}
+		if doc["$schema"] != "https://json-schema.org/draft/2020-12/schema" {
+			t.Errorf("%s must declare JSON Schema draft 2020-12", name)
 		}
 		contract, ok := doc["x-contract"].(map[string]any)
 		if !ok || contract["name"] == "" || contract["stability"] == "" {
 			t.Errorf("%s must declare x-contract name/stability", name)
 		}
 	}
-	manifest := loadObject(t, filepath.Join(root, "schemas", "manifest.schema.json"))
+	// Compilation validates schemas against the JSON Schema meta-schema and
+	// resolves every relative $ref between published v1 documents.
+	compilePublishedSchemas(t, root)
+
+	manifest := loadObject(t, filepath.Join(root, "schemas", "v1", "manifest.schema.json"))
 	defs, _ := manifest["$defs"].(map[string]any)
 	entry, _ := defs["entry"].(map[string]any)
 	entryProperties, _ := entry["properties"].(map[string]any)
@@ -288,20 +143,31 @@ func TestSchemasAreVersionedMachineReadable(t *testing.T) {
 	if notCompared["x-stability"] != "optional" {
 		t.Error("manifest summary.notCompared must be marked optional")
 	}
-	config := loadObject(t, filepath.Join(root, "schemas", "report-config.schema.json"))
-	if config["additionalProperties"] != false {
-		t.Error("report config schema must reject unknown fields")
+	allOf, _ := entry["allOf"].([]any)
+	if len(allOf) < 4 {
+		t.Errorf("manifest entry must encode conditional status requirements (allOf=%d)", len(allOf))
 	}
+	config := loadObject(t, filepath.Join(root, "schemas", "v1", "report-config.schema.json"))
+	if config["additionalProperties"] != false {
+		t.Error("report config schema must reject unknown fields to match strict runtime parsing")
+	}
+
 	docs := readContractFile(t, root, "docs/contracts.md")
+	for _, name := range expected {
+		relative := "../schemas/v1/" + name
+		if !strings.Contains(docs, relative) {
+			t.Errorf("docs/contracts.md is missing published schema path %s", relative)
+		}
+		if _, err := os.Stat(filepath.Join(root, "docs", relative)); err != nil {
+			t.Errorf("documented schema path %s does not exist: %v", relative, err)
+		}
+	}
 	requireContractText(t, "docs/contracts.md", docs,
-		"schemas/manifest.schema.json",
-		"schemas/dashboard.schema.json",
-		"schemas/report-config.schema.json",
-		"schemas/assembly-meta.schema.json",
-		"schemas/expected-coverage.schema.json",
-		"schemas/version.schema.json",
 		"Compatibility rules",
 		"Support policy",
+		"v0.x-to-v1 migration guide",
+		"contracts/fixtures/compatibility.json",
+		"contracts/public-api.json",
 	)
 }
 
@@ -325,11 +191,11 @@ func requireContractText(t *testing.T, name, content string, required ...string)
 
 func TestCompatibilityFixturesMatchSchemasAndRuntimeValidators(t *testing.T) {
 	root := repoRoot(t)
-	set := newSchemaSet(t, root)
+	schemas := compilePublishedSchemas(t, root)
 	casesDocument := loadObject(t, filepath.Join(root, "contracts", "fixtures", "compatibility.json"))
 	cases, _ := casesDocument["cases"].([]any)
-	if len(cases) < 10 {
-		t.Fatalf("expected representative compatibility fixtures, got %d", len(cases))
+	if len(cases) < 30 {
+		t.Fatalf("expected representative compatibility fixtures including negative cases, got %d", len(cases))
 	}
 	schemaFiles := map[string]string{
 		"manifest":           "manifest.schema.json",
@@ -341,19 +207,21 @@ func TestCompatibilityFixturesMatchSchemasAndRuntimeValidators(t *testing.T) {
 		"assembly-meta":      "assembly-meta.schema.json",
 		"version":            "version.schema.json",
 	}
+	seen := map[string]bool{}
 	for _, raw := range cases {
 		tc, _ := raw.(map[string]any)
 		id, _ := tc["id"].(string)
 		schemaName, _ := tc["schema"].(string)
 		file, _ := tc["file"].(string)
 		wantValid, _ := tc["valid"].(bool)
+		seen[id] = true
 		t.Run(id, func(t *testing.T) {
 			schemaFile, ok := schemaFiles[schemaName]
 			if !ok {
 				t.Fatalf("unknown schema %q", schemaName)
 			}
 			fixturePath := filepath.Join(root, "contracts", file)
-			problems := set.validate(t, fixturePath, schemaFile)
+			problems := schemas.validate(t, fixturePath, schemaFile)
 			if gotValid := len(problems) == 0; gotValid != wantValid {
 				t.Fatalf("schema validity = %v, want %v; problems=%v", gotValid, wantValid, problems)
 			}
@@ -401,11 +269,30 @@ func TestCompatibilityFixturesMatchSchemasAndRuntimeValidators(t *testing.T) {
 			}
 		})
 	}
+	for _, required := range []string{
+		"manifest-v0.5-legacy", "manifest-missing-optional", "manifest-v1-not-compared",
+		"manifest-not-compared-missing-reason", "manifest-not-compared-with-diff",
+		"manifest-not-compared-with-pixels", "manifest-changed-missing-diff",
+		"manifest-changed-zero-diff-pixels", "manifest-new-missing-current",
+		"manifest-removed-missing-previous", "manifest-unchanged-with-comparison-state",
+		"dashboard-valid", "dashboard-missing-optional", "dashboard-not-compared",
+		"dashboard-missing-capture-complete", "dashboard-invalid-check-status",
+		"dashboard-negative-count", "dashboard-invalid-diagnostic-severity",
+		"dashboard-invalid-link-kind", "dashboard-missing-gate-results",
+		"dashboard-invalid-tests-type", "report-config-valid", "report-config-invalid",
+		"report-config-missing-visual-artifact", "expected-coverage-invalid",
+		"version-valid", "version-invalid-format", "version-unknown-extension",
+		"baseline-selection-invalid-status", "assembly-meta-missing-summary",
+	} {
+		if !seen[required] {
+			t.Errorf("compatibility fixture case missing: %s", required)
+		}
+	}
 }
 
 func TestGoProducersConformToPublishedSchemas(t *testing.T) {
 	root := repoRoot(t)
-	set := newSchemaSet(t, root)
+	schemas := compilePublishedSchemas(t, root)
 	dir := t.TempDir()
 	current := filepath.Join(dir, "current")
 	if err := os.MkdirAll(filepath.Join(current, "alpha", "desktop"), 0o755); err != nil {
@@ -442,7 +329,7 @@ func TestGoProducersConformToPublishedSchemas(t *testing.T) {
 	if manifest.Summary.NotCompared != 1 {
 		t.Fatalf("expected not-compared producer output, got %+v", manifest.Summary)
 	}
-	manifestProblems := set.validate(t, filepath.Join(reportDir, screenshotreport.ManifestFileName), "manifest.schema.json")
+	manifestProblems := schemas.validate(t, filepath.Join(reportDir, screenshotreport.ManifestFileName), "manifest.schema.json")
 	if len(manifestProblems) != 0 {
 		t.Fatalf("produced manifest does not conform to schema: %v", manifestProblems)
 	}
@@ -484,7 +371,7 @@ func TestGoProducersConformToPublishedSchemas(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	dashboardProblems := set.validate(t, dashboardPath, "dashboard.schema.json")
+	dashboardProblems := schemas.validate(t, dashboardPath, "dashboard.schema.json")
 	if len(dashboardProblems) != 0 {
 		t.Fatalf("produced dashboard does not conform to schema: %v", dashboardProblems)
 	}
