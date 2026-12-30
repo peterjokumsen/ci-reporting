@@ -212,39 +212,60 @@ func verifyRemoteAssets(ctx context.Context, client *Client, release *Release, t
 	if err != nil {
 		return nil, err
 	}
+	files, verified, err := downloadRemoteAssetFiles(ctx, client, tag, exact)
+	if err != nil {
+		return nil, err
+	}
+	if err := verifyAssetSet(ctx, tag, files); err != nil {
+		return nil, err
+	}
+	if err := compareRemoteAssetsToLocal(tag, files, verified, local); err != nil {
+		return nil, err
+	}
+	logVerifiedRemoteAssets(out, tag, files)
+	return verified, nil
+}
+
+func downloadRemoteAssetFiles(ctx context.Context, client *Client, tag string, exact map[string]Asset) (map[string][]byte, verifiedRemoteAssets, error) {
 	files := make(map[string][]byte, len(exact))
 	verified := make(verifiedRemoteAssets, len(exact))
 	for _, name := range assetNames(tag) {
 		asset := exact[name]
 		if asset.State != "" && asset.State != "uploaded" {
-			return nil, fmt.Errorf("remote asset %s has state %q, expected uploaded", name, asset.State)
+			return nil, nil, fmt.Errorf("remote asset %s has state %q, expected uploaded", name, asset.State)
 		}
 		data, err := client.DownloadAsset(ctx, asset.ID)
 		if err != nil {
-			return nil, fmt.Errorf("failed to download remote asset %s: %w", name, err)
+			return nil, nil, fmt.Errorf("failed to download remote asset %s: %w", name, err)
 		}
 		if asset.Size > 0 && int64(len(data)) != asset.Size {
-			return nil, fmt.Errorf("remote asset %s is incomplete: API reports %d bytes, download returned %d", name, asset.Size, len(data))
+			return nil, nil, fmt.Errorf("remote asset %s is incomplete: API reports %d bytes, download returned %d", name, asset.Size, len(data))
 		}
 		files[name] = data
 		verified[name] = verifiedRemoteAsset{ID: asset.ID, SHA256: sha256Hex(data)}
 	}
-	if err := verifyAssetSet(ctx, tag, files); err != nil {
-		return nil, err
+	return files, verified, nil
+}
+
+func compareRemoteAssetsToLocal(tag string, files map[string][]byte, verified verifiedRemoteAssets, local map[string][]byte) error {
+	if local == nil {
+		return nil
 	}
-	if local != nil {
-		for _, name := range assetNames(tag) {
-			if !bytes.Equal(files[name], local[name]) {
-				return nil, fmt.Errorf("remote asset %s (ID %d) does not match the verified staged asset", name, verified[name].ID)
-			}
+	for _, name := range assetNames(tag) {
+		if !bytes.Equal(files[name], local[name]) {
+			return fmt.Errorf("remote asset %s (ID %d) does not match the verified staged asset", name, verified[name].ID)
 		}
 	}
-	if out != nil {
-		for _, name := range assetNames(tag) {
-			fmt.Fprintf(out, "Verified remote asset %s (sha256 %s)\n", name, sha256Hex(files[name]))
-		}
+	return nil
+}
+
+func logVerifiedRemoteAssets(out io.Writer, tag string, files map[string][]byte) {
+	if out == nil {
+		return
 	}
-	return verified, nil
+	for _, name := range assetNames(tag) {
+		fmt.Fprintf(out, "Verified remote asset %s (sha256 %s)\n", name, sha256Hex(files[name]))
+	}
 }
 
 func verifyRemoteAssetSnapshot(expected, actual verifiedRemoteAssets) error {

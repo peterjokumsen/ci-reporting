@@ -310,3 +310,108 @@ func TestVerifyLocalCLIExecutionRejectsVersionMismatchWithoutCredentials(t *test
 		t.Fatalf("valid CLI execution failed: %v", err)
 	}
 }
+
+func TestReleaseVerificationDefensiveBranches(t *testing.T) {
+	t.Run("remote asset snapshot identity and content checks", func(t *testing.T) {
+		expected := verifiedRemoteAssets{"a": {ID: 1, SHA256: "hash"}}
+		if err := verifyRemoteAssetSnapshot(expected, verifiedRemoteAssets{"a": {ID: 2, SHA256: "hash"}}); err == nil || !strings.Contains(err.Error(), "changed identity") {
+			t.Fatalf("identity change error = %v", err)
+		}
+		if err := verifyRemoteAssetSnapshot(expected, verifiedRemoteAssets{"a": {ID: 1, SHA256: "other"}}); err == nil || !strings.Contains(err.Error(), "changed content") {
+			t.Fatalf("content change error = %v", err)
+		}
+		if err := verifyRemoteAssetSnapshot(expected, verifiedRemoteAssets{}); err == nil || !strings.Contains(err.Error(), "missing") {
+			t.Fatalf("missing snapshot error = %v", err)
+		}
+		if err := verifyRemoteAssetSnapshot(expected, expected); err != nil {
+			t.Fatalf("matching snapshot failed: %v", err)
+		}
+	})
+	t.Run("run archive script command error", func(t *testing.T) {
+		if _, err := runArchiveScript(context.Background(), "unknown-command"); err == nil || !strings.Contains(err.Error(), "Unknown archive verification command") {
+			t.Fatalf("unknown command error = %v", err)
+		}
+		if _, err := runArchiveScript(context.Background(), "verify-release-dir", "bad-tag", t.TempDir()); err == nil {
+			t.Fatal("invalid tag should fail")
+		}
+	})
+	t.Run("verify local CLI execution rejects missing and symlink archives", func(t *testing.T) {
+		tag := "v1.2.3"
+		if err := VerifyLocalCLIExecution(context.Background(), tag, filepath.Join(t.TempDir(), "missing")); err == nil {
+			t.Fatal("missing CLI archive should fail")
+		}
+		if err := VerifyLocalCLIExecution(context.Background(), "bad", t.TempDir()); err == nil {
+			t.Fatal("invalid tag should fail")
+		}
+		dir, assets := stagedAssets(t, tag)
+		archive := cliArchiveName(tag)
+		realPath := filepath.Join(t.TempDir(), archive)
+		if err := os.WriteFile(realPath, assets[archive], 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(dir, archive)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(realPath, filepath.Join(dir, archive)); err != nil {
+			t.Fatal(err)
+		}
+		if err := VerifyLocalCLIExecution(context.Background(), tag, dir); err == nil || !strings.Contains(err.Error(), "non-symlink") {
+			t.Fatalf("symlink CLI archive error = %v", err)
+		}
+	})
+	t.Run("remote asset metadata edge cases", func(t *testing.T) {
+		tag := "v1.2.3"
+		m := newMockGitHub(t)
+		setupValidRelease(m, testReleaseID, tag, testSHA, false)
+		assets := validReleaseAssets(t, tag)
+		for _, name := range assetNames(tag) {
+			m.addAsset(testReleaseID, name, assets[name], "uploaded")
+		}
+		client := newTestClient(t, m, nil)
+		if _, err := verifyRemoteAssets(context.Background(), client, nil, tag, nil, nil); err == nil || !strings.Contains(err.Error(), "identity") {
+			t.Fatalf("nil release error = %v", err)
+		}
+		release, err := client.GetReleaseByID(context.Background(), testReleaseID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release.Assets[0].State = "starter"
+		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, nil, nil); err == nil || !strings.Contains(err.Error(), "expected uploaded") {
+			t.Fatalf("asset state error = %v", err)
+		}
+		release.Assets[0].State = "uploaded"
+		release.Assets[0].Size = 999999
+		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, nil, nil); err == nil || !strings.Contains(err.Error(), "is incomplete") {
+			t.Fatalf("asset size error = %v", err)
+		}
+		release.Assets[0].Size = int64(len(assets[assetNames(tag)[0]]))
+		local := validReleaseAssets(t, tag)
+		local[assetNames(tag)[0]] = []byte("different")
+		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, local, nil); err == nil || !strings.Contains(err.Error(), "does not match the verified staged asset") {
+			t.Fatalf("local mismatch error = %v", err)
+		}
+		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, assets, io.Discard); err != nil {
+			t.Fatalf("valid remote verification failed: %v", err)
+		}
+	})
+	t.Run("archive script extraction failure paths", func(t *testing.T) {
+		root := t.TempDir()
+		missing := filepath.Join(root, "missing.tar.gz")
+		if _, err := runArchiveScript(context.Background(), "extract-tar-gz", missing, filepath.Join(root, "out"), "fixture"); err == nil {
+			t.Fatal("missing tar should fail")
+		}
+		badZip := filepath.Join(root, "bad.zip")
+		if err := os.WriteFile(badZip, []byte("not zip"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runArchiveScript(context.Background(), "extract-zip", badZip, filepath.Join(root, "zip-out"), "fixture"); err == nil {
+			t.Fatal("invalid zip should fail")
+		}
+		if _, err := runArchiveScript(context.Background(), "extract-viewer", "v1.2.3", root, filepath.Join(root, "viewer")); err == nil {
+			t.Fatal("missing release assets should fail viewer verification")
+		}
+		if _, err := runArchiveScript(context.Background(), "verify-release-metadata", "v1.2.3", `{}`); err == nil {
+			t.Fatal("invalid release metadata should fail")
+		}
+	})
+}
