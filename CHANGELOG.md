@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.6.0](https://github.com/peterjokumsen/ci-reporting/compare/v0.5.0...v0.6.0) (2026-12-30)
+
+
+### Features
+
+* **contracts:** freeze schemas, fixtures and public API snapshots ([#99](https://github.com/peterjokumsen/ci-reporting/issues/99)) ([#139](https://github.com/peterjokumsen/ci-reporting/issues/139)) ([7d384cb](https://github.com/peterjokumsen/ci-reporting/commit/7d384cbc0a42cc24a672426edc162701a3d7078d))
+* **reporting:** harden partial reports, diagnostics and retries ([#102](https://github.com/peterjokumsen/ci-reporting/issues/102)) ([#140](https://github.com/peterjokumsen/ci-reporting/issues/140)) ([aedf350](https://github.com/peterjokumsen/ci-reporting/commit/aedf350fb921a91f53cd13c2605fc974ef88aee1))
+* **sonar:** add isolated local runner and result contract ([#149](https://github.com/peterjokumsen/ci-reporting/issues/149)) ([4cd9c06](https://github.com/peterjokumsen/ci-reporting/commit/4cd9c06dcd89bf5fe63967c6ba393beddf14ebb9))
+* **sonar:** share coverage preparation and pin scanner config ([#148](https://github.com/peterjokumsen/ci-reporting/issues/148)) ([be8138a](https://github.com/peterjokumsen/ci-reporting/commit/be8138a697a247d079ff6d1162a30b5b6cbde413))
+
+
+### Bug Fixes
+
+* **visual:** distinguish un-compared screenshots from unchanged ([#137](https://github.com/peterjokumsen/ci-reporting/issues/137)) ([#138](https://github.com/peterjokumsen/ci-reporting/issues/138)) ([f38c7a6](https://github.com/peterjokumsen/ci-reporting/commit/f38c7a6f279e1f4a9386aea81186c6d6823f659d))
+
 ## [0.5.0](https://github.com/peterjokumsen/ci-reporting/compare/v0.4.1...v0.5.0) (2026-12-30)
 
 
