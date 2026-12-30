@@ -34,6 +34,8 @@ var (
 	flavorPattern         = regexp.MustCompile(`^[a-z0-9]+-[a-z0-9]+$`)
 )
 
+const whitespaceChars = " \t\r\n"
+
 // Config is the validated repository-local Sonar configuration.
 type Config struct {
 	SchemaVersion int
@@ -219,22 +221,35 @@ func (c Config) Validate() error {
 	if c.SchemaVersion != 1 {
 		return fmt.Errorf("unsupported %s schemaVersion %d", DefaultConfigPath, c.SchemaVersion)
 	}
-	if !scannerVersionPattern.MatchString(c.Scanner.Version) {
-		return fmt.Errorf("scanner.version %q is not a pinned four-part version", c.Scanner.Version)
+	if err := validateScannerConfig(c.Scanner); err != nil {
+		return err
 	}
-	if c.Scanner.BinariesURL != "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli" {
-		return fmt.Errorf("scanner.binariesUrl must be the official SonarScanner CLI distribution")
+	if err := validateProjectConfig(c); err != nil {
+		return err
 	}
-	if !actionPinPattern.MatchString(c.Scanner.Action) {
-		return fmt.Errorf("scanner.action %q must be pinned to a full commit SHA", c.Scanner.Action)
+	if err := validateCoverageConfig(c.Coverage); err != nil {
+		return err
 	}
-	if !actionVersionPattern.MatchString(c.Scanner.ActionVersion) {
-		return fmt.Errorf("scanner.actionVersion %q must be a semantic version tag", c.Scanner.ActionVersion)
+	return validateLocalConfig(c.Local)
+}
+
+func validateScannerConfig(scanner ScannerConfig) error {
+	if !scannerVersionPattern.MatchString(scanner.Version) {
+		return fmt.Errorf("scanner.version %q is not a pinned four-part version", scanner.Version)
 	}
-	if len(c.Scanner.SHA256) == 0 {
+	if scanner.BinariesURL != "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli" {
+		return errors.New("scanner.binariesUrl must be the official SonarScanner CLI distribution")
+	}
+	if !actionPinPattern.MatchString(scanner.Action) {
+		return fmt.Errorf("scanner.action %q must be pinned to a full commit SHA", scanner.Action)
+	}
+	if !actionVersionPattern.MatchString(scanner.ActionVersion) {
+		return fmt.Errorf("scanner.actionVersion %q must be a semantic version tag", scanner.ActionVersion)
+	}
+	if len(scanner.SHA256) == 0 {
 		return errors.New("scanner.sha256 must pin at least one platform checksum")
 	}
-	for flavor, digest := range c.Scanner.SHA256 {
+	for flavor, digest := range scanner.SHA256 {
 		if !flavorPattern.MatchString(flavor) {
 			return fmt.Errorf("scanner.sha256 contains invalid platform flavor %q", flavor)
 		}
@@ -242,6 +257,10 @@ func (c Config) Validate() error {
 			return fmt.Errorf("scanner.sha256[%s] must be a lowercase SHA-256 digest", flavor)
 		}
 	}
+	return nil
+}
+
+func validateProjectConfig(c Config) error {
 	if c.HostURL != SupportedHostURL {
 		return fmt.Errorf("hostUrl must be %s", SupportedHostURL)
 	}
@@ -251,36 +270,47 @@ func (c Config) Validate() error {
 	if !projectKeyPattern.MatchString(c.ProjectKey) {
 		return fmt.Errorf("sonar.projectKey %q is invalid", c.ProjectKey)
 	}
-	if err := validateRelativePath("coverage.go.script", c.Coverage.Go.Script); err != nil {
-		return err
+	return nil
+}
+
+func validateCoverageConfig(coverage CoverageConfig) error {
+	paths := []struct {
+		name  string
+		value string
+	}{
+		{"coverage.go.script", coverage.Go.Script},
+		{"coverage.web.script", coverage.Web.Script},
+		{"coverage.go.ciOutputPath", coverage.Go.CIOutputPath},
+		{"coverage.web.ciOutputPath", coverage.Web.CIOutputPath},
+		{"sonar.go.coverage.reportPaths", coverage.Go.ReportPath},
+		{"sonar.javascript.lcov.reportPaths", coverage.Web.ReportPath},
 	}
-	if err := validateRelativePath("coverage.web.script", c.Coverage.Web.Script); err != nil {
-		return err
+	for _, item := range paths {
+		if err := validateRelativePath(item.name, item.value); err != nil {
+			return err
+		}
 	}
-	if err := validateRelativePath("coverage.go.ciOutputPath", c.Coverage.Go.CIOutputPath); err != nil {
-		return err
+	return nil
+}
+
+func validateLocalConfig(local LocalConfig) error {
+	if local.TargetNamespacePrefix == "" || !strings.HasSuffix(local.TargetNamespacePrefix, "-") ||
+		strings.ContainsAny(local.TargetNamespacePrefix, whitespaceChars) {
+		return errors.New("local.targetNamespacePrefix must be a nonempty dash-suffixed namespace")
 	}
-	if err := validateRelativePath("coverage.web.ciOutputPath", c.Coverage.Web.CIOutputPath); err != nil {
-		return err
-	}
-	if err := validateRelativePath("sonar.go.coverage.reportPaths", c.Coverage.Go.ReportPath); err != nil {
-		return err
-	}
-	if err := validateRelativePath("sonar.javascript.lcov.reportPaths", c.Coverage.Web.ReportPath); err != nil {
-		return err
-	}
-	if c.Local.TargetNamespacePrefix == "" || !strings.HasSuffix(c.Local.TargetNamespacePrefix, "-") ||
-		strings.ContainsAny(c.Local.TargetNamespacePrefix, " \t\r\n") {
-		return fmt.Errorf("local.targetNamespacePrefix must be a nonempty dash-suffixed namespace")
-	}
-	if c.Local.ResultSchemaVersion != ResultSchemaVersion {
+	if local.ResultSchemaVersion != ResultSchemaVersion {
 		return fmt.Errorf("local.resultSchemaVersion must be %d", ResultSchemaVersion)
 	}
-	if err := validateRelativePath("local.defaultResultPath", c.Local.DefaultResultPath); err != nil {
-		return err
-	}
-	if err := validateRelativePath("local.toolCacheDir", c.Local.ToolCacheDir); err != nil {
-		return err
+	for _, item := range []struct {
+		name  string
+		value string
+	}{
+		{"local.defaultResultPath", local.DefaultResultPath},
+		{"local.toolCacheDir", local.ToolCacheDir},
+	} {
+		if err := validateRelativePath(item.name, item.value); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -306,10 +336,10 @@ func (c Config) ScannerArgs(repoRoot, targetBranch, baselineBranch, workingDir, 
 	if strings.TrimSpace(repoRoot) == "" {
 		return nil, errors.New("repository root is required")
 	}
-	if targetBranch == "" || strings.ContainsAny(targetBranch, " \t\r\n") {
+	if targetBranch == "" || strings.ContainsAny(targetBranch, whitespaceChars) {
 		return nil, errors.New("isolated target branch is required")
 	}
-	if baselineBranch == "" || strings.ContainsAny(baselineBranch, " \t\r\n") {
+	if baselineBranch == "" || strings.ContainsAny(baselineBranch, whitespaceChars) {
 		return nil, errors.New("baseline branch is required")
 	}
 	if workingDir == "" || metadataPath == "" {
