@@ -91,6 +91,13 @@ type ProjectCapability struct {
 	Key          string
 	Organization string
 	Qualifier    string
+	Visibility   string
+}
+
+// AnalysisModeEvidence is the explicit project analysis-mode observation.
+type AnalysisModeEvidence struct {
+	Mode           string
+	SettingPresent bool
 }
 
 // BranchSummary is one existing Sonar project branch.
@@ -118,6 +125,7 @@ type AnalysisSummary struct {
 type SonarServer interface {
 	CheckOrganization(ctx context.Context, organization string) (OrganizationCapability, error)
 	CheckProject(ctx context.Context, organization, projectKey string) (ProjectCapability, error)
+	CheckAnalysisMode(ctx context.Context, organization, projectKey string) (AnalysisModeEvidence, error)
 	ListBranches(ctx context.Context, organization, projectKey string) ([]BranchSummary, error)
 	GetTask(ctx context.Context, taskID string) (TaskStatus, error)
 	SearchAnalyses(ctx context.Context, organization, projectKey, branch string) ([]AnalysisSummary, error)
@@ -204,6 +212,9 @@ func (r Runner) Run(ctx context.Context, request Request) Result {
 	if result, done := state.validateProject(ctx); done {
 		return result
 	}
+	if result, done := state.validateAnalysisMode(ctx); done {
+		return result
+	}
 	if result, done := state.validateTargetAvailability(ctx); done {
 		return result
 	}
@@ -221,6 +232,7 @@ type runState struct {
 	sanitize        func(string) string
 	candidate       GitCandidate
 	coverage        CoverageEvidence
+	capability      CapabilityEvidence
 	releaseLock     func() error
 	snapshot        CandidateSnapshot
 	snapshotOpen    bool
@@ -309,12 +321,14 @@ func (r Runner) newRunState(request Request) *runState {
 		Requested:      request.Submit,
 		AuthConfigured: token != "",
 	}
+	capability := result.Capability
 	return &runState{
-		runner:   r,
-		request:  request,
-		result:   result,
-		token:    token,
-		sanitize: func(value string) string { return RedactSecrets(value, token) },
+		runner:     r,
+		request:    request,
+		result:     result,
+		token:      token,
+		sanitize:   func(value string) string { return RedactSecrets(value, token) },
+		capability: capability,
 	}
 }
 
@@ -457,21 +471,25 @@ func (s *runState) revalidateProvenance(ctx context.Context) (Result, bool) {
 	return Result{}, false
 }
 
+func (s *runState) recordCapability(evidence CapabilityEvidence) {
+	s.capability = evidence
+	s.result.Capability = evidence
+}
+
 func (s *runState) validatePlan(ctx context.Context) (Result, bool) {
 	organization, err := s.runner.Server.CheckOrganization(ctx, s.request.Config.Organization)
 	if err != nil {
 		return s.apiFailure("organization-capability", err), true
 	}
-	subscription := strings.ToUpper(strings.TrimSpace(organization.Subscription))
-	if subscription == PlanTeam || subscription == PlanEnterprise {
+	evidence := s.capability
+	evidence.Plan = NormalizePlan(organization.Subscription)
+	s.recordCapability(evidence)
+	if evidence.Plan == PlanPaid || evidence.Plan == PlanTeam || evidence.Plan == PlanEnterprise || evidence.Plan == PlanOSS {
 		return Result{}, false
 	}
-	plan := subscription
-	if plan == "" {
-		plan = "UNKNOWN"
-	}
-	return s.fail(StatusBlocked, "plan-isolation-unavailable",
-		fmt.Sprintf("Current SonarCloud plan %s cannot isolate local branch analysis; blocked. Use IDE Connected Mode instead.", plan)), true
+	decision := EvaluateCapability(evidence)
+	s.recordCapability(decision.Evidence)
+	return s.fail(StatusBlocked, decision.Code, decision.Message), true
 }
 
 func (s *runState) validateProject(ctx context.Context) (Result, bool) {
@@ -479,9 +497,40 @@ func (s *runState) validateProject(ctx context.Context) (Result, bool) {
 	if err != nil {
 		return s.apiFailure("project-validation", err), true
 	}
+	evidence := s.capability
+	evidence.ProjectVisibility = NormalizeVisibility(project.Visibility)
+	s.recordCapability(evidence)
 	if project.Key != s.request.Config.ProjectKey || project.Organization != s.request.Config.Organization || project.Qualifier != "TRK" {
 		return s.fail(StatusBlocked, "project-mismatch",
 			"Sonar host/project validation failed: existing project identity does not match the configured project."), true
+	}
+	if evidence.ProjectVisibility == CapabilityUnknown {
+		decision := EvaluateCapability(evidence)
+		s.recordCapability(decision.Evidence)
+		return s.fail(StatusBlocked, decision.Code, decision.Message), true
+	}
+	if evidence.Plan == PlanOSS && evidence.ProjectVisibility != VisibilityPublic {
+		decision := EvaluateCapability(evidence)
+		s.recordCapability(decision.Evidence)
+		return s.fail(StatusBlocked, decision.Code, decision.Message), true
+	}
+	return Result{}, false
+}
+
+func (s *runState) validateAnalysisMode(ctx context.Context) (Result, bool) {
+	modeEvidence, err := s.runner.Server.CheckAnalysisMode(ctx, s.request.Config.Organization, s.request.Config.ProjectKey)
+	evidence := s.capability
+	if err != nil {
+		evidence.AnalysisMode = CapabilityUnknown
+		evidence.BranchAnalysis = CapabilityUnknown
+		s.recordCapability(evidence)
+		return s.apiFailure("analysis-mode", err), true
+	}
+	evidence.AnalysisMode = NormalizeAnalysisMode(modeEvidence.Mode)
+	decision := EvaluateCapability(evidence)
+	s.recordCapability(decision.Evidence)
+	if !decision.Allowed {
+		return s.fail(StatusBlocked, decision.Code, decision.Message), true
 	}
 	return Result{}, false
 }

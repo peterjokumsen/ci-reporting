@@ -129,24 +129,26 @@ func (f *fakeScanner) Run(ctx context.Context, request ScanRequest) (ScanOutcome
 }
 
 type fakeServer struct {
-	org           OrganizationCapability
-	orgErr        error
-	project       ProjectCapability
-	projectErr    error
-	branches      []BranchSummary
-	branchesErr   error
-	taskResponses []TaskStatus
-	taskErr       error
-	taskCalls     int
-	analyses      [][]AnalysisSummary
-	analysesErr   error
-	analysisCalls int
-	gate          Gate
-	gateErr       error
-	issues        []RawIssue
-	issuesErr     error
-	onIssues      func()
-	calls         []string
+	org             OrganizationCapability
+	orgErr          error
+	project         ProjectCapability
+	projectErr      error
+	analysisMode    string
+	analysisModeErr error
+	branches        []BranchSummary
+	branchesErr     error
+	taskResponses   []TaskStatus
+	taskErr         error
+	taskCalls       int
+	analyses        [][]AnalysisSummary
+	analysesErr     error
+	analysisCalls   int
+	gate            Gate
+	gateErr         error
+	issues          []RawIssue
+	issuesErr       error
+	onIssues        func()
+	calls           []string
 }
 
 func (f *fakeServer) record(name string) {
@@ -161,6 +163,18 @@ func (f *fakeServer) CheckOrganization(ctx context.Context, organization string)
 func (f *fakeServer) CheckProject(ctx context.Context, organization, projectKey string) (ProjectCapability, error) {
 	f.record("project")
 	return f.project, f.projectErr
+}
+
+func (f *fakeServer) CheckAnalysisMode(ctx context.Context, organization, projectKey string) (AnalysisModeEvidence, error) {
+	f.record("analysis-mode")
+	if f.analysisModeErr != nil {
+		return AnalysisModeEvidence{}, f.analysisModeErr
+	}
+	mode := f.analysisMode
+	if mode == "" {
+		mode = AnalysisModeCI
+	}
+	return AnalysisModeEvidence{Mode: mode, SettingPresent: mode != CapabilityUnknown}, nil
 }
 
 func (f *fakeServer) ListBranches(ctx context.Context, organization, projectKey string) ([]BranchSummary, error) {
@@ -292,7 +306,7 @@ func newScenario(t *testing.T) *scenario {
 		snapshot: &fakeSnapshotter{},
 		server: &fakeServer{
 			org:      OrganizationCapability{Subscription: PlanTeam},
-			project:  ProjectCapability{Key: config.ProjectKey, Organization: config.Organization, Qualifier: "TRK"},
+			project:  ProjectCapability{Key: config.ProjectKey, Organization: config.Organization, Qualifier: "TRK", Visibility: VisibilityPrivate},
 			branches: []BranchSummary{{Name: "main", IsMain: true}},
 		},
 		config: config,

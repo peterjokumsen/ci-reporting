@@ -300,6 +300,7 @@ func (c *HTTPClient) CheckProject(ctx context.Context, organization, projectKey 
 			Key          string `json:"key"`
 			Organization string `json:"organization"`
 			Qualifier    string `json:"qualifier"`
+			Visibility   string `json:"visibility"`
 		} `json:"component"`
 	}
 	query := url.Values{"component": {projectKey}, "organization": {organization}}
@@ -309,11 +310,67 @@ func (c *HTTPClient) CheckProject(ctx context.Context, organization, projectKey 
 	if document.Component.Key == "" {
 		return ProjectCapability{}, errors.New("Sonar project response is missing component identity")
 	}
+	visibility := NormalizeVisibility(document.Component.Visibility)
+	if visibility == CapabilityUnknown {
+		return ProjectCapability{}, errors.New("Sonar project response is missing or has invalid visibility")
+	}
 	return ProjectCapability{
 		Key:          document.Component.Key,
 		Organization: document.Component.Organization,
 		Qualifier:    document.Component.Qualifier,
+		Visibility:   visibility,
 	}, nil
+}
+
+const automaticAnalysisSettingKey = "sonar.autoscan.enabled"
+
+func (c *HTTPClient) CheckAnalysisMode(ctx context.Context, _, projectKey string) (AnalysisModeEvidence, error) {
+	var document struct {
+		Settings *[]struct {
+			Key    string   `json:"key"`
+			Value  string   `json:"value"`
+			Values []string `json:"values"`
+		} `json:"settings"`
+	}
+	query := url.Values{
+		"component": {projectKey},
+		"keys":      {automaticAnalysisSettingKey},
+	}
+	if err := c.getJSON(ctx, "/api/settings/values", query, &document); err != nil {
+		return AnalysisModeEvidence{}, err
+	}
+	if document.Settings == nil {
+		return AnalysisModeEvidence{}, errors.New("Sonar settings response is missing settings list")
+	}
+	found := false
+	rawValue := ""
+	for _, setting := range *document.Settings {
+		if setting.Key != automaticAnalysisSettingKey {
+			continue
+		}
+		if found {
+			return AnalysisModeEvidence{}, errors.New("Sonar settings response contains duplicate automatic-analysis setting")
+		}
+		found = true
+		rawValue = strings.TrimSpace(setting.Value)
+		if rawValue == "" && len(setting.Values) > 1 {
+			return AnalysisModeEvidence{}, errors.New("Sonar automatic-analysis setting has multiple values")
+		}
+		if rawValue == "" && len(setting.Values) == 1 {
+			rawValue = strings.TrimSpace(setting.Values[0])
+		}
+	}
+	if !found {
+		return AnalysisModeEvidence{Mode: CapabilityUnknown, SettingPresent: false}, nil
+	}
+	switch strings.ToLower(rawValue) {
+	case "false":
+		return AnalysisModeEvidence{Mode: AnalysisModeCI, SettingPresent: true}, nil
+	case "true":
+		return AnalysisModeEvidence{Mode: AnalysisModeAutomatic, SettingPresent: true}, nil
+	default:
+		return AnalysisModeEvidence{Mode: CapabilityUnknown, SettingPresent: true}, nil
+	}
 }
 
 func (c *HTTPClient) ListBranches(ctx context.Context, organization, projectKey string) ([]BranchSummary, error) {
