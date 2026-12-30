@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.0](https://github.com/peterjokumsen/ci-reporting/compare/v0.4.1...v0.5.0) (2026-12-30)
+
+
+### Features
+
+* **baseline:** select compatible baselines per project ([#118](https://github.com/peterjokumsen/ci-reporting/issues/118)) ([#131](https://github.com/peterjokumsen/ci-reporting/issues/131)) ([5e41f49](https://github.com/peterjokumsen/ci-reporting/commit/5e41f49f94767377fc5d7b027ef5a883bae6c4ad))
+* consolidate consumer dogfood lanes ([#116](https://github.com/peterjokumsen/ci-reporting/issues/116)) ([#120](https://github.com/peterjokumsen/ci-reporting/issues/120)) ([1ef73df](https://github.com/peterjokumsen/ci-reporting/commit/1ef73dfc249f06cc96d16d7084ccf645f14fb298))
+* consolidate dogfooding entrypoint ([#116](https://github.com/peterjokumsen/ci-reporting/issues/116)) ([#121](https://github.com/peterjokumsen/ci-reporting/issues/121)) ([7d08059](https://github.com/peterjokumsen/ci-reporting/commit/7d08059741d133cfb3d7062653aff08e5a66cdb7))
+* define per-project visual evidence contracts ([#124](https://github.com/peterjokumsen/ci-reporting/issues/124)) ([#130](https://github.com/peterjokumsen/ci-reporting/issues/130)) ([e99fe2b](https://github.com/peterjokumsen/ci-reporting/commit/e99fe2bc0ba474a433e26e659fe82adeb8c81e28))
+* **retention:** preserve per-project visual evidence across nightly assembly ([#124](https://github.com/peterjokumsen/ci-reporting/issues/124)) ([#132](https://github.com/peterjokumsen/ci-reporting/issues/132)) ([deb6f75](https://github.com/peterjokumsen/ci-reporting/commit/deb6f758963b8f53b048ab81021f8dd9dab01462))
+* **viewer:** distinguish retained visual evidence from latest CI results ([#124](https://github.com/peterjokumsen/ci-reporting/issues/124)) ([#134](https://github.com/peterjokumsen/ci-reporting/issues/134)) ([0add6c4](https://github.com/peterjokumsen/ci-reporting/commit/0add6c4ab08522c4d936025d39036399ccbc6d7b))
+* **workflow:** integrate trusted snapshot discovery and per-project retention ([#124](https://github.com/peterjokumsen/ci-reporting/issues/124)) ([#133](https://github.com/peterjokumsen/ci-reporting/issues/133)) ([84daff8](https://github.com/peterjokumsen/ci-reporting/commit/84daff8d238a73dc10850d61e4d9a58cdb918cf4))
+
 ## [0.4.1](https://github.com/peterjokumsen/ci-reporting/compare/v0.4.0...v0.4.1) (2026-12-29)
 
 
