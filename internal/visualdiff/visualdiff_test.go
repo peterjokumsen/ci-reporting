@@ -2,7 +2,9 @@ package visualdiff
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/png"
@@ -863,5 +865,107 @@ func TestCompareStandaloneBaselineValidityMatrix(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func writePNGHeaderOnly(t *testing.T, path string, width, height uint32) {
+	t.Helper()
+	var buffer bytes.Buffer
+	buffer.Write([]byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a})
+	writeChunk := func(kind string, data []byte) {
+		length := make([]byte, 4)
+		binary.BigEndian.PutUint32(length, uint32(len(data)))
+		buffer.Write(length)
+		buffer.WriteString(kind)
+		buffer.Write(data)
+		crc := crc32.ChecksumIEEE(append([]byte(kind), data...))
+		checksum := make([]byte, 4)
+		binary.BigEndian.PutUint32(checksum, crc)
+		buffer.Write(checksum)
+	}
+	ihdr := make([]byte, 13)
+	binary.BigEndian.PutUint32(ihdr[0:4], width)
+	binary.BigEndian.PutUint32(ihdr[4:8], height)
+	ihdr[8] = 8
+	ihdr[9] = 2
+	writeChunk("IHDR", ihdr)
+	writeChunk("IEND", nil)
+	if err := os.WriteFile(path, buffer.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoadPNGRejectsOversizedImagesAndSymlinks(t *testing.T) {
+	root := t.TempDir()
+	cases := []struct {
+		name string
+		file func(string)
+		want string
+	}{
+		{
+			name: "dimension limit",
+			file: func(path string) { writePNGHeaderOnly(t, path, MaxScreenshotDimension+1, 1) },
+			want: "exceed limits",
+		},
+		{
+			name: "pixel limit",
+			file: func(path string) {
+				writePNGHeaderOnly(t, path, MaxScreenshotDimension, uint32(MaxScreenshotPixels/int64(MaxScreenshotDimension))+1)
+			},
+			want: "exceed limits",
+		},
+		{
+			name: "byte size limit",
+			file: func(path string) {
+				file, err := os.Create(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := file.Truncate(maxScreenshotBytes + 1); err != nil {
+					file.Close()
+					t.Fatal(err)
+				}
+				if err := file.Close(); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "exceeds",
+		},
+		{
+			name: "symlink",
+			file: func(path string) {
+				realPath := filepath.Join(root, "real.png")
+				writeTestPNG(t, realPath, 2, 2, white, nil)
+				if err := os.Symlink(realPath, path); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "non-symlink",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "image.png")
+			tc.file(path)
+			if _, err := loadPNG(path); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("loadPNG error = %v, want containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestCollectPngsRejectsSymlinkScreenshot(t *testing.T) {
+	root := t.TempDir()
+	realPath := filepath.Join(root, "outside.png")
+	writeTestPNG(t, realPath, 2, 2, white, nil)
+	dir := filepath.Join(root, "app", "desktop")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realPath, filepath.Join(dir, "state.png")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := collectPngs(filepath.Join(root, "app")); err == nil || !strings.Contains(err.Error(), "non-symlink") {
+		t.Fatalf("collectPngs error = %v, want symlink rejection", err)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,9 @@ const (
 
 	// DefaultMaxBytes bounds extracted artifact contents.
 	DefaultMaxBytes int64 = 256 * 1024 * 1024
+	// maxArchiveOverhead bounds compressed archive bytes beyond the extracted
+	// content limit to prevent oversized downloads and zip-bomb inputs.
+	maxArchiveOverhead int64 = 64 * 1024 * 1024
 )
 
 // Download fetches an artifact zip by ID from the GitHub API and extracts it
@@ -38,29 +42,114 @@ func Download(
 	if err != nil {
 		return fmt.Errorf("%w: artifact %d: %w", artifact.ErrDownload, artifactID, err)
 	}
+	archiveLimit := archiveLimitFor(maxBytes)
+	if int64(len(raw)) > archiveLimit {
+		return fmt.Errorf("%w: artifact archive exceeds %d bytes", artifact.ErrIncompatible, archiveLimit)
+	}
 	reader, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
 		return fmt.Errorf("%w: open artifact archive: %w", artifact.ErrIncompatible, err)
 	}
+	return extractZipReader(reader, destination, maxBytes)
+}
+
+// DownloadStream fetches an artifact zip while streaming the response into a
+// bounded temporary file, then validates and extracts it safely. It never
+// buffers the full compressed artifact in memory.
+func DownloadStream(
+	ctx context.Context,
+	open func(context.Context, ...string) (io.ReadCloser, error),
+	repository string,
+	artifactID int64,
+	destination string,
+	maxBytes int64,
+) error {
+	if maxBytes <= 0 {
+		maxBytes = DefaultMaxBytes
+	}
+	reader, err := open(ctx, "api", fmt.Sprintf("repos/%s/actions/artifacts/%d/zip", repository, artifactID))
+	if err != nil {
+		return fmt.Errorf("%w: artifact %d: %w", artifact.ErrDownload, artifactID, err)
+	}
+	readerClosed := false
+	defer func() {
+		if !readerClosed {
+			_ = reader.Close()
+		}
+	}()
+	temp, err := os.CreateTemp("", "ci-artifact-download-*.zip")
+	if err != nil {
+		return fmt.Errorf("%w: create artifact download file: %w", artifact.ErrFilesystem, err)
+	}
+	tempPath := temp.Name()
+	defer os.Remove(tempPath)
+	archiveLimit := archiveLimitFor(maxBytes)
+	written, copyErr := io.Copy(temp, io.LimitReader(reader, archiveLimit+1))
+	closeReadErr := reader.Close()
+	readerClosed = true
+	if copyErr != nil {
+		_ = temp.Close()
+		return fmt.Errorf("%w: artifact %d download: %w", artifact.ErrDownload, artifactID, copyErr)
+	}
+	if closeReadErr != nil {
+		_ = temp.Close()
+		return fmt.Errorf("%w: artifact %d download: %w", artifact.ErrDownload, artifactID, closeReadErr)
+	}
+	if written > archiveLimit {
+		_ = temp.Close()
+		return fmt.Errorf("%w: artifact archive exceeds %d bytes", artifact.ErrIncompatible, archiveLimit)
+	}
+	if _, err := temp.Seek(0, io.SeekStart); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("%w: rewind artifact archive: %w", artifact.ErrFilesystem, err)
+	}
+	zipReader, err := zip.NewReader(temp, written)
+	if err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("%w: open artifact archive: %w", artifact.ErrIncompatible, err)
+	}
+	extractErr := extractZipReader(zipReader, destination, maxBytes)
+	if closeErr := temp.Close(); closeErr != nil && extractErr == nil {
+		return fmt.Errorf("%w: close artifact archive: %w", artifact.ErrFilesystem, closeErr)
+	}
+	return extractErr
+}
+
+func extractZipReader(reader *zip.Reader, destination string, maxBytes int64) error {
 	var total int64
 	entries := 0
+	seen := make(map[string]struct{})
 	for _, file := range reader.File {
 		entries++
 		if entries > maxEntries {
 			return fmt.Errorf("%w: artifact exceeds %d entries", artifact.ErrIncompatible, maxEntries)
 		}
-		if err := extractZipEntry(file, destination, &total, maxBytes); err != nil {
+		if err := extractZipEntry(file, destination, seen, &total, maxBytes); err != nil {
 			return err
 		}
 	}
 	return validateExtractedArtifact(destination, maxBytes)
 }
 
-func extractZipEntry(file *zip.File, destination string, total *int64, maxBytes int64) error {
+func archiveLimitFor(maxBytes int64) int64 {
+	if maxBytes <= 0 {
+		maxBytes = DefaultMaxBytes
+	}
+	if maxBytes > math.MaxInt64-maxArchiveOverhead {
+		return math.MaxInt64
+	}
+	return maxBytes + maxArchiveOverhead
+}
+
+func extractZipEntry(file *zip.File, destination string, seen map[string]struct{}, total *int64, maxBytes int64) error {
 	cleanName, err := safeZipEntryName(file.Name)
 	if err != nil {
 		return err
 	}
+	if _, exists := seen[cleanName]; exists {
+		return fmt.Errorf("%w: artifact contains duplicate path %q", artifact.ErrIncompatible, file.Name)
+	}
+	seen[cleanName] = struct{}{}
 	if file.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("%w: artifact contains symbolic link %q", artifact.ErrIncompatible, file.Name)
 	}

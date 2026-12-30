@@ -29,8 +29,6 @@ jobs:
     permissions:
       contents: write
       checks: read
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Checkout trusted release orchestration
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,6 +46,7 @@ jobs:
       - name: Resolve and validate release target
         id: target
         env:
+          GH_TOKEN: ${{ github.token }}
           CLIENT_TAG: ${{ github.event.client_payload.tag }}
           CLIENT_RELEASE_ID: ${{ github.event.client_payload.release_id }}
           CLIENT_SHA: ${{ github.event.client_payload.sha }}
@@ -80,7 +79,10 @@ jobs:
 
       - name: Build Go release sources
         working-directory: source
-        run: go build ./...
+        run: |
+          set -euo pipefail
+          go mod verify
+          go build ./...
 
       - name: Test Go release sources
         working-directory: source
@@ -149,6 +151,7 @@ jobs:
 
       - name: Publish verified release assets
         env:
+          GH_TOKEN: ${{ github.token }}
           RELEASE_MODE: ${{ steps.target.outputs.mode }}
           RELEASE_ID: ${{ steps.target.outputs.release_id }}
           RELEASE_TAG: ${{ steps.target.outputs.tag }}

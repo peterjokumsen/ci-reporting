@@ -29,6 +29,12 @@ const (
 	defaultReportURL  = indexFileName
 	colorThreshold    = 30
 
+	// MaxScreenshotDimension is the largest accepted PNG width or height.
+	MaxScreenshotDimension = 16384
+	// MaxScreenshotPixels is the largest accepted PNG pixel count.
+	MaxScreenshotPixels int64 = 32 * 1024 * 1024
+	maxScreenshotBytes  int64 = 64 * 1024 * 1024
+
 	statusAwaitingBaseline     = "awaiting-baseline"
 	statusUnavailable          = "unavailable"
 	statusNotRun               = "not-run"
@@ -532,6 +538,13 @@ func collectPng(root, fullPath, name string, files map[string]screenshotFile) er
 	if !strings.HasSuffix(strings.ToLower(name), ".png") {
 		return nil
 	}
+	info, err := os.Lstat(fullPath)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%s must be a regular non-symlink PNG file", fullPath)
+	}
 	rel, err := filepath.Rel(root, fullPath)
 	if err != nil {
 		return err
@@ -1018,17 +1031,49 @@ func absInt(value int) int {
 }
 
 func loadPNG(path string) (*rgbaImage, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("%s must be a regular non-symlink PNG file", path)
+	}
+	if info.Size() > maxScreenshotBytes {
+		return nil, fmt.Errorf("%s exceeds %d bytes", path, maxScreenshotBytes)
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
+	config, err := png.DecodeConfig(file)
+	if err != nil {
+		return nil, err
+	}
+	if config.Width <= 0 || config.Height <= 0 ||
+		config.Width > MaxScreenshotDimension || config.Height > MaxScreenshotDimension ||
+		int64(config.Width)*int64(config.Height) > MaxScreenshotPixels {
+		return nil, fmt.Errorf(
+			"%s dimensions %dx%d exceed limits (max %dx%d, %d pixels)",
+			path, config.Width, config.Height, MaxScreenshotDimension, MaxScreenshotDimension, MaxScreenshotPixels,
+		)
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
 	decoded, err := png.Decode(file)
 	if err != nil {
 		return nil, err
 	}
 	bounds := decoded.Bounds()
 	width, height := bounds.Dx(), bounds.Dy()
+	if width <= 0 || height <= 0 || width > MaxScreenshotDimension || height > MaxScreenshotDimension ||
+		int64(width)*int64(height) > MaxScreenshotPixels {
+		return nil, fmt.Errorf(
+			"%s decoded dimensions %dx%d exceed limits (max %dx%d, %d pixels)",
+			path, width, height, MaxScreenshotDimension, MaxScreenshotDimension, MaxScreenshotPixels,
+		)
+	}
 	target := image.NewNRGBA(image.Rect(0, 0, width, height))
 	draw.Draw(target, target.Bounds(), decoded, bounds.Min, draw.Src)
 	return &rgbaImage{width: width, height: height, pix: target.Pix}, nil

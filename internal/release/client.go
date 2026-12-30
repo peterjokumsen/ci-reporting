@@ -9,11 +9,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/peterjokumsen/ci-reporting/internal/ghapi"
 )
+
+const maxAPIResponseBytes = int64(200 << 20)
+
+func redactCredentials(value, token string) string {
+	return ghapi.RedactWithToken(value, token)
+}
 
 type ErrorKind string
 
@@ -154,12 +163,13 @@ func (c *Client) backoff(attempt int) time.Duration {
 }
 
 type requestSpec struct {
-	Method      string
-	Path        string
-	Body        []byte
-	ContentType string
-	Accept      string
-	Retry       bool
+	Method                 string
+	Path                   string
+	Body                   []byte
+	ContentType            string
+	Accept                 string
+	Retry                  bool
+	AllowUntrustedRedirect bool
 }
 
 func (c *Client) request(ctx context.Context, spec requestSpec) ([]byte, error) {
@@ -236,26 +246,23 @@ func (c *Client) doOnce(ctx context.Context, spec requestSpec) ([]byte, error) {
 	if spec.ContentType != "" {
 		req.Header.Set("Content-Type", spec.ContentType)
 	}
-	httpClient := c.HTTP
-	if httpClient == nil {
-		httpClient = http.DefaultClient
-	}
+	httpClient := c.httpClientForRequest(spec)
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		kind := KindTransient
-		if err := ctx.Err(); err != nil {
+		if ctx.Err() != nil {
 			kind = KindPermanent
 		}
-		return nil, &APIError{Kind: kind, Method: spec.Method, Path: sanitizedPath(fullURL), Err: err}
+		return nil, &APIError{Kind: kind, Method: spec.Method, Path: sanitizedPath(fullURL), Err: c.safeTransportError(err)}
 	}
 	defer resp.Body.Close()
-	data, readErr := io.ReadAll(io.LimitReader(resp.Body, 200<<20))
+	data, readErr := readLimited(resp.Body, maxAPIResponseBytes)
 	if readErr != nil {
 		return nil, &APIError{Kind: KindTransient, Method: spec.Method, Path: sanitizedPath(fullURL), StatusCode: resp.StatusCode, Err: readErr}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		kind := classifyStatus(resp)
-		message := extractMessage(data)
+		message := redactCredentials(extractMessage(data), c.Token)
 		return nil, &APIError{
 			Kind:       kind,
 			StatusCode: resp.StatusCode,
@@ -267,14 +274,28 @@ func (c *Client) doOnce(ctx context.Context, spec requestSpec) ([]byte, error) {
 	return data, nil
 }
 
+func readLimited(reader io.Reader, limit int64) ([]byte, error) {
+	if limit <= 0 {
+		return io.ReadAll(reader)
+	}
+	data, err := io.ReadAll(io.LimitReader(reader, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("GitHub API response exceeds %d bytes", limit)
+	}
+	return data, nil
+}
+
 func (c *Client) resolveURL(raw string) (string, error) {
-	if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
-		parsed, err := url.Parse(raw)
-		if err != nil {
+	parsedRaw, parseErr := url.Parse(raw)
+	if parseErr == nil && parsedRaw.IsAbs() {
+		if err := validateEndpointURL(parsedRaw); err != nil {
 			return "", err
 		}
-		if parsed.Scheme != "http" && parsed.Scheme != "https" {
-			return "", fmt.Errorf("unsupported URL scheme")
+		if !c.allowedAbsoluteHost(parsedRaw.Host) {
+			return "", fmt.Errorf("refusing to send credentials to untrusted host %q", parsedRaw.Host)
 		}
 		return raw, nil
 	}
@@ -282,10 +303,107 @@ func (c *Client) resolveURL(raw string) (string, error) {
 	if base == "" {
 		return "", errors.New("GitHub API base URL is empty")
 	}
+	baseURL, err := url.Parse(base)
+	if err != nil || baseURL.Host == "" {
+		return "", fmt.Errorf("invalid GitHub API base URL %q", c.BaseURL)
+	}
+	if err := validateEndpointURL(baseURL); err != nil {
+		return "", err
+	}
 	if !strings.HasPrefix(raw, "/") {
 		raw = "/" + raw
 	}
 	return base + raw, nil
+}
+
+func validateEndpointURL(parsed *url.URL) error {
+	if parsed == nil {
+		return errors.New("URL is missing")
+	}
+	if parsed.User != nil {
+		return errors.New("URL credentials are not allowed")
+	}
+	if parsed.Scheme == "https" {
+		return nil
+	}
+	if parsed.Scheme == "http" && isLoopbackHost(parsed.Hostname()) {
+		return nil
+	}
+	return fmt.Errorf("HTTPS is required for GitHub endpoints (received scheme %q)", parsed.Scheme)
+}
+
+func isLoopbackHost(host string) bool {
+	host = strings.TrimSpace(strings.ToLower(host))
+	if host == "localhost" {
+		return true
+	}
+	if parsed := net.ParseIP(strings.Trim(host, "[]")); parsed != nil {
+		return parsed.IsLoopback()
+	}
+	return false
+}
+
+func (c *Client) httpClientForRequest(spec requestSpec) *http.Client {
+	base := c.HTTP
+	if base == nil {
+		base = http.DefaultClient
+	}
+	client := *base
+	basePolicy := base.CheckRedirect
+	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if basePolicy != nil {
+			if err := basePolicy(next, via); err != nil {
+				return err
+			}
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		if err := validateEndpointURL(next.URL); err != nil {
+			return fmt.Errorf("redirect blocked: %w", err)
+		}
+		if c.allowedAbsoluteHost(next.URL.Host) {
+			return nil
+		}
+		if !spec.AllowUntrustedRedirect {
+			return fmt.Errorf("redirect to untrusted host %q blocked", next.URL.Host)
+		}
+		next.Header.Del("Authorization")
+		next.Header.Del("Cookie")
+		return nil
+	}
+	return &client
+}
+
+func (c *Client) safeTransportError(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		inner := urlErr.Err
+		if inner == nil {
+			inner = errors.New("request failed")
+		}
+		return errors.New(redactCredentials(fmt.Sprintf("%s %s: %v", urlErr.Op, sanitizedPath(urlErr.URL), inner), c.Token))
+	}
+	return errors.New(redactCredentials(err.Error(), c.Token))
+}
+
+func (c *Client) allowedAbsoluteHost(host string) bool {
+	base, err := url.Parse(strings.TrimSpace(c.BaseURL))
+	if err != nil || base.Host == "" {
+		return false
+	}
+	host = strings.ToLower(host)
+	baseHost := strings.ToLower(base.Host)
+	if host == baseHost {
+		return true
+	}
+	if baseHost == "api.github.com" && host == "uploads.github.com" {
+		return true
+	}
+	if strings.HasPrefix(baseHost, "api.") {
+		return host == "uploads."+strings.TrimPrefix(baseHost, "api.")
+	}
+	return false
 }
 
 func sanitizedPath(raw string) string {
@@ -523,10 +641,11 @@ func (c *Client) ListCheckRuns(ctx context.Context, sha string) ([]checkRun, err
 func (c *Client) DownloadAsset(ctx context.Context, id int64) ([]byte, error) {
 	path := fmt.Sprintf("/repos/%s/releases/assets/%d", c.Repo, id)
 	return c.request(ctx, requestSpec{
-		Method: http.MethodGet,
-		Path:   path,
-		Accept: "application/octet-stream",
-		Retry:  true,
+		Method:                 http.MethodGet,
+		Path:                   path,
+		Accept:                 "application/octet-stream",
+		Retry:                  true,
+		AllowUntrustedRedirect: true,
 	})
 }
 

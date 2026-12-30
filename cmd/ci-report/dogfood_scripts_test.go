@@ -753,16 +753,16 @@ func TestFetchCIArtifactsMapsEvidenceAndToleratesMissing(t *testing.T) {
 	root := repoRoot(t)
 	dir := t.TempDir()
 	artifacts := map[string]any{"artifacts": []any{
-		map[string]any{"name": "go-coverage", "expired": false},
-		map[string]any{"name": "go-test-results", "expired": false},
-		map[string]any{"name": "web-coverage", "expired": false},
-		map[string]any{"name": "web-test-results", "expired": false},
-		map[string]any{"name": "e2e-results", "expired": false},
-		map[string]any{"name": "dogfood-config", "expired": false},
-		map[string]any{"name": "viewer-screenshots", "expired": false},
-		map[string]any{"name": "candidate-tools", "expired": false},
-		map[string]any{"name": "candidate-viewer", "expired": false},
-		map[string]any{"name": "go-coverage-extra", "expired": true},
+		map[string]any{"id": 901, "name": "go-coverage", "expired": false},
+		map[string]any{"id": 902, "name": "go-test-results", "expired": false},
+		map[string]any{"id": 903, "name": "web-coverage", "expired": false},
+		map[string]any{"id": 904, "name": "web-test-results", "expired": false},
+		map[string]any{"id": 905, "name": "e2e-results", "expired": false},
+		map[string]any{"id": 906, "name": "dogfood-config", "expired": false},
+		map[string]any{"id": 907, "name": "viewer-screenshots", "expired": false},
+		map[string]any{"id": 908, "name": "candidate-tools", "expired": false},
+		map[string]any{"id": 909, "name": "candidate-viewer", "expired": false},
+		map[string]any{"id": 910, "name": "go-coverage-extra", "expired": true},
 	}}
 	writeJSONFixture(t, filepath.Join(dir, "artifacts.json"), artifacts)
 	writeJSONFixture(t, filepath.Join(dir, "run.json"), map[string]any{
@@ -785,41 +785,24 @@ if [[ "$1" == "api" ]]; then
   case "$url" in
     *"/runs/900/attempts/2"*) cat "$MOCK_DIR/run.json" ;;
     *"/jobs"*) cat "$MOCK_DIR/jobs.json" ;;
-    *"/artifacts"*) cat "$MOCK_DIR/artifacts.json" ;;
+    *"/actions/artifacts/"*"/zip") cat "$MOCK_DIR/zip-$(basename "$(dirname "$url")").zip" ;;
+    *"/actions/runs/900/artifacts"*) cat "$MOCK_DIR/artifacts.json" ;;
     *) echo "unexpected api $url" >&2; exit 1 ;;
   esac
-  exit 0
-fi
-if [[ "$1" == "run" && "$2" == "download" ]]; then
-  shift 2
-  run_id="$1"; shift
-  name=""; target=""
-  while [[ $# -gt 0 ]]; do
-    case "$1" in
-      --repo) shift 2 ;;
-      --name) name="$2"; shift 2 ;;
-      --dir) target="$2"; shift 2 ;;
-      *) echo "unexpected download arg $1" >&2; exit 1 ;;
-    esac
-  done
-  mkdir -p "$target"
-  source="$MOCK_DIR/artifacts/$name"
-  if [[ ! -d "$source" ]]; then exit 1; fi
-  cp -a "$source/." "$target/"
   exit 0
 fi
 echo "unexpected gh args: $*" >&2
 exit 1
 `)
-	writeFixtureTree(t, filepath.Join(dir, "artifacts", "go-coverage", "coverage.out"), "mode: atomic\n")
-	writeFixtureTree(t, filepath.Join(dir, "artifacts", "go-test-results", "go-test.json"), "{}")
-	writeFixtureTree(t, filepath.Join(dir, "artifacts", "web-coverage", "coverage-web.info"), "LF:1\n")
-	writeFixtureTree(t, filepath.Join(dir, "artifacts", "web-test-results", "unit-test-results.json"), "{}")
-	writeFixtureTree(t, filepath.Join(dir, "artifacts", "e2e-results", "e2e-results.json"), "{}")
-	writeFixtureTree(t, filepath.Join(dir, "artifacts", "dogfood-config", "expected-coverage.json"), "[]")
-	writeFixtureTree(t, filepath.Join(dir, "artifacts", "viewer-screenshots", "viewer", "desktop", "state.png"), "png")
-	writeFixtureTree(t, filepath.Join(dir, "artifacts", "candidate-tools", "ci-report"), "#!/bin/sh\n")
-	writeFixtureTree(t, filepath.Join(dir, "artifacts", "candidate-viewer", "index.html"), "viewer")
+	writeZipFixture(t, filepath.Join(dir, "zip-901.zip"), []zipFixtureEntry{{name: "coverage.out", content: "mode: atomic\n"}})
+	writeZipFixture(t, filepath.Join(dir, "zip-902.zip"), []zipFixtureEntry{{name: "go-test.json", content: "{}"}})
+	writeZipFixture(t, filepath.Join(dir, "zip-903.zip"), []zipFixtureEntry{{name: "coverage-web.info", content: "LF:1\n"}})
+	writeZipFixture(t, filepath.Join(dir, "zip-904.zip"), []zipFixtureEntry{{name: "unit-test-results.json", content: "{}"}})
+	writeZipFixture(t, filepath.Join(dir, "zip-905.zip"), []zipFixtureEntry{{name: "e2e-results.json", content: "{}"}})
+	writeZipFixture(t, filepath.Join(dir, "zip-906.zip"), []zipFixtureEntry{{name: "expected-coverage.json", content: "[]"}})
+	writeZipFixture(t, filepath.Join(dir, "zip-907.zip"), []zipFixtureEntry{{name: "viewer/desktop/state.png", content: "png"}})
+	writeZipFixture(t, filepath.Join(dir, "zip-908.zip"), []zipFixtureEntry{{name: "ci-report", content: "#!/bin/sh\n", mode: 0o755}})
+	writeZipFixture(t, filepath.Join(dir, "zip-909.zip"), []zipFixtureEntry{{name: "index.html", content: "viewer"}})
 	out := filepath.Join(dir, "evidence")
 	output, err := runScript(t, root, "fetch-ci-artifacts.sh", []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "MOCK_DIR=" + dir}, "900", "2", "o/r", out)
 	if err != nil {

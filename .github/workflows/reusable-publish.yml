@@ -212,24 +212,95 @@ jobs:
         env:
           CI_REPORT_VERSION: ${{ inputs.ci_report_version }}
           GH_TOKEN: ${{ github.token }}
+          JOB_WORKFLOW_REF: ${{ job.workflow_ref }}
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
         run: |
           set -euo pipefail
+          resolve_ref_commit() {
+            local repo="$1" ref="$2" endpoint json object_type object_sha depth=0
+            case "$ref" in
+              refs/tags/*) endpoint="repos/${repo}/git/ref/tags/${ref#refs/tags/}" ;;
+              refs/heads/*) endpoint="repos/${repo}/git/ref/heads/${ref#refs/heads/}" ;;
+              *) echo "Unsupported workflow ref: ${ref}" >&2; return 1 ;;
+            esac
+            json="$(gh api "$endpoint")" || return 1
+            if ! jq -e --arg ref "$ref" '.ref == $ref and (.object.type | type == "string") and (.object.sha | type == "string")' <<<"$json" >/dev/null; then
+              echo "Workflow ref ${ref} metadata is invalid." >&2
+              return 1
+            fi
+            object_type="$(jq -r '.object.type' <<<"$json")"
+            object_sha="$(jq -r '.object.sha' <<<"$json")"
+            while [[ "$object_type" == "tag" ]]; do
+              depth=$((depth + 1))
+              if (( depth > 10 )) || [[ ! "$object_sha" =~ ^[0-9a-f]{40}$ ]]; then
+                echo "Workflow ref ${ref} has invalid annotated tag metadata." >&2
+                return 1
+              fi
+              json="$(gh api "repos/${repo}/git/tags/${object_sha}")" || return 1
+              object_type="$(jq -r '.object.type // empty' <<<"$json")"
+              object_sha="$(jq -r '.object.sha // empty' <<<"$json")"
+            done
+            if [[ "$object_type" != "commit" || ! "$object_sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "Workflow ref ${ref} does not resolve to a commit SHA." >&2
+              return 1
+            fi
+            printf '%s\n' "$object_sha"
+          }
+          if [[ ! "${WORKFLOW_REPOSITORY:-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "Workflow repository is invalid: ${WORKFLOW_REPOSITORY:-unavailable}." >&2
+            exit 1
+          fi
+          if [[ "${JOB_WORKFLOW_REF:-}" != *"@"* ]]; then
+            echo "Unable to derive immutable workflow ref for archive verification helper." >&2
+            exit 1
+          fi
+          helper_ref="${JOB_WORKFLOW_REF##*@}"
+          helper_commit="$(resolve_ref_commit "$WORKFLOW_REPOSITORY" "$helper_ref")"
+          helper_dir="$(mktemp -d)"
+          trap 'rm -rf "$helper_dir"' EXIT
+          helper_script="${helper_dir}/archive-verification.sh"
+          if ! gh api "repos/${WORKFLOW_REPOSITORY}/contents/scripts/archive-verification.sh?ref=${helper_commit}" --jq '.content' \
+            | base64 -d > "$helper_script"; then
+            echo "Failed to download the archive verification helper at ${helper_commit}." >&2
+            exit 1
+          fi
+          if [[ ! -s "$helper_script" ]] || ! head -n 1 "$helper_script" | grep -q '^#!/usr/bin/env bash'; then
+            echo "Downloaded archive verification helper is invalid." >&2
+            exit 1
+          fi
+          chmod +x "$helper_script"
+          # shellcheck source=scripts/archive-verification.sh
+          source "$helper_script"
+
+          release_repo="peterjokumsen/ci-reporting"
+          release_metadata="$(gh release view "$CI_REPORT_VERSION" --repo "$release_repo" --json id,isDraft,isPrerelease,tagName,targetCommitish,assets,url)"
+          if ! verify_release_metadata "$CI_REPORT_VERSION" "$release_metadata"; then
+            echo "Release ${CI_REPORT_VERSION} is missing, draft, prerelease-mismatched or does not contain exactly four immutable assets." >&2
+            exit 1
+          fi
           cli_dir="dist/ci-report/cli"
-          mkdir -p "$cli_dir"
-          gh release download "$CI_REPORT_VERSION" \
-            --repo peterjokumsen/ci-reporting \
-            --dir "$cli_dir" \
-            --pattern "ci-report-cli-${CI_REPORT_VERSION}-linux-amd64.tar.gz" \
-            --pattern "ci-report-cli-${CI_REPORT_VERSION}-linux-amd64.tar.gz.sha256"
-          (
-            cd "$cli_dir"
-            sha256sum -c "ci-report-cli-${CI_REPORT_VERSION}-linux-amd64.tar.gz.sha256"
-          )
-          tar -xzf "$cli_dir/ci-report-cli-${CI_REPORT_VERSION}-linux-amd64.tar.gz" -C "$cli_dir"
+          mkdir -p "$cli_dir/release"
+          archive="ci-report-cli-${CI_REPORT_VERSION}-linux-amd64.tar.gz"
+          checksum="${archive}.sha256"
+          for name in "$archive" "$checksum"; do
+            if ! download_release_asset_by_name "$release_repo" "$release_metadata" "$name" "$cli_dir/release/$name"; then
+              echo "Failed to download bounded release asset ${name}." >&2
+              exit 1
+            fi
+          done
+          verify_checksum_file "$cli_dir/release" "$archive"
+          mkdir -p "$cli_dir/extracted"
+          extract_cli_archive "$CI_REPORT_VERSION" "$cli_dir/release" "$cli_dir/extracted"
+          mv "$cli_dir/extracted/ci-report" "$cli_dir/ci-report"
+          rmdir "$cli_dir/extracted"
           echo "$PWD/$cli_dir" >> "$GITHUB_PATH"
-          installed_version="$("$cli_dir/ci-report" version)"
+          installed_version="$(env -i PATH=/usr/bin:/bin HOME="$cli_dir" "$cli_dir/ci-report" version)"
           if [[ "$installed_version" != "ci-report ${CI_REPORT_VERSION}" ]]; then
             echo "Installed ci-report version '${installed_version}' does not match requested ${CI_REPORT_VERSION}." >&2
+            exit 1
+          fi
+          if [[ "$(resolve_ref_commit "$WORKFLOW_REPOSITORY" "$helper_ref")" != "$helper_commit" ]]; then
+            echo "Workflow ref ${helper_ref} moved during release tooling resolution." >&2
             exit 1
           fi
       - name: Assemble site

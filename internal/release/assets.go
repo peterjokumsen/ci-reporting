@@ -23,6 +23,24 @@ import (
 
 const checksumSuffix = ".sha256"
 
+const (
+	maxArchiveEntries    = 10000
+	maxArchiveEntryBytes = int64(128 << 20)
+	maxArchiveTotalBytes = int64(256 << 20)
+)
+
+type archiveLimits struct {
+	maxEntries    int
+	maxEntryBytes int64
+	maxTotalBytes int64
+}
+
+var defaultArchiveLimits = archiveLimits{
+	maxEntries:    maxArchiveEntries,
+	maxEntryBytes: maxArchiveEntryBytes,
+	maxTotalBytes: maxArchiveTotalBytes,
+}
+
 var checksumDigestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func assetNames(tag string) []string {
@@ -67,7 +85,15 @@ func LoadAndVerifyLocalAssets(ctx context.Context, tag, dir string) (map[string]
 	}
 	files := make(map[string][]byte, len(expected))
 	for name := range expected {
-		data, err := os.ReadFile(filepath.Join(dir, name))
+		assetPath := filepath.Join(dir, name)
+		info, err := os.Lstat(assetPath)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read staged release asset %s: %w", name, err)
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("staged release asset %s is not a regular non-symlink file", name)
+		}
+		data, err := os.ReadFile(assetPath)
 		if err != nil {
 			return nil, fmt.Errorf("failed to read staged release asset %s: %w", name, err)
 		}
@@ -158,49 +184,112 @@ type archiveEntry struct {
 }
 
 func readTarGzArchive(data []byte) (map[string]archiveEntry, error) {
+	return readTarGzArchiveWithLimits(data, defaultArchiveLimits)
+}
+
+func readTarGzArchiveWithLimits(data []byte, limits archiveLimits) (map[string]archiveEntry, error) {
+	limits = archiveLimitsWithDefaults(limits)
 	gzipReader, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("opening gzip stream: %w", err)
 	}
 	defer gzipReader.Close()
 	tarReader := tar.NewReader(gzipReader)
-	entries := map[string]archiveEntry{}
+	state := &archiveState{
+		limits:  limits,
+		entries: map[string]archiveEntry{},
+		seen:    map[string]struct{}{},
+	}
 	for {
 		header, err := tarReader.Next()
 		if err == io.EOF {
-			break
+			return state.entries, nil
 		}
 		if err != nil {
 			return nil, fmt.Errorf("reading tar entry: %w", err)
 		}
-		clean, err := cleanArchiveName(header.Name)
-		if err != nil {
+		if err := state.addEntry(header, tarReader); err != nil {
 			return nil, err
 		}
-		if clean == "." {
-			continue
-		}
-		if _, exists := entries[clean]; exists {
-			return nil, fmt.Errorf("duplicate archive entry %s", clean)
-		}
-		switch header.Typeflag {
-		case tar.TypeDir:
-			continue
-		case tar.TypeReg, tar.TypeRegA:
-			content, err := io.ReadAll(io.LimitReader(tarReader, 200<<20))
-			if err != nil {
-				return nil, fmt.Errorf("reading archive entry %s: %w", clean, err)
-			}
-			entries[clean] = archiveEntry{Data: content, Mode: header.FileInfo().Mode(), Type: header.Typeflag}
-		default:
-			return nil, fmt.Errorf("unsupported archive entry type %d for %s", header.Typeflag, clean)
-		}
 	}
-	return entries, nil
+}
+
+func archiveLimitsWithDefaults(limits archiveLimits) archiveLimits {
+	if limits.maxEntries <= 0 {
+		limits.maxEntries = maxArchiveEntries
+	}
+	if limits.maxEntryBytes <= 0 {
+		limits.maxEntryBytes = maxArchiveEntryBytes
+	}
+	if limits.maxTotalBytes <= 0 {
+		limits.maxTotalBytes = maxArchiveTotalBytes
+	}
+	return limits
+}
+
+type archiveState struct {
+	limits  archiveLimits
+	entries map[string]archiveEntry
+	seen    map[string]struct{}
+	total   int64
+	count   int
+}
+
+func (s *archiveState) addEntry(header *tar.Header, reader io.Reader) error {
+	s.count++
+	if s.count > s.limits.maxEntries {
+		return fmt.Errorf("archive exceeds %d entries", s.limits.maxEntries)
+	}
+	clean, err := cleanArchiveName(header.Name)
+	if err != nil {
+		return err
+	}
+	if clean == "." {
+		return nil
+	}
+	if _, exists := s.seen[clean]; exists {
+		return fmt.Errorf("duplicate archive entry %s", clean)
+	}
+	s.seen[clean] = struct{}{}
+	switch header.Typeflag {
+	case tar.TypeDir:
+		return nil
+	case tar.TypeReg, tar.TypeRegA:
+		return s.addRegularEntry(header, clean, reader)
+	default:
+		return fmt.Errorf("unsupported archive entry type %d for %s", header.Typeflag, clean)
+	}
+}
+
+func (s *archiveState) addRegularEntry(header *tar.Header, clean string, reader io.Reader) error {
+	if header.Size < 0 {
+		return fmt.Errorf("archive entry %s has invalid size", clean)
+	}
+	if header.Size > s.limits.maxEntryBytes {
+		return fmt.Errorf("archive entry %s exceeds %d bytes", clean, s.limits.maxEntryBytes)
+	}
+	remaining := s.limits.maxTotalBytes - s.total
+	if header.Size > remaining {
+		return fmt.Errorf("archive exceeds %d bytes total", s.limits.maxTotalBytes)
+	}
+	limit := min(s.limits.maxEntryBytes, remaining)
+	content, err := io.ReadAll(io.LimitReader(reader, limit+1))
+	if err != nil {
+		return fmt.Errorf("reading archive entry %s: %w", clean, err)
+	}
+	if int64(len(content)) > limit {
+		return fmt.Errorf("archive entry %s exceeds extraction limit", clean)
+	}
+	if int64(len(content)) != header.Size {
+		return fmt.Errorf("archive entry %s is truncated or exceeds declared size", clean)
+	}
+	s.total += int64(len(content))
+	s.entries[clean] = archiveEntry{Data: content, Mode: header.FileInfo().Mode(), Type: header.Typeflag}
+	return nil
 }
 
 func cleanArchiveName(name string) (string, error) {
-	if strings.ContainsRune(name, '\x00') || strings.ContainsRune(name, '\\') {
+	if strings.TrimSpace(name) == "" || strings.ContainsRune(name, '\x00') || strings.ContainsRune(name, '\\') {
 		return "", fmt.Errorf("unsafe archive entry name %q", name)
 	}
 	if strings.HasPrefix(name, "/") {
@@ -250,6 +339,9 @@ func verifyCLIArchive(ctx context.Context, tag string, data []byte) error {
 	entries, err := readTarGzArchive(data)
 	if err != nil {
 		return err
+	}
+	if len(entries) != 1 {
+		return fmt.Errorf("CLI archive must contain only ci-report (found %d file entries)", len(entries))
 	}
 	binary, ok := entries["ci-report"]
 	if !ok {

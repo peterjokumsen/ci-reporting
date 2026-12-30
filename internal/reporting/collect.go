@@ -31,7 +31,6 @@ const (
 )
 
 var (
-	secretPattern  = regexp.MustCompile(`(gh[pso]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,})`)
 	headSHAPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 )
 
@@ -64,7 +63,7 @@ func ghAPIRunnerOnce(ctx context.Context, args ...string) ([]byte, error) {
 }
 
 func redactSecrets(value string) string {
-	return secretPattern.ReplaceAllString(value, "[redacted]")
+	return ghapi.Redact(value)
 }
 
 type redactedError struct {
@@ -89,6 +88,7 @@ type CollectOptions struct {
 	Config       *Config
 	Context      Context
 	Runner       APIRunner
+	StreamRunner ghapi.StreamRunner
 	HTTPClient   *http.Client
 	SonarBaseURL string
 	Out          io.Writer
@@ -234,7 +234,19 @@ func validateCollectOptions(opts *CollectOptions) error {
 	if strings.TrimSpace(opts.OutputDir) == "" {
 		return errors.New("output directory is required")
 	}
-	if opts.Runner == nil {
+	if opts.Runner == nil && opts.StreamRunner == nil {
+		opts.Runner = GhAPIRunner
+		opts.StreamRunner = ghapi.DefaultStreamCall
+	} else if opts.StreamRunner == nil {
+		runner := opts.Runner
+		opts.StreamRunner = func(ctx context.Context, args ...string) (io.ReadCloser, error) {
+			data, err := runner(ctx, args...)
+			if err != nil {
+				return nil, err
+			}
+			return io.NopCloser(bytes.NewReader(data)), nil
+		}
+	} else if opts.Runner == nil {
 		opts.Runner = GhAPIRunner
 	}
 	if opts.HTTPClient == nil {
@@ -733,6 +745,9 @@ func collectArtifact(ctx context.Context, opts CollectOptions, outputDir string,
 }
 
 func downloadArtifactZip(ctx context.Context, opts CollectOptions, artifactID int64, destination string) error {
+	if opts.StreamRunner != nil {
+		return artifactzip.DownloadStream(ctx, opts.StreamRunner, opts.Repository, artifactID, destination, opts.Config.MaxArtifactBytes)
+	}
 	return artifactzip.Download(ctx, opts.Runner, opts.Repository, artifactID, destination, opts.Config.MaxArtifactBytes)
 }
 

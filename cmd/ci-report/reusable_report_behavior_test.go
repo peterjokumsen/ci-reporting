@@ -299,6 +299,15 @@ type releaseFixtureOptions struct {
 	corruptChecksum     bool
 }
 
+func fileSize(t *testing.T, path string) int64 {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Size()
+}
+
 func createReleaseFixture(t *testing.T, releaseDir string, options releaseFixtureOptions) {
 	t.Helper()
 	if err := os.MkdirAll(releaseDir, 0o755); err != nil {
@@ -341,12 +350,33 @@ func createReleaseFixture(t *testing.T, releaseDir string, options releaseFixtur
 			t.Fatal(err)
 		}
 	}
-	state := map[string]any{"isDraft": options.draft, "tagName": tag}
+	pre := strings.Contains(tag, "-")
+	assetsList := []any{
+		map[string]any{"id": 101, "name": viewerAsset, "state": "uploaded", "size": fileSize(t, filepath.Join(releaseDir, viewerAsset))},
+		map[string]any{"id": 102, "name": viewerAsset + ".sha256", "state": "uploaded", "size": fileSize(t, filepath.Join(releaseDir, viewerAsset+".sha256"))},
+		map[string]any{"id": 103, "name": cliAsset, "state": "uploaded", "size": fileSize(t, filepath.Join(releaseDir, cliAsset))},
+		map[string]any{"id": 104, "name": cliAsset + ".sha256", "state": "uploaded", "size": fileSize(t, filepath.Join(releaseDir, cliAsset+".sha256"))},
+	}
+	state := map[string]any{
+		"id": 777, "url": "https://github.com/peterjokumsen/ci-reporting/releases/tag/" + tag,
+		"isDraft": options.draft, "isPrerelease": pre, "tagName": tag,
+		"targetCommitish": strings.Repeat("a", 40), "assets": assetsList,
+	}
 	writeJSONFixture(t, filepath.Join(releaseDir, "..", "release-view.json"), state)
 }
 
 func writeFakeToolingGitHub(t *testing.T, root, fixtureDir string) {
 	t.Helper()
+	if err := os.MkdirAll(fixtureDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	helperData, err := os.ReadFile(filepath.Join(repoRoot(t), "scripts", "archive-verification.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fixtureDir, "archive-verification.sh"), helperData, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	bin := filepath.Join(root, "fake-bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
@@ -378,8 +408,36 @@ if [[ "$1" == "release" && "$2" == "download" ]]; then
   exit 0
 fi
 if [[ "$1" == "api" ]]; then
+  shift
+  jq_expr=""
   url=""
-  for arg in "$@"; do url="$arg"; done
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --jq) jq_expr="$2"; shift 2 ;;
+      --paginate|--slurp) shift ;;
+      -H|--header) shift 2 ;;
+      *) url="$1"; shift ;;
+    esac
+  done
+  output() { if [[ -n "$jq_expr" ]]; then jq -r "$jq_expr"; else cat; fi; }
+  if [[ "$url" =~ /contents/scripts/archive-verification\.sh\?ref=([0-9a-f]{40})$ ]]; then
+    base64 -w0 "$FIXTURE_DIR/archive-verification.sh" | { if [[ -n "$jq_expr" ]]; then cat; else printf '{"content":"%s"}' "$(cat)"; fi; }
+    exit 0
+  fi
+  if [[ "$url" =~ /git/ref/tags/(v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
+    printf '{"ref":"refs/tags/%s","object":{"type":"commit","sha":"%s"}}\n' "${BASH_REMATCH[1]}" "$(printf 'a%.0s' {1..40})" | output
+    exit 0
+  fi
+  if [[ "$url" =~ /git/ref/heads/main$ ]]; then
+    printf '{"ref":"refs/heads/main","object":{"type":"commit","sha":"%s"}}\n' "$(printf 'a%.0s' {1..40})" | output
+    exit 0
+  fi
+  if [[ "$url" =~ /releases/assets/([0-9]+)$ ]]; then
+    name="$(jq -r --argjson id "${BASH_REMATCH[1]}" '.assets[] | select(.id == $id) | .name // empty' "$FIXTURE_DIR/release-view.json")"
+    [[ -n "$name" && -f "$FIXTURE_DIR/release/$name" ]] || { echo "missing release asset id ${BASH_REMATCH[1]}" >&2; exit 1; }
+    cat "$FIXTURE_DIR/release/$name"
+    exit 0
+  fi
   if [[ "$url" =~ /actions/workflows/ci\.yml/runs ]]; then
     cat "$FIXTURE_DIR/workflow-runs.json"
   elif [[ "$url" =~ /actions/runs/([0-9]+)/artifacts ]]; then
@@ -511,6 +569,8 @@ func TestReusableReportToolingStepBehavior(t *testing.T) {
 			"TRUSTED_BRANCH":                  "main",
 			"SOURCE_RUN_ID":                   "77",
 			"SOURCE_RUN_ATTEMPT":              "",
+			"WORKFLOW_REPOSITORY":             "peterjokumsen/ci-reporting",
+			"JOB_WORKFLOW_REF":                "peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@refs/tags/v9.9.9",
 			"CONFIG_ARTIFACT_NAME":            "",
 			"PRE_RELEASE_TOOLING_RUN_ID":      "",
 			"PRE_RELEASE_TOOLING_RUN_ATTEMPT": "",
@@ -670,6 +730,7 @@ func TestReusableReportToolingStepBehavior(t *testing.T) {
 		writeZipFixture(t, filepath.Join(fixtureDir, "artifact-22.zip"), []zipFixtureEntry{{name: "index.html", content: "<html></html>"}})
 		env := releaseEnv(root, fixtureDir, map[string]string{
 			"MODE": "candidate", "VERSION": "", "PRE_RELEASE_TOOLING_RUN_ID": "555", "PRE_RELEASE_TOOLING_RUN_ATTEMPT": "",
+			"JOB_WORKFLOW_REF": "peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@refs/heads/main",
 		})
 		for key, value := range extraEnv {
 			env[key] = value
@@ -725,6 +786,7 @@ func TestReusableReportToolingStepBehavior(t *testing.T) {
 		writeZipFixture(t, filepath.Join(fixtureDir, "artifact-22.zip"), []zipFixtureEntry{{name: "index.html", content: "<html></html>"}})
 		env := releaseEnv(root, fixtureDir, map[string]string{
 			"MODE": "candidate", "VERSION": "", "PRE_RELEASE_TOOLING_RUN_ID": "auto", "PRE_RELEASE_TOOLING_RUN_ATTEMPT": "",
+			"JOB_WORKFLOW_REF": "peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@refs/heads/main",
 		})
 		outputs, output, err := runWorkflowStep(t, script, root, env)
 		if err != nil || outputs["tooling_source"] != "pre-release-candidate" {
@@ -1088,12 +1150,13 @@ func TestReusableReportWorkflowContracts(t *testing.T) {
 		"max_retained_age_days",
 		"retention_status",
 		"report_config_artifact_name",
-		"gh release view \"$VERSION\" --repo peterjokumsen/ci-reporting",
-		"gh release download \"$VERSION\"",
-		"ci-report-viewer-${VERSION}.tar.gz",
-		"ci-report-cli-${VERSION}-linux-amd64.tar.gz",
-		"sha256sum -c",
-		"manifestSchemaVersion == 1",
+		"scripts/archive-verification.sh",
+		"verify_release_metadata",
+		"download_release_asset_by_name",
+		"extract_zip",
+		"extract_viewer_archive",
+		"extract_cli_archive",
+		"env -i PATH=/usr/bin:/bin",
 		"dist/tooling/cli/ci-report version",
 		"candidate-tools",
 		"candidate-viewer",
@@ -1403,5 +1466,163 @@ func TestReusableReportSummaryIncludesStatesDiagnosticsAndReplayGuidance(t *test
 	if !strings.Contains(skipped, "Report generation did not complete (`not-run`)") ||
 		!strings.Contains(skipped, "Site assembly: `not-run`") {
 		t.Fatalf("skipped-execution summary incorrect:\n%s", skipped)
+	}
+}
+
+func rewriteReleaseArchive(t *testing.T, fixtureDir, tag, assetName string, entries []unsafeTarEntry) {
+	t.Helper()
+	archivePath := filepath.Join(fixtureDir, "release", assetName)
+	writeTarGzFixture(t, archivePath, entries)
+	cmd := exec.Command("sha256sum", assetName)
+	cmd.Dir = filepath.Join(fixtureDir, "release")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("sha256sum failed: %v\n%s", err, output)
+	}
+	if err := os.WriteFile(archivePath+".sha256", output, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReusablePublishToolingStepBehavior(t *testing.T) {
+	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-publish.yml")
+	script := extractWorkflowStepScript(t, workflow, "Download versioned ci-report CLI")
+	run := func(t *testing.T, tag string, mutate func(string)) (string, string, error) {
+		root := t.TempDir()
+		fixtureDir := filepath.Join(root, "fixture")
+		createReleaseFixture(t, filepath.Join(fixtureDir, "release"), releaseFixtureOptions{tag: tag})
+		writeFakeToolingGitHub(t, root, fixtureDir)
+		if mutate != nil {
+			mutate(fixtureDir)
+		}
+		githubPath := filepath.Join(root, "github-path.txt")
+		env := map[string]string{
+			"CI_REPORT_VERSION":   tag,
+			"GH_TOKEN":            "token-value",
+			"WORKFLOW_REPOSITORY": "peterjokumsen/ci-reporting",
+			"JOB_WORKFLOW_REF":    "peterjokumsen/ci-reporting/.github/workflows/reusable-publish.yml@refs/tags/" + tag,
+			"FIXTURE_DIR":         fixtureDir,
+			"GITHUB_PATH":         githubPath,
+			"PATH":                filepath.Join(root, "fake-bin") + string(os.PathListSeparator) + os.Getenv("PATH"),
+		}
+		_, output, err := runWorkflowStep(t, script, root, env)
+		return root, output, err
+	}
+
+	root, output, err := run(t, "v9.9.9", nil)
+	if err != nil {
+		t.Fatalf("reusable-publish tooling failed: %v\n%s", err, output)
+	}
+	if _, err := os.Stat(filepath.Join(root, "dist", "ci-report", "cli", "ci-report")); err != nil {
+		t.Fatalf("extracted CLI missing: %v", err)
+	}
+
+	t.Run("draft release rejected", func(t *testing.T) {
+		_, output, err := run(t, "v9.9.9", func(fixtureDir string) {
+			path := filepath.Join(fixtureDir, "release-view.json")
+			data, _ := os.ReadFile(path)
+			var view map[string]any
+			if err := json.Unmarshal(data, &view); err != nil {
+				t.Fatal(err)
+			}
+			view["isDraft"] = true
+			writeJSONFixture(t, path, view)
+		})
+		if err == nil {
+			t.Fatalf("draft release should fail:\n%s", output)
+		}
+	})
+	t.Run("mismatched prerelease flag rejected", func(t *testing.T) {
+		_, output, err := run(t, "v9.9.9", func(fixtureDir string) {
+			path := filepath.Join(fixtureDir, "release-view.json")
+			data, _ := os.ReadFile(path)
+			var view map[string]any
+			if err := json.Unmarshal(data, &view); err != nil {
+				t.Fatal(err)
+			}
+			view["isPrerelease"] = true
+			writeJSONFixture(t, path, view)
+		})
+		if err == nil {
+			t.Fatalf("inconsistent prerelease metadata should fail:\n%s", output)
+		}
+	})
+	t.Run("corrupt checksum rejected", func(t *testing.T) {
+		_, output, err := run(t, "v9.9.9", func(fixtureDir string) {
+			path := filepath.Join(fixtureDir, "release", "ci-report-cli-v9.9.9-linux-amd64.tar.gz.sha256")
+			if err := os.WriteFile(path, []byte(strings.Repeat("0", 64)+"  ci-report-cli-v9.9.9-linux-amd64.tar.gz\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if err == nil {
+			t.Fatalf("corrupt checksum should fail:\n%s", output)
+		}
+	})
+	t.Run("mismatched CLI version rejected without publishing credentials", func(t *testing.T) {
+		root, output, err := run(t, "v9.9.9", func(fixtureDir string) {
+			archive := "ci-report-cli-v9.9.9-linux-amd64.tar.gz"
+			script := "#!/usr/bin/env bash\nset -euo pipefail\nif [[ -n \"${GH_TOKEN:-}${GITHUB_TOKEN:-}\" ]]; then echo leaked >&2; exit 9; fi\necho 'ci-report v9.9.8'\n"
+			rewriteReleaseArchive(t, fixtureDir, "v9.9.9", archive, []unsafeTarEntry{{name: "ci-report", content: script, mode: 0o755}})
+		})
+		if err == nil || strings.Contains(output, "leaked") {
+			t.Fatalf("mismatched CLI should fail without exposing credentials: err=%v\n%s", err, output)
+		}
+		_ = root
+	})
+	t.Run("unsafe release tar entries rejected", func(t *testing.T) {
+		validCLI := unsafeTarEntry{name: "ci-report", content: "#!/usr/bin/env bash\necho 'ci-report v9.9.9'\n", mode: 0o755}
+		cases := map[string][]unsafeTarEntry{
+			"symlink":   {validCLI, {name: "link", typeflag: tar.TypeSymlink, linkname: "/etc/passwd", mode: 0o777}},
+			"traversal": {validCLI, {name: "../escape", content: "x"}},
+			"duplicate": {validCLI, {name: "ci-report", content: "duplicate", mode: 0o755}},
+		}
+		for name, entries := range cases {
+			t.Run(name, func(t *testing.T) {
+				_, output, err := run(t, "v9.9.9", func(fixtureDir string) {
+					rewriteReleaseArchive(t, fixtureDir, "v9.9.9", "ci-report-cli-v9.9.9-linux-amd64.tar.gz", entries)
+				})
+				if err == nil {
+					t.Fatalf("unsafe archive %s should fail:\n%s", name, output)
+				}
+			})
+		}
+	})
+}
+
+func TestReusableReportToolingRejectsUnsafeZipAndTarArchives(t *testing.T) {
+	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
+	script := extractWorkflowStepScript(t, workflow, "Resolve config artifact and install verified tooling")
+	root := t.TempDir()
+	fixtureDir := filepath.Join(root, "fixture")
+	createReleaseFixture(t, filepath.Join(fixtureDir, "release"), releaseFixtureOptions{tag: "v9.9.9"})
+	writeFakeToolingGitHub(t, root, fixtureDir)
+	writeJSONFixture(t, filepath.Join(fixtureDir, "run-77.json"), map[string]any{"id": 77, "run_attempt": 1})
+	writeJSONFixture(t, filepath.Join(fixtureDir, "attempt-77-1.json"), map[string]any{"id": 77, "run_attempt": 1, "run_started_at": "2026-12-28T09:00:00Z"})
+	writeJSONFixture(t, filepath.Join(fixtureDir, "artifacts-77.json"), []any{map[string]any{
+		"total_count": 1,
+		"artifacts":   []any{map[string]any{"id": 31, "name": "report-config", "expired": false, "created_at": "2026-12-28T09:30:00Z"}},
+	}})
+	writeZipFixture(t, filepath.Join(fixtureDir, "artifact-31.zip"), []zipFixtureEntry{
+		{name: "report-config.json", content: `{}`},
+		{name: "report-config.json", content: `{}`},
+	})
+	env := map[string]string{
+		"GITHUB_REPOSITORY":               "acme/widgets",
+		"MODE":                            "release",
+		"VERSION":                         "v9.9.9",
+		"TRUSTED_BRANCH":                  "main",
+		"SOURCE_RUN_ID":                   "77",
+		"SOURCE_RUN_ATTEMPT":              "1",
+		"CONFIG_ARTIFACT_NAME":            "report-config",
+		"PRE_RELEASE_TOOLING_RUN_ID":      "",
+		"PRE_RELEASE_TOOLING_RUN_ATTEMPT": "",
+		"FIXTURE_DIR":                     fixtureDir,
+		"WORKFLOW_REPOSITORY":             "peterjokumsen/ci-reporting",
+		"JOB_WORKFLOW_REF":                "peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@refs/tags/v9.9.9",
+		"GITHUB_PATH":                     filepath.Join(root, "github-path.txt"),
+		"PATH":                            filepath.Join(root, "fake-bin") + string(os.PathListSeparator) + os.Getenv("PATH"),
+	}
+	if _, output, err := runWorkflowStep(t, script, root, env); err == nil {
+		t.Fatalf("duplicate ZIP entry should fail consumer workflow extraction:\n%s", output)
 	}
 }
