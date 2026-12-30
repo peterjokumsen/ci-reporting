@@ -9,8 +9,19 @@ import (
 func TestCIWorkflowEvidenceAndGateContracts(t *testing.T) {
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, ".github/workflows/ci.yml")
+	goCoverageScript := readContractFile(t, root, "scripts/prepare-go-coverage.sh")
+	webCoverageScript := readContractFile(t, root, "scripts/prepare-web-coverage.sh")
+	requireText(t, "scripts/prepare-go-coverage.sh", goCoverageScript,
+		"go test ./... -json -covermode=atomic -coverprofile=\"$output\" | tee \"$json_output\"",
+		"go test ./... -covermode=atomic -coverprofile=\"$output\"",
+	)
+	requireText(t, "scripts/prepare-web-coverage.sh", webCoverageScript,
+		"pnpm test:coverage --watch=false",
+		"web/coverage/ci-dashboard/lcov.info",
+	)
 	requireText(t, "ci.yml", workflow,
-		"go test ./... -json -covermode=atomic -coverprofile=coverage.out | tee go-test.json",
+		"./scripts/prepare-go-coverage.sh coverage.out go-test.json",
+		"./scripts/prepare-web-coverage.sh coverage-web.info",
 		"name: go-test-results",
 		"name: web-test-results",
 		"name: e2e-results",

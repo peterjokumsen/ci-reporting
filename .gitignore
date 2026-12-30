@@ -12,6 +12,7 @@ dist/
 
 # Node / Angular
 node_modules/
+.cache/
 web/dist/
 web/.angular/
 web/coverage/
