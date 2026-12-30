@@ -84,6 +84,12 @@ func BuildWebReport(opts BuildOptions) (Manifest, error) {
 	}
 	expected := opts.Expected
 	provenance := resolveBuildProvenance(opts, results, expected, currentFiles)
+	var projects []ProjectVisual
+	var retention *RetentionInfo
+	if opts.Metadata != nil {
+		projects = opts.Metadata.Projects
+		retention = opts.Metadata.Retention
+	}
 	manifest := Manifest{
 		SchemaVersion: SchemaVersion,
 		GeneratedAt:   generatedAt.UTC().Format(time.RFC3339),
@@ -91,6 +97,8 @@ func BuildWebReport(opts BuildOptions) (Manifest, error) {
 		Current:       provenance.current,
 		Capture:       provenance.capture,
 		Comparison:    provenance.comparison,
+		Projects:      projects,
+		Retention:     retention,
 		Expected:      expected,
 		Summary:       SummaryForEntries(entries),
 		Entries:       entries,

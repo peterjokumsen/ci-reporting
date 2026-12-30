@@ -29,16 +29,97 @@ const (
 
 	statusNotRun = "not-run"
 
+	CaptureStatusSucceeded   = "succeeded"
+	CaptureStatusFailed      = "failed"
+	CaptureStatusPartial     = "partial"
+	CaptureStatusNotRun      = statusNotRun
+	CaptureStatusNotAffected = "not-affected"
+	CaptureStatusUnknown     = "unknown"
+
+	RetentionStatusApplied      = "applied"
+	RetentionStatusNone         = "none"
+	RetentionStatusUnavailable  = "unavailable"
+	RetentionReasonFirstRun     = "first-run"
+	RetentionReasonCarried      = "retained-projects"
+	RetentionReasonInvalidState = "invalid-snapshot-state"
+
 	ManifestFileName = "manifest.json"
 	MetaFileName     = "meta.json"
 	DefaultMaxPRs    = 5
+
+	appNonEmptyFormat = "%s.app must be a non-empty string"
 )
 
 // Baseline describes the comparison baseline used for a manifest.
 type Baseline struct {
-	Label  string         `json:"label"`
-	Reason string         `json:"reason,omitempty"`
-	Run    *RunProvenance `json:"run,omitempty"`
+	Label        string            `json:"label"`
+	Reason       string            `json:"reason,omitempty"`
+	Workflow     string            `json:"workflow,omitempty"`
+	ArtifactName string            `json:"artifactName,omitempty"`
+	ArtifactID   int64             `json:"artifactId,omitempty"`
+	Run          *RunProvenance    `json:"run,omitempty"`
+	Projects     []ProjectBaseline `json:"projects,omitempty"`
+}
+
+// ProjectBaseline records the independent baseline selected for one project.
+// Mixed captures use one project entry per project instead of pretending a
+// single historical run/commit is the baseline for every project.
+type ProjectBaseline struct {
+	App          string         `json:"app"`
+	Status       string         `json:"status"`
+	Label        string         `json:"label"`
+	Reason       string         `json:"reason,omitempty"`
+	Workflow     string         `json:"workflow,omitempty"`
+	ArtifactName string         `json:"artifactName,omitempty"`
+	ArtifactID   int64          `json:"artifactId,omitempty"`
+	Run          *RunProvenance `json:"run,omitempty"`
+}
+
+// ProjectCaptureInfo records the current run's explicit outcome for one
+// project. It is intentionally separate from the provenance of any retained
+// evidence displayed for that project.
+type ProjectCaptureInfo struct {
+	Status   string         `json:"status"`
+	Scope    string         `json:"scope,omitempty"`
+	Complete *bool          `json:"complete,omitempty"`
+	Reason   string         `json:"reason,omitempty"`
+	Run      *RunProvenance `json:"run,omitempty"`
+}
+
+// ProjectEvidence records the exact capture provenance of the screenshot
+// entries currently displayed for a project.
+type ProjectEvidence struct {
+	Run       *RunProvenance `json:"run,omitempty"`
+	Retained  bool           `json:"retained,omitempty"`
+	Reason    string         `json:"reason,omitempty"`
+	Refreshed string         `json:"refreshed,omitempty"`
+}
+
+// ProjectVisual combines one project's current capture status, displayed
+// evidence provenance and compatible baseline provenance.
+type ProjectVisual struct {
+	App      string             `json:"app"`
+	Capture  ProjectCaptureInfo `json:"capture"`
+	Evidence *ProjectEvidence   `json:"evidence,omitempty"`
+	Baseline *Baseline          `json:"baseline,omitempty"`
+}
+
+// RetiredProject records explicit project retirement during assembly.
+type RetiredProject struct {
+	App       string `json:"app"`
+	RetiredAt string `json:"retiredAt"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+// RetentionInfo records bounded retention/merge decisions and diagnostics.
+type RetentionInfo struct {
+	Status           string           `json:"status"`
+	Reason           string           `json:"reason,omitempty"`
+	RetainedProjects []string         `json:"retainedProjects,omitempty"`
+	RetiredProjects  []RetiredProject `json:"retiredProjects,omitempty"`
+	MaxProjects      int              `json:"maxProjects,omitempty"`
+	MaxAgeDays       int              `json:"maxAgeDays,omitempty"`
+	SnapshotRun      *RunProvenance   `json:"snapshotRun,omitempty"`
 }
 
 // RunProvenance records verified source-run identifiers when available.
@@ -106,6 +187,8 @@ type Manifest struct {
 	Current       *RunProvenance     `json:"current,omitempty"`
 	Capture       *CaptureInfo       `json:"capture,omitempty"`
 	Comparison    *ComparisonInfo    `json:"comparison,omitempty"`
+	Projects      []ProjectVisual    `json:"projects,omitempty"`
+	Retention     *RetentionInfo     `json:"retention,omitempty"`
 	Expected      []ExpectedScenario `json:"expected,omitempty"`
 	Summary       Summary            `json:"summary"`
 	Entries       []Entry            `json:"entries"`
@@ -118,6 +201,8 @@ type ReportMetadata struct {
 	Current    *RunProvenance  `json:"current,omitempty"`
 	Capture    *CaptureInfo    `json:"capture,omitempty"`
 	Comparison *ComparisonInfo `json:"comparison,omitempty"`
+	Projects   []ProjectVisual `json:"projects,omitempty"`
+	Retention  *RetentionInfo  `json:"retention,omitempty"`
 }
 
 // LoadReportMetadata reads an optional provenance metadata file.
@@ -172,13 +257,13 @@ func manifestProblems(manifest Manifest) []string {
 	if _, err := time.Parse(time.RFC3339, manifest.GeneratedAt); err != nil {
 		add("generatedAt must be an RFC3339 timestamp")
 	}
-	if manifest.Baseline != nil && strings.TrimSpace(manifest.Baseline.Label) == "" {
-		add("baseline.label must not be empty")
-	}
+	validateBaselineShape("baseline", manifest.Baseline, add)
 	validateRunProvenance("current", manifest.Current, add)
 	validateRunProvenance("baseline.run", manifest.Baseline.RunOrNil(), add)
 	validateCaptureInfo(manifest.Capture, add)
 	validateComparisonInfo(manifest.Comparison, add)
+	validateProjectVisuals(manifest.Projects, manifest.Entries, add)
+	validateRetentionInfo(manifest.Retention, add)
 	if manifest.Entries == nil {
 		add("entries must be an array")
 	}
@@ -238,7 +323,15 @@ func (baseline *Baseline) RunOrNil() *RunProvenance {
 }
 
 var captureStatuses = map[string]bool{
-	"succeeded": true, "failed": true, "partial": true, statusNotRun: true, "unknown": true,
+	"succeeded": true, "failed": true, "partial": true, statusNotRun: true, "not-affected": true, "unknown": true,
+}
+
+var baselineStatuses = map[string]bool{
+	BaselineStatusAvailable: true, BaselineStatusAwaiting: true, BaselineStatusUnavailable: true,
+}
+
+var retentionStatuses = map[string]bool{
+	RetentionStatusApplied: true, RetentionStatusNone: true, RetentionStatusUnavailable: true,
 }
 
 var comparisonStatuses = map[string]bool{
@@ -333,6 +426,112 @@ func validateCaptureInfo(capture *CaptureInfo, add func(string, ...any)) {
 		}
 	}
 	validateRunProvenance("capture.run", capture.Run, add)
+}
+
+func validateBaselineShape(prefix string, baseline *Baseline, add func(string, ...any)) {
+	if baseline == nil {
+		return
+	}
+	if strings.TrimSpace(baseline.Label) == "" {
+		add("%s.label must not be empty", prefix)
+	}
+	if baseline.ArtifactID < 0 {
+		add("%s.artifactId must be a non-negative integer", prefix)
+	}
+	validateRunProvenance(prefix+".run", baseline.Run, add)
+	seen := map[string]bool{}
+	for index, project := range baseline.Projects {
+		projectPrefix := fmt.Sprintf("%s.projects[%d]", prefix, index)
+		if strings.TrimSpace(project.App) == "" {
+			add(appNonEmptyFormat, projectPrefix)
+			continue
+		}
+		if seen[project.App] {
+			add("%s duplicates project %s", projectPrefix, project.App)
+		}
+		seen[project.App] = true
+		if !baselineStatuses[project.Status] {
+			add("%s.status must be available, awaiting-baseline, or unavailable", projectPrefix)
+		}
+		if strings.TrimSpace(project.Label) == "" {
+			add("%s.label must not be empty", projectPrefix)
+		}
+		if project.ArtifactID < 0 {
+			add("%s.artifactId must be a non-negative integer", projectPrefix)
+		}
+		validateRunProvenance(projectPrefix+".run", project.Run, add)
+	}
+}
+
+func validateProjectVisuals(projects []ProjectVisual, entries []Entry, add func(string, ...any)) {
+	seen := map[string]bool{}
+	for index, project := range projects {
+		prefix := fmt.Sprintf("projects[%d]", index)
+		if strings.TrimSpace(project.App) == "" {
+			add(appNonEmptyFormat, prefix)
+			continue
+		}
+		if seen[project.App] {
+			add("%s duplicates project %s", prefix, project.App)
+		}
+		seen[project.App] = true
+		validateProjectCapture(prefix+".capture", project.Capture, add)
+		validateProjectEvidence(prefix+".evidence", project.Evidence, add)
+		validateBaselineShape(prefix+".baseline", project.Baseline, add)
+	}
+	if len(projects) == 0 {
+		return
+	}
+	for index, entry := range entries {
+		if !seen[entry.App] {
+			add("entries[%d].app %s has no projects provenance record", index, entry.App)
+		}
+	}
+}
+
+func validateProjectCapture(prefix string, capture ProjectCaptureInfo, add func(string, ...any)) {
+	if !captureStatuses[capture.Status] {
+		add("%s.status is not a supported capture status", prefix)
+	}
+	if capture.Scope != "" && !captureScopes[capture.Scope] {
+		add("%s.scope is not a supported capture scope", prefix)
+	}
+	validateRunProvenance(prefix+".run", capture.Run, add)
+}
+
+func validateProjectEvidence(prefix string, evidence *ProjectEvidence, add func(string, ...any)) {
+	if evidence == nil {
+		return
+	}
+	validateRunProvenance(prefix+".run", evidence.Run, add)
+	if evidence.Retained && strings.TrimSpace(evidence.Reason) == "" {
+		add("%s.reason is required for retained evidence", prefix)
+	}
+}
+
+func validateRetentionInfo(retention *RetentionInfo, add func(string, ...any)) {
+	if retention == nil {
+		return
+	}
+	if !retentionStatuses[retention.Status] {
+		add("retention.status must be applied, none, or unavailable")
+	}
+	if retention.MaxProjects < 0 {
+		add("retention.maxProjects must be a non-negative integer")
+	}
+	if retention.MaxAgeDays < 0 {
+		add("retention.maxAgeDays must be a non-negative integer")
+	}
+	for index, project := range retention.RetiredProjects {
+		prefix := fmt.Sprintf("retention.retiredProjects[%d]", index)
+		if strings.TrimSpace(project.App) == "" {
+			add(appNonEmptyFormat, prefix)
+		}
+		if _, err := time.Parse(time.RFC3339, project.RetiredAt); err != nil {
+			add("%s.retiredAt must be an RFC3339 timestamp", prefix)
+		}
+	}
+	validateRunProvenance("retention.snapshotRun", retention.SnapshotRun, add)
 }
 
 func validateComparisonInfo(comparison *ComparisonInfo, add func(string, ...any)) {

@@ -278,16 +278,67 @@ type VisualProvenance struct {
 }
 
 type VisualBaseline struct {
-	Status     string            `json:"status"`
-	Label      string            `json:"label"`
-	Reason     *string           `json:"reason"`
-	Provenance *VisualProvenance `json:"provenance"`
+	Status     string                  `json:"status"`
+	Label      string                  `json:"label"`
+	Reason     *string                 `json:"reason"`
+	Provenance *VisualProvenance       `json:"provenance"`
+	Projects   []VisualBaselineProject `json:"projects,omitempty"`
+}
+
+type VisualBaselineProject struct {
+	App          string            `json:"app"`
+	Status       string            `json:"status"`
+	Label        string            `json:"label"`
+	Reason       *string           `json:"reason"`
+	Workflow     string            `json:"workflow,omitempty"`
+	ArtifactName string            `json:"artifactName,omitempty"`
+	ArtifactID   *int64            `json:"artifactId,omitempty"`
+	Provenance   *VisualProvenance `json:"provenance"`
 }
 
 type VisualCapture struct {
 	Status   string `json:"status"`
 	Scope    string `json:"scope"`
 	Complete *bool  `json:"complete"`
+}
+
+type VisualProjectCapture struct {
+	App        string            `json:"app"`
+	Status     string            `json:"status"`
+	Scope      string            `json:"scope,omitempty"`
+	Complete   *bool             `json:"complete"`
+	Reason     *string           `json:"reason"`
+	Provenance *VisualProvenance `json:"provenance"`
+}
+
+type VisualProjectEvidence struct {
+	Retained   bool              `json:"retained"`
+	Reason     *string           `json:"reason"`
+	Refreshed  *string           `json:"refreshed"`
+	Provenance *VisualProvenance `json:"provenance"`
+}
+
+type VisualProject struct {
+	App      string                 `json:"app"`
+	Capture  VisualProjectCapture   `json:"capture"`
+	Evidence *VisualProjectEvidence `json:"evidence"`
+	Baseline *VisualBaseline        `json:"baseline"`
+}
+
+type VisualRetiredProject struct {
+	App       string  `json:"app"`
+	RetiredAt string  `json:"retiredAt"`
+	Reason    *string `json:"reason"`
+}
+
+type VisualRetention struct {
+	Status             string                 `json:"status"`
+	Reason             *string                `json:"reason"`
+	RetainedProjects   []string               `json:"retainedProjects"`
+	RetiredProjects    []VisualRetiredProject `json:"retiredProjects"`
+	MaxProjects        *int                   `json:"maxProjects"`
+	MaxAgeDays         *int                   `json:"maxAgeDays"`
+	SnapshotProvenance *VisualProvenance      `json:"snapshotProvenance"`
 }
 
 type VisualComparison struct {
@@ -305,6 +356,8 @@ type Visual struct {
 	Baseline   VisualBaseline   `json:"baseline"`
 	Capture    VisualCapture    `json:"capture"`
 	Comparison VisualComparison `json:"comparison"`
+	Projects   []VisualProject  `json:"projects,omitempty"`
+	Retention  *VisualRetention `json:"retention,omitempty"`
 	Counts     *VisualCounts    `json:"counts"`
 }
 

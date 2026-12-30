@@ -26,14 +26,54 @@ type manifestRun struct {
 	Scope       string `json:"scope"`
 }
 
-type manifestDocument struct {
-	GeneratedAt string `json:"generatedAt"`
-	Baseline    struct {
-		Label  string       `json:"label"`
-		Reason string       `json:"reason"`
-		Run    *manifestRun `json:"run"`
-	} `json:"baseline"`
+type manifestBaseline struct {
+	Label        string             `json:"label"`
+	Reason       string             `json:"reason"`
+	Workflow     string             `json:"workflow"`
+	ArtifactName string             `json:"artifactName"`
+	ArtifactID   int64              `json:"artifactId"`
+	Run          *manifestRun       `json:"run"`
+	Projects     []manifestBaseline `json:"projects"`
+	App          string             `json:"app"`
+	Status       string             `json:"status"`
+}
+
+type manifestProject struct {
+	App     string `json:"app"`
 	Capture struct {
+		Status   string       `json:"status"`
+		Scope    string       `json:"scope"`
+		Complete *bool        `json:"complete"`
+		Reason   string       `json:"reason"`
+		Run      *manifestRun `json:"run"`
+	} `json:"capture"`
+	Evidence *struct {
+		Run       *manifestRun `json:"run"`
+		Retained  bool         `json:"retained"`
+		Reason    string       `json:"reason"`
+		Refreshed string       `json:"refreshed"`
+	} `json:"evidence"`
+	Baseline *manifestBaseline `json:"baseline"`
+}
+
+type manifestRetention struct {
+	Status           string   `json:"status"`
+	Reason           string   `json:"reason"`
+	RetainedProjects []string `json:"retainedProjects"`
+	RetiredProjects  []struct {
+		App       string `json:"app"`
+		RetiredAt string `json:"retiredAt"`
+		Reason    string `json:"reason"`
+	} `json:"retiredProjects"`
+	MaxProjects int          `json:"maxProjects"`
+	MaxAgeDays  int          `json:"maxAgeDays"`
+	SnapshotRun *manifestRun `json:"snapshotRun"`
+}
+
+type manifestDocument struct {
+	GeneratedAt string           `json:"generatedAt"`
+	Baseline    manifestBaseline `json:"baseline"`
+	Capture     struct {
 		Status   string `json:"status"`
 		Scope    string `json:"scope"`
 		Complete *bool  `json:"complete"`
@@ -42,7 +82,9 @@ type manifestDocument struct {
 		Status   string `json:"status"`
 		Complete *bool  `json:"complete"`
 	} `json:"comparison"`
-	Summary struct {
+	Projects  []manifestProject  `json:"projects"`
+	Retention *manifestRetention `json:"retention"`
+	Summary   struct {
 		Changed   int `json:"changed"`
 		New       int `json:"new"`
 		Removed   int `json:"removed"`
@@ -115,6 +157,7 @@ func (builder *dashboardBuilder) buildVisual() Visual {
 			visual = visualFromManifest(manifest)
 		}
 		applyVisualCounts(&visual, manifest)
+		applyManifestProjects(&visual, manifest)
 	}
 	if !manifestFound && !evidenceFound {
 		visual = builder.visualWithoutEvidence()
@@ -164,6 +207,128 @@ func applyVisualCounts(visual *Visual, manifest manifestDocument) {
 	if (visual.Scope == "" || visual.Scope == "unknown") && manifest.Capture.Scope != "" {
 		visual.Scope = manifest.Capture.Scope
 	}
+}
+
+func applyManifestProjects(visual *Visual, manifest manifestDocument) {
+	if len(manifest.Baseline.Projects) > 0 {
+		visual.Baseline.Projects = mapManifestBaselineProjects(manifest.Baseline.Projects)
+	}
+	if len(manifest.Projects) > 0 {
+		visual.Projects = mapManifestProjects(manifest.Projects)
+	}
+	if manifest.Retention != nil {
+		visual.Retention = mapManifestRetention(manifest.Retention)
+	}
+}
+
+func mapManifestBaselineProjects(projects []manifestBaseline) []VisualBaselineProject {
+	mapped := make([]VisualBaselineProject, 0, len(projects))
+	for _, project := range projects {
+		mapped = append(mapped, mapManifestBaselineProject(project))
+	}
+	return mapped
+}
+
+func mapManifestBaselineProject(project manifestBaseline) VisualBaselineProject {
+	status, reason := baselineStatusForLabel(project.Label, project.Reason)
+	if project.Status != "" {
+		status = mapBaselineStatus(project.Status)
+		reason = baselineReasonForMappedStatus(status, reason)
+	}
+	mapped := VisualBaselineProject{
+		App:          project.App,
+		Status:       status,
+		Label:        project.Label,
+		Reason:       reason,
+		Workflow:     project.Workflow,
+		ArtifactName: project.ArtifactName,
+		Provenance:   provenanceFromManifestRun(project.Run),
+	}
+	if project.ArtifactID > 0 {
+		mapped.ArtifactID = int64Ptr(project.ArtifactID)
+	}
+	return mapped
+}
+
+func mapManifestProjects(projects []manifestProject) []VisualProject {
+	mapped := make([]VisualProject, 0, len(projects))
+	for _, project := range projects {
+		mapped = append(mapped, mapManifestProject(project))
+	}
+	return mapped
+}
+
+func mapManifestProject(project manifestProject) VisualProject {
+	mapped := VisualProject{
+		App: project.App,
+		Capture: VisualProjectCapture{
+			App:        project.App,
+			Status:     nonEmptyValue(project.Capture.Status, "unknown"),
+			Scope:      project.Capture.Scope,
+			Complete:   project.Capture.Complete,
+			Reason:     optionalString(project.Capture.Reason),
+			Provenance: provenanceFromManifestRun(project.Capture.Run),
+		},
+	}
+	if project.Evidence != nil {
+		mapped.Evidence = &VisualProjectEvidence{
+			Retained:   project.Evidence.Retained,
+			Reason:     optionalString(project.Evidence.Reason),
+			Refreshed:  optionalString(project.Evidence.Refreshed),
+			Provenance: provenanceFromManifestRun(project.Evidence.Run),
+		}
+	}
+	if project.Baseline != nil {
+		baseline := mapManifestBaselineProject(*project.Baseline)
+		mapped.Baseline = &VisualBaseline{
+			Status:     baseline.Status,
+			Label:      baseline.Label,
+			Reason:     baseline.Reason,
+			Provenance: baseline.Provenance,
+		}
+	}
+	return mapped
+}
+
+func mapManifestRetention(retention *manifestRetention) *VisualRetention {
+	mapped := &VisualRetention{
+		Status:             retention.Status,
+		Reason:             optionalString(retention.Reason),
+		RetainedProjects:   append([]string{}, retention.RetainedProjects...),
+		RetiredProjects:    []VisualRetiredProject{},
+		SnapshotProvenance: provenanceFromManifestRun(retention.SnapshotRun),
+	}
+	if mapped.RetainedProjects == nil {
+		mapped.RetainedProjects = []string{}
+	}
+	if retention.MaxProjects > 0 {
+		mapped.MaxProjects = intPtr(retention.MaxProjects)
+	}
+	if retention.MaxAgeDays > 0 {
+		mapped.MaxAgeDays = intPtr(retention.MaxAgeDays)
+	}
+	for _, retired := range retention.RetiredProjects {
+		mapped.RetiredProjects = append(mapped.RetiredProjects, VisualRetiredProject{
+			App:       retired.App,
+			RetiredAt: retired.RetiredAt,
+			Reason:    optionalString(retired.Reason),
+		})
+	}
+	return mapped
+}
+
+func baselineReasonForMappedStatus(status string, reason *string) *string {
+	if status == "valid" {
+		return nil
+	}
+	return reason
+}
+
+func nonEmptyValue(value, fallback string) string {
+	if strings.TrimSpace(value) == "" {
+		return fallback
+	}
+	return value
 }
 
 func (builder *dashboardBuilder) visualWithoutEvidence() Visual {
