@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"image"
 	"image/color"
 	"image/png"
@@ -156,6 +157,28 @@ func TestRunCompareWritesResultsAndReport(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(output, "index.html")); err != nil {
 		t.Fatalf("comparison report missing: %v", err)
 	}
+	raw, err := os.ReadFile(results)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Summary struct {
+			New         int `json:"new"`
+			NotCompared int `json:"notCompared"`
+		} `json:"summary"`
+		NotCompared []struct {
+			App    string `json:"app"`
+			Status string `json:"status"`
+			Reason string `json:"reason"`
+		} `json:"notCompared"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Summary.New != 0 || parsed.Summary.NotCompared != 1 || len(parsed.NotCompared) != 1 ||
+		parsed.NotCompared[0].Reason != "no-baseline-available" {
+		t.Fatalf("standalone missing baseline must not classify current screenshot as new: %s", raw)
+	}
 }
 
 func TestRunDashboardVisualAndCollectCLI(t *testing.T) {
@@ -269,5 +292,39 @@ exit 1
 		if _, err := os.Stat(filepath.Join(collected, name)); err != nil {
 			t.Fatalf("missing collected file %s: %v", name, err)
 		}
+	}
+}
+
+func TestRunCompareValidBaselineDetectsGenuineNewScreenshot(t *testing.T) {
+	root := t.TempDir()
+	baseline := filepath.Join(root, "baseline")
+	current := filepath.Join(root, "current")
+	writeTestScreenshot(t, filepath.Join(baseline, "consumer-app", "desktop", "ready.png"))
+	writeTestScreenshot(t, filepath.Join(current, "consumer-app", "desktop", "ready.png"))
+	writeTestScreenshot(t, filepath.Join(current, "consumer-app", "desktop", "new-state.png"))
+	results := filepath.Join(root, "results.json")
+	runCompare([]string{
+		"--current", current,
+		"--baseline", baseline,
+		"--output", filepath.Join(root, "diff"),
+		"--results", results,
+		"--baseline-label", "valid baseline",
+	})
+	raw, err := os.ReadFile(results)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Summary struct {
+			New         int `json:"new"`
+			Unchanged   int `json:"unchanged"`
+			NotCompared int `json:"notCompared"`
+		} `json:"summary"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Summary.New != 1 || parsed.Summary.Unchanged != 1 || parsed.Summary.NotCompared != 0 {
+		t.Fatalf("valid baseline summary = %+v", parsed.Summary)
 	}
 }

@@ -276,7 +276,7 @@ func Compare(opts CompareOptions) error {
 		return err
 	}
 	allBaselineCount := len(baselineFiles)
-	comparedApps, appStates := resolveComparisonStates(currentFiles, opts)
+	comparedApps, appStates := resolveComparisonStates(currentFiles, baselineFiles, opts)
 	baselineFiles = filterScreenshotsByApp(baselineFiles, comparedApps)
 	incompleteApps := incompleteCurrentApps(currentFiles, opts.ExpectedCoverage)
 	if err := os.MkdirAll(outputDir, 0o755); err != nil {
@@ -552,7 +552,7 @@ type appComparisonState struct {
 }
 
 func resolveComparisonStates(
-	currentFiles map[string]screenshotFile,
+	currentFiles, baselineFiles map[string]screenshotFile,
 	opts CompareOptions,
 ) (map[string]bool, map[string]appComparisonState) {
 	projectStates := map[string]BaselineProjectState{}
@@ -564,6 +564,8 @@ func resolveComparisonStates(
 		projectStates[app] = project
 	}
 	scoped := normalizeScopeProjects(opts.BaselineProjects)
+	baselineApps := appsWithFiles(baselineFiles)
+	anyBaseline := len(baselineFiles) > 0
 	currentApps := map[string]bool{}
 	for _, file := range currentFiles {
 		currentApps[file.app] = true
@@ -571,7 +573,7 @@ func resolveComparisonStates(
 	compared := map[string]bool{}
 	states := map[string]appComparisonState{}
 	for _, app := range sortedAppSet(currentApps) {
-		state := resolveAppComparisonState(app, projectStates, scoped, opts)
+		state := resolveAppComparisonState(app, projectStates, scoped, baselineApps, anyBaseline, opts)
 		if state.compared {
 			compared[app] = true
 		}
@@ -580,14 +582,28 @@ func resolveComparisonStates(
 	return compared, states
 }
 
+func appsWithFiles(files map[string]screenshotFile) map[string]bool {
+	apps := map[string]bool{}
+	for _, file := range files {
+		apps[file.app] = true
+	}
+	return apps
+}
+
 func resolveAppComparisonState(
 	app string,
 	projectStates map[string]BaselineProjectState,
 	scoped map[string]bool,
+	baselineApps map[string]bool,
+	anyBaseline bool,
 	opts CompareOptions,
 ) appComparisonState {
+	hasAppBaseline := baselineApps[app]
 	if project, ok := projectStates[app]; ok {
 		if strings.EqualFold(strings.TrimSpace(project.Status), "available") {
+			if !hasAppBaseline {
+				return appComparisonState{status: "unavailable", reason: "baseline-files-missing"}
+			}
 			return appComparisonState{compared: true}
 		}
 		status := normalizeNotComparedStatus(project.Status)
@@ -596,8 +612,17 @@ func resolveAppComparisonState(
 			reason: nonEmpty(project.Reason, opts.BaselineReason),
 		}
 	}
-	if len(scoped) > 0 && !scoped[app] {
-		return appComparisonState{status: "awaiting-baseline", reason: nonEmpty(opts.BaselineReason, "no-compatible-baseline")}
+	if len(scoped) > 0 {
+		if !scoped[app] {
+			return appComparisonState{status: "awaiting-baseline", reason: nonEmpty(opts.BaselineReason, "no-compatible-baseline")}
+		}
+		if !hasAppBaseline {
+			if !anyBaseline {
+				return appComparisonState{status: "awaiting-baseline", reason: "no-baseline-available"}
+			}
+			return appComparisonState{status: "unavailable", reason: "baseline-files-missing"}
+		}
+		return appComparisonState{compared: true}
 	}
 	if len(projectStates) > 0 {
 		status := opts.BaselineStatus
@@ -608,7 +633,13 @@ func resolveAppComparisonState(
 	}
 	switch opts.BaselineStatus {
 	case "", "available":
-		return appComparisonState{compared: true}
+		if hasAppBaseline {
+			return appComparisonState{compared: true}
+		}
+		if !anyBaseline {
+			return appComparisonState{status: "awaiting-baseline", reason: "no-baseline-available"}
+		}
+		return appComparisonState{status: "awaiting-baseline", reason: "no-compatible-baseline"}
 	case "awaiting-baseline", "unavailable":
 		return appComparisonState{
 			status: opts.BaselineStatus,

@@ -127,12 +127,16 @@ pixel-diff assets and a comparison HTML report, and emits machine-readable
 | `--expected-coverage` | `""` | Optional expected coverage JSON; incomplete current projects suppress false removed classifications. |
 
 Current screenshots are only classified as `changed`, `new`, `removed`, or
-`unchanged` when a compatible baseline comparison actually ran. Projects with
-awaiting-baseline or unavailable baselines are recorded explicitly as
-`notCompared` entries with the baseline status/reason; all-baselines-unavailable
-runs never present current screenshots as new. Missing screenshot directories
-are treated as empty. Invalid PNGs or write failures exit `1`. Missing or
-unknown flags exit `2`.
+`unchanged` when a compatible baseline comparison actually ran. Project
+compatibility is validated from the baseline evidence (or explicit baseline
+selection): absent, empty, unrelated and partially available baselines record
+missing projects explicitly as `notCompared` entries with status/reason instead
+of `new`; an explicit `available` selection without matching project files
+fails closed as unavailable/`baseline-files-missing`. A genuine new screenshot
+is still reported as `new` only when the same project has a valid compatible
+baseline. All-baselines-unavailable runs never present current screenshots as
+new. Missing screenshot directories are treated as empty. Invalid PNGs or write
+failures exit `1`. Missing or unknown flags exit `2`.
 
 ### `ci-report baseline`
 

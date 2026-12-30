@@ -219,7 +219,8 @@ func TestCompareEndToEnd(t *testing.T) {
 	if results.Baseline.Directory == nil || *results.Baseline.Directory != baseline {
 		t.Fatalf("baseline directory = %v", results.Baseline.Directory)
 	}
-	if results.Summary.Changed != 1 || results.Summary.New != 2 || results.Summary.Removed != 1 || results.Summary.Unchanged != 1 {
+	if results.Summary.Changed != 1 || results.Summary.New != 1 || results.Summary.Removed != 1 ||
+		results.Summary.Unchanged != 1 || results.Summary.NotCompared != 1 {
 		t.Fatalf("summary = %+v", results.Summary)
 	}
 	if len(results.Scope.Apps) != 2 || results.Scope.Apps[0] != "app" || results.Scope.Apps[1] != "newapp" {
@@ -228,8 +229,15 @@ func TestCompareEndToEnd(t *testing.T) {
 	if len(results.Changed) != 1 || results.Changed[0].DiffPixels != 1 || results.Changed[0].ComparisonPixels != 4 {
 		t.Fatalf("changed = %+v", results.Changed)
 	}
-	if len(results.NewScreenshots) != 2 || len(results.Removed) != 1 {
-		t.Fatalf("new = %+v removed = %+v", results.NewScreenshots, results.Removed)
+	if len(results.NewScreenshots) != 1 || results.NewScreenshots[0].App != "app" || results.NewScreenshots[0].State != "new" {
+		t.Fatalf("new = %+v", results.NewScreenshots)
+	}
+	if len(results.Removed) != 1 {
+		t.Fatalf("removed = %+v", results.Removed)
+	}
+	if len(results.NotCompared) != 1 || results.NotCompared[0].App != "newapp" ||
+		results.NotCompared[0].Status != "awaiting-baseline" || results.NotCompared[0].Reason != "no-compatible-baseline" {
+		t.Fatalf("notCompared = %+v", results.NotCompared)
 	}
 
 	for _, relative := range []string{
@@ -237,12 +245,14 @@ func TestCompareEndToEnd(t *testing.T) {
 		"changes/app/desktop-chrome/state/current.png",
 		"changes/app/desktop-chrome/state/diff.png",
 		"new/app/desktop-chrome/new.png",
-		"new/newapp/pixel-7/ready.png",
 		"removed/app/desktop-chrome/removed.png",
 	} {
 		if _, err := os.Stat(filepath.Join(output, filepath.FromSlash(relative))); err != nil {
 			t.Errorf("missing asset %s: %v", relative, err)
 		}
+	}
+	if _, err := os.Stat(filepath.Join(output, "new", "newapp", "pixel-7", "ready.png")); !os.IsNotExist(err) {
+		t.Errorf("not-compared baseline-less project must not get a new asset, err=%v", err)
 	}
 	diffFile, err := os.Open(filepath.Join(output, "changes", "app", "desktop-chrome", "state", "diff.png"))
 	if err != nil {
@@ -277,7 +287,7 @@ func TestCompareEndToEnd(t *testing.T) {
 	if !strings.Contains(string(summary), "Changed: **1**") {
 		t.Fatalf("summary = %s", summary)
 	}
-	if !strings.Contains(stdout.String(), "Visual comparison complete: 1 changed, 2 new, 1 removed, 1 unchanged, 0 not compared.") {
+	if !strings.Contains(stdout.String(), "Visual comparison complete: 1 changed, 1 new, 1 removed, 1 unchanged, 1 not compared.") {
 		t.Fatalf("stdout = %q", stdout.String())
 	}
 }
@@ -461,7 +471,7 @@ func TestCompareScopedBaselineProjectsAvoidsFalseNewEntries(t *testing.T) {
 	if err := json.Unmarshal(data, &results); err != nil {
 		t.Fatal(err)
 	}
-	if results.Summary.New != 0 || results.Summary.Removed != 0 || results.Summary.Changed != 1 {
+	if results.Summary.New != 0 || results.Summary.Removed != 0 || results.Summary.Changed != 1 || results.Summary.NotCompared != 1 {
 		t.Fatalf("scoped summary = %+v", results.Summary)
 	}
 	for _, entry := range results.NewScreenshots {
@@ -655,6 +665,127 @@ func TestCompareAllBaselinesUnavailableNeverCreatesNewEntries(t *testing.T) {
 			for _, entry := range results.NotCompared {
 				if entry.Status != status || entry.Reason != "no-prior-baseline" {
 					t.Fatalf("not compared entry = %+v", entry)
+				}
+			}
+		})
+	}
+}
+
+func TestCompareStandaloneBaselineValidityMatrix(t *testing.T) {
+	types := []struct {
+		name       string
+		setup      func(baseline, current string)
+		opts       CompareOptions
+		wantNew    int
+		wantNotCmp int
+		wantReason string
+	}{
+		{
+			name: "absent baseline",
+			setup: func(_, current string) {
+				writeTestPNG(t, filepath.Join(current, "alpha", "desktop", "ready.png"), 2, 2, white, nil)
+			},
+			opts:       CompareOptions{},
+			wantNotCmp: 1,
+			wantReason: "no-baseline-available",
+		},
+		{
+			name: "empty baseline",
+			setup: func(baseline, current string) {
+				if err := os.MkdirAll(baseline, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				writeTestPNG(t, filepath.Join(current, "alpha", "desktop", "ready.png"), 2, 2, white, nil)
+			},
+			opts:       CompareOptions{},
+			wantNotCmp: 1,
+			wantReason: "no-baseline-available",
+		},
+		{
+			name: "unrelated baseline",
+			setup: func(baseline, current string) {
+				writeTestPNG(t, filepath.Join(baseline, "other", "desktop", "ready.png"), 2, 2, white, nil)
+				writeTestPNG(t, filepath.Join(current, "alpha", "desktop", "ready.png"), 2, 2, white, nil)
+			},
+			opts:       CompareOptions{},
+			wantNotCmp: 1,
+			wantReason: "no-compatible-baseline",
+		},
+		{
+			name: "partially available baseline preserves genuine new",
+			setup: func(baseline, current string) {
+				writeTestPNG(t, filepath.Join(baseline, "alpha", "desktop", "ready.png"), 2, 2, white, nil)
+				writeTestPNG(t, filepath.Join(current, "alpha", "desktop", "ready.png"), 2, 2, white, nil)
+				writeTestPNG(t, filepath.Join(current, "alpha", "desktop", "new.png"), 2, 2, white, nil)
+				writeTestPNG(t, filepath.Join(current, "beta", "desktop", "ready.png"), 2, 2, white, nil)
+			},
+			opts:       CompareOptions{},
+			wantNew:    1,
+			wantNotCmp: 1,
+			wantReason: "no-compatible-baseline",
+		},
+		{
+			name: "valid compatible baseline detects genuine new",
+			setup: func(baseline, current string) {
+				writeTestPNG(t, filepath.Join(baseline, "alpha", "desktop", "ready.png"), 2, 2, white, nil)
+				writeTestPNG(t, filepath.Join(current, "alpha", "desktop", "ready.png"), 2, 2, white, nil)
+				writeTestPNG(t, filepath.Join(current, "alpha", "desktop", "new.png"), 2, 2, white, nil)
+			},
+			opts:    CompareOptions{},
+			wantNew: 1,
+		},
+		{
+			name: "explicit available selection without matching files fails closed",
+			setup: func(baseline, current string) {
+				writeTestPNG(t, filepath.Join(baseline, "other", "desktop", "ready.png"), 2, 2, white, nil)
+				writeTestPNG(t, filepath.Join(current, "alpha", "desktop", "ready.png"), 2, 2, white, nil)
+			},
+			opts: CompareOptions{
+				BaselineStatus: "available",
+				BaselineProjectStates: []BaselineProjectState{
+					{App: "alpha", Status: "available", Reason: "available"},
+				},
+			},
+			wantNotCmp: 1,
+			wantReason: "baseline-files-missing",
+		},
+	}
+	for _, testCase := range types {
+		t.Run(testCase.name, func(t *testing.T) {
+			work := t.TempDir()
+			baseline := filepath.Join(work, "baseline")
+			current := filepath.Join(work, "current")
+			output := filepath.Join(work, "out")
+			resultsFile := filepath.Join(output, "results.json")
+			testCase.setup(baseline, current)
+			opts := testCase.opts
+			opts.Current = current
+			opts.Baseline = baseline
+			opts.Output = output
+			opts.Results = resultsFile
+			opts.BaselineLabel = "standalone baseline"
+			if err := Compare(opts); err != nil {
+				t.Fatal(err)
+			}
+			var results Results
+			data, err := os.ReadFile(resultsFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(data, &results); err != nil {
+				t.Fatal(err)
+			}
+			if results.Summary.New != testCase.wantNew || results.Summary.NotCompared != testCase.wantNotCmp {
+				t.Fatalf("summary = %+v, want new=%d notCompared=%d", results.Summary, testCase.wantNew, testCase.wantNotCmp)
+			}
+			if testCase.wantNotCmp > 0 {
+				if len(results.NotCompared) != testCase.wantNotCmp || results.NotCompared[0].Reason != testCase.wantReason {
+					t.Fatalf("notCompared = %+v, want reason %s", results.NotCompared, testCase.wantReason)
+				}
+			}
+			if testCase.wantNew > 0 {
+				if len(results.NewScreenshots) != testCase.wantNew || results.NewScreenshots[0].App != "alpha" {
+					t.Fatalf("new = %+v", results.NewScreenshots)
 				}
 			}
 		})
