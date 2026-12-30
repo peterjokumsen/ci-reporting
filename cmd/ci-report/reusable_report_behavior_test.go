@@ -1518,6 +1518,9 @@ func TestReusablePublishToolingStepBehavior(t *testing.T) {
 		t.Fatalf("extracted CLI missing: %v", err)
 	}
 
+	if _, output, err := run(t, "v9.9.9-rc.1", nil); err != nil {
+		t.Fatalf("valid prerelease fixture rejected: %v\n%s", err, output)
+	}
 	t.Run("draft release rejected", func(t *testing.T) {
 		_, output, err := run(t, "v9.9.9", func(fixtureDir string) {
 			path := filepath.Join(fixtureDir, "release-view.json")
