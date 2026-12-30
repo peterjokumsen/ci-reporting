@@ -15,22 +15,74 @@ type fakeGit struct {
 	candidate GitCandidate
 	err       error
 	calls     int
+	onInspect func(call int, f *fakeGit)
 }
 
 func (f *fakeGit) Inspect(ctx context.Context, repoRoot string) (GitCandidate, error) {
 	f.calls++
+	if f.onInspect != nil {
+		f.onInspect(f.calls, f)
+	}
 	return f.candidate, f.err
 }
 
 type fakeCoverage struct {
-	evidence CoverageEvidence
-	err      error
-	calls    int
+	evidence    CoverageEvidence
+	err         error
+	calls       int
+	verifyCalls int
+	verifyErr   error
+	onVerify    func(call int, f *fakeCoverage)
 }
 
 func (f *fakeCoverage) Prepare(ctx context.Context, repoRoot string, config Config) (CoverageEvidence, error) {
 	f.calls++
 	return f.evidence, f.err
+}
+
+func (f *fakeCoverage) Verify(ctx context.Context, repoRoot string, evidence CoverageEvidence) error {
+	f.verifyCalls++
+	if f.onVerify != nil {
+		f.onVerify(f.verifyCalls, f)
+	}
+	return f.verifyErr
+}
+
+type fakeLocker struct {
+	err   error
+	calls int
+}
+
+func (f *fakeLocker) Lock(ctx context.Context, repoRoot, target string) (func() error, error) {
+	f.calls++
+	if f.err != nil {
+		return nil, f.err
+	}
+	return func() error { return nil }, nil
+}
+
+type fakeSnapshotter struct {
+	calls   int
+	removed int
+	root    string
+	err     error
+}
+
+func (f *fakeSnapshotter) Create(ctx context.Context, repoRoot, commitSHA string, reports []CoverageReport, config Config) (CandidateSnapshot, error) {
+	f.calls++
+	if f.err != nil {
+		return CandidateSnapshot{}, f.err
+	}
+	root := f.root
+	if root == "" {
+		root = repoRoot
+	}
+	return CandidateSnapshot{Root: root}, nil
+}
+
+func (f *fakeSnapshotter) Remove(ctx context.Context, repoRoot string, snapshot CandidateSnapshot) error {
+	f.removed++
+	return nil
 }
 
 type fakeTools struct {
@@ -52,11 +104,15 @@ type fakeScanner struct {
 	err     error
 	calls   int
 	last    ScanRequest
+	onRun   func(request ScanRequest)
 }
 
 func (f *fakeScanner) Run(ctx context.Context, request ScanRequest) (ScanOutcome, error) {
 	f.calls++
 	f.last = request
+	if f.onRun != nil {
+		f.onRun(request)
+	}
 	return f.outcome, f.err
 }
 
@@ -77,6 +133,7 @@ type fakeServer struct {
 	gateErr       error
 	issues        []RawIssue
 	issuesErr     error
+	onIssues      func()
 	calls         []string
 }
 
@@ -155,6 +212,9 @@ func (f *fakeServer) GetGate(ctx context.Context, organization, projectKey, anal
 
 func (f *fakeServer) SearchIssues(ctx context.Context, organization, projectKey, branch string) ([]RawIssue, error) {
 	f.record("issues")
+	if f.onIssues != nil {
+		f.onIssues()
+	}
 	return f.issues, f.issuesErr
 }
 
@@ -202,6 +262,8 @@ type scenario struct {
 	tools    *fakeTools
 	scanner  *fakeScanner
 	server   *fakeServer
+	locker   *fakeLocker
+	snapshot *fakeSnapshotter
 	runner   Runner
 	config   Config
 }
@@ -214,9 +276,12 @@ func newScenario(t *testing.T) *scenario {
 		coverage: &fakeCoverage{evidence: validCoverageEvidence()},
 		tools:    &fakeTools{},
 		scanner:  &fakeScanner{outcome: successScannerOutcome(config)},
+		locker:   &fakeLocker{},
+		snapshot: &fakeSnapshotter{},
 		server: &fakeServer{
-			org:     OrganizationCapability{Subscription: PlanTeam},
-			project: ProjectCapability{Key: config.ProjectKey, Organization: config.Organization, Qualifier: "TRK"},
+			org:      OrganizationCapability{Subscription: PlanTeam},
+			project:  ProjectCapability{Key: config.ProjectKey, Organization: config.Organization, Qualifier: "TRK"},
+			branches: []BranchSummary{{Name: "main", IsMain: true}},
 		},
 		config: config,
 	}
@@ -226,6 +291,8 @@ func newScenario(t *testing.T) *scenario {
 		Tools:     s.tools,
 		Scanner:   s.scanner,
 		Server:    s.server,
+		Locker:    s.locker,
+		Snapshot:  s.snapshot,
 		Now:       func() time.Time { return time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC) },
 		Sleep:     func(context.Context, time.Duration) error { return nil },
 		RemoveAll: func(string) error { return nil },
@@ -453,7 +520,7 @@ func TestRunnerPartialAndMissingCoverageFailClosed(t *testing.T) {
 		{name: "partial reports", evidence: CoverageEvidence{Reports: []CoverageReport{
 			{Language: LanguageGo, Format: FormatGoCoverprofile, Path: "coverage/go/coverage.out", Status: CoverageStatusAvailable, Bytes: 10, SHA256: strings.Repeat("a", 64)},
 			{Language: LanguageJavaScript, Format: FormatLCOV, Path: "coverage/web/coverage-web.info", Status: CoverageStatusMissing},
-		}}, err: errors.New("web report missing")},
+		}}, err: errors.New("angular report missing")},
 		{name: "missing all", evidence: CoverageEvidence{}, err: errors.New("both scripts failed")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -657,7 +724,7 @@ func TestRunnerSubmitExactTaskPollingAndPass(t *testing.T) {
 	if result.Status != StatusPassed || result.ExitCode != ExitSuccess {
 		t.Fatalf("submit pass result: %+v", result)
 	}
-	if result.Task == nil || result.Task.ID != "AY1234567890" || result.Task.AnalysisID != "analysis-1" || result.Task.Status != "SUCCESS" {
+	if result.Task == nil || result.Task.ID != "AY1234567890" || result.Task.AnalysisID != "analysis-1" || result.Task.Status != "SUCCESS" || result.Task.Revision != testCandidateSHA {
 		t.Fatalf("unexpected task evidence: %+v", result.Task)
 	}
 	if result.Gate.Status != GatePassed || result.Gate.RawStatus != "OK" || len(result.Gate.Conditions) != 1 {
@@ -977,4 +1044,211 @@ func TestRunnerSubmitHandlesAPIAndTaskEvidenceEdgeCases(t *testing.T) {
 			checkResult(t, result)
 		})
 	}
+}
+
+func TestRunnerRevalidatesCandidateAndCoverageAtSecurityCheckpoints(t *testing.T) {
+	t.Run("candidate changes after coverage preparation", func(t *testing.T) {
+		s := newScenario(t)
+		s.git.onInspect = func(call int, f *fakeGit) {
+			if call == 2 {
+				f.candidate.CommitSHA = "cccccccccccccccccccccccccccccccccccccccc"
+			}
+		}
+		result := s.runner.Run(context.Background(), s.request(false, ""))
+		if result.Status != StatusUnavailable || !hasDiagnostic(result, "candidate-changed", "error") {
+			t.Fatalf("preflight candidate change result: %+v", result)
+		}
+		checkResult(t, result)
+	})
+	t.Run("candidate changes during tool setup", func(t *testing.T) {
+		s := newScenario(t)
+		s.git.onInspect = func(call int, f *fakeGit) {
+			if call == 3 {
+				f.candidate.Clean = false
+			}
+		}
+		request := s.request(true, "secret-token")
+		request.Target = testTarget
+		result := s.runner.Run(context.Background(), request)
+		if result.Status != StatusUnavailable || !hasDiagnostic(result, "candidate-changed", "error") {
+			t.Fatalf("tool setup candidate change result: %+v", result)
+		}
+		if s.tools.calls != 1 || s.scanner.calls != 0 || result.Submission.UploadAttempted {
+			t.Fatalf("changed candidate must not upload: tools=%d scanner=%d upload=%v", s.tools.calls, s.scanner.calls, result.Submission.UploadAttempted)
+		}
+		checkResult(t, result)
+	})
+	t.Run("candidate changes during scan", func(t *testing.T) {
+		s := newScenario(t)
+		s.scanner.onRun = func(ScanRequest) {
+			s.git.candidate.Branch = "other-branch"
+		}
+		request := s.request(true, "secret-token")
+		request.Target = testTarget
+		result := s.runner.Run(context.Background(), request)
+		if result.Status != StatusUnavailable || !hasDiagnostic(result, "candidate-changed", "error") {
+			t.Fatalf("scan candidate change result: %+v", result)
+		}
+		if !result.Submission.UploadAttempted || s.server.taskCalls != 0 || s.snapshot.removed != 1 {
+			t.Fatalf("changed candidate after scan must fail closed and clean snapshot: upload=%v taskCalls=%d removed=%d", result.Submission.UploadAttempted, s.server.taskCalls, s.snapshot.removed)
+		}
+		checkResult(t, result)
+	})
+	t.Run("coverage changes after preparation", func(t *testing.T) {
+		s := newScenario(t)
+		s.coverage.verifyErr = errors.New("digest mismatch")
+		result := s.runner.Run(context.Background(), s.request(false, ""))
+		if result.Status != StatusUnavailable || !hasDiagnostic(result, "coverage-changed", "error") {
+			t.Fatalf("preflight coverage change result: %+v", result)
+		}
+		checkResult(t, result)
+	})
+	t.Run("coverage replaced during scan", func(t *testing.T) {
+		s := newScenario(t)
+		s.scanner.onRun = func(ScanRequest) {
+			s.coverage.verifyErr = errors.New("coverage replaced")
+		}
+		request := s.request(true, "secret-token")
+		request.Target = testTarget
+		result := s.runner.Run(context.Background(), request)
+		if result.Status != StatusUnavailable || !hasDiagnostic(result, "coverage-changed", "error") {
+			t.Fatalf("scan coverage change result: %+v", result)
+		}
+		if s.server.taskCalls != 0 {
+			t.Fatal("changed coverage must not proceed to task attribution")
+		}
+		checkResult(t, result)
+	})
+	t.Run("snapshot failure blocks upload", func(t *testing.T) {
+		s := newScenario(t)
+		s.snapshot.err = errors.New("worktree failed")
+		request := s.request(true, "secret-token")
+		request.Target = testTarget
+		result := s.runner.Run(context.Background(), request)
+		if result.Status != StatusUnavailable || !hasDiagnostic(result, "snapshot-unavailable", "error") {
+			t.Fatalf("snapshot failure result: %+v", result)
+		}
+		if result.Submission.UploadAttempted || s.scanner.calls != 0 {
+			t.Fatal("snapshot failure must not attempt upload")
+		}
+		checkResult(t, result)
+	})
+	t.Run("scanner uses isolated snapshot and cleans up", func(t *testing.T) {
+		s := newScenario(t)
+		snapshotRoot := t.TempDir()
+		s.snapshot.root = snapshotRoot
+		request := s.request(true, "secret-token")
+		request.Target = testTarget
+		result := s.runner.Run(context.Background(), request)
+		if result.Status != StatusPassed {
+			t.Fatalf("submit with snapshot failed: %+v", result)
+		}
+		if s.scanner.last.RepoRoot != snapshotRoot {
+			t.Fatalf("scanner RepoRoot = %q, want snapshot %q", s.scanner.last.RepoRoot, snapshotRoot)
+		}
+		if !strings.Contains(strings.Join(s.scanner.last.Args, "\n"), "-Dsonar.projectBaseDir="+snapshotRoot) {
+			t.Fatalf("scanner args did not use snapshot root: %v", s.scanner.last.Args)
+		}
+		if s.snapshot.calls != 1 || s.snapshot.removed != 1 {
+			t.Fatalf("snapshot lifecycle calls=%d removed=%d", s.snapshot.calls, s.snapshot.removed)
+		}
+		checkResult(t, result)
+	})
+}
+
+func TestRunnerIsolatedTargetLockAndBranchListValidation(t *testing.T) {
+	t.Run("concurrent submission lock blocks upload", func(t *testing.T) {
+		s := newScenario(t)
+		s.locker.err = ErrTargetLocked
+		request := s.request(true, "secret-token")
+		request.Target = testTarget
+		result := s.runner.Run(context.Background(), request)
+		if result.Status != StatusBlocked || !hasDiagnostic(result, "target-in-use", "error") {
+			t.Fatalf("target lock conflict result: %+v", result)
+		}
+		if s.tools.calls != 0 || s.scanner.calls != 0 || result.Submission.UploadAttempted {
+			t.Fatal("target lock conflict must not upload")
+		}
+		checkResult(t, result)
+	})
+	for _, tc := range []struct {
+		name     string
+		branches []BranchSummary
+	}{
+		{name: "missing branch list", branches: nil},
+		{name: "empty branch list", branches: []BranchSummary{}},
+		{name: "duplicate branches", branches: []BranchSummary{{Name: "main", IsMain: true}, {Name: "main", IsMain: false}}},
+		{name: "no main branch", branches: []BranchSummary{{Name: "feature", IsMain: false}}},
+		{name: "blank branch name", branches: []BranchSummary{{Name: " ", IsMain: true}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newScenario(t)
+			s.server.branches = tc.branches
+			request := s.request(true, "secret-token")
+			request.Target = testTarget
+			result := s.runner.Run(context.Background(), request)
+			if result.Status != StatusUnavailable || !hasDiagnostic(result, "branch-list-invalid", "error") {
+				t.Fatalf("malformed branch list result: %+v", result)
+			}
+			if s.scanner.calls != 0 || result.Submission.UploadAttempted {
+				t.Fatal("malformed branch list must not upload")
+			}
+			checkResult(t, result)
+		})
+	}
+}
+
+func TestRunnerPostFindingsAttributionRacesFailClosed(t *testing.T) {
+	t.Run("analysis replaced during paginated retrieval", func(t *testing.T) {
+		s := newScenario(t)
+		s.server.analyses = [][]AnalysisSummary{
+			{{Key: "analysis-1", Revision: testCandidateSHA}},
+			{{Key: "analysis-1", Revision: testCandidateSHA}},
+			{{Key: "analysis-2", Revision: testCandidateSHA}},
+		}
+		s.server.issues = []RawIssue{{Key: "issue-1", Rule: "go:S1", Type: "CODE_SMELL", Severity: "MAJOR", Component: s.config.ProjectKey + ":a.go", Project: s.config.ProjectKey, Message: "m"}}
+		request := s.request(true, "secret-token")
+		request.Target = testTarget
+		result := s.runner.Run(context.Background(), request)
+		if result.Status != StatusUnavailable || !hasDiagnostic(result, "analysis-attribution", "error") {
+			t.Fatalf("post-findings analysis race result: %+v", result)
+		}
+		if result.FindingsStatus != FindingsUnavailable || result.FindingsTotal != 0 || len(result.Findings) != 0 {
+			t.Fatalf("racing findings must not be published: %+v", result)
+		}
+		checkResult(t, result)
+	})
+	t.Run("candidate changes during findings retrieval", func(t *testing.T) {
+		s := newScenario(t)
+		s.server.onIssues = func() {
+			s.git.candidate.CommitSHA = "cccccccccccccccccccccccccccccccccccccccc"
+		}
+		s.server.issues = []RawIssue{{Key: "issue-1", Rule: "go:S1", Type: "CODE_SMELL", Severity: "MAJOR", Component: s.config.ProjectKey + ":a.go", Project: s.config.ProjectKey, Message: "m"}}
+		request := s.request(true, "secret-token")
+		request.Target = testTarget
+		result := s.runner.Run(context.Background(), request)
+		if result.Status != StatusUnavailable || !hasDiagnostic(result, "candidate-changed", "error") {
+			t.Fatalf("findings candidate race result: %+v", result)
+		}
+		if result.FindingsStatus != FindingsUnavailable || len(result.Findings) != 0 {
+			t.Fatalf("racing findings must not be published: %+v", result)
+		}
+		checkResult(t, result)
+	})
+	t.Run("coverage changes during findings retrieval", func(t *testing.T) {
+		s := newScenario(t)
+		s.server.onIssues = func() {
+			s.coverage.verifyErr = errors.New("coverage replaced")
+		}
+		request := s.request(true, "secret-token")
+		request.Target = testTarget
+		result := s.runner.Run(context.Background(), request)
+		if result.Status != StatusUnavailable || !hasDiagnostic(result, "coverage-changed", "error") {
+			t.Fatalf("findings coverage race result: %+v", result)
+		}
+		if result.FindingsStatus != FindingsUnavailable {
+			t.Fatalf("coverage race findings status: %+v", result)
+		}
+		checkResult(t, result)
+	})
 }
