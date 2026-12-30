@@ -242,3 +242,42 @@ func TestREADMEWorkflowBadges(t *testing.T) {
 		requireText(t, "README.md", readme, base+"/badge.svg?branch=main", "]("+base+")")
 	}
 }
+
+func TestTroubleshootingDocumentsStatesDiagnosticsAndReplay(t *testing.T) {
+	root := repoRoot(t)
+	troubleshooting := readContractFile(t, root, "docs/troubleshooting.md")
+	requireText(t, "docs/troubleshooting.md", troubleshooting,
+		"Source CI conclusion",
+		"Report generation state",
+		"Evidence completeness",
+		"`report_state`",
+		"`evidence_completeness`",
+		"`assembly_state`",
+		"`report_artifact_status`",
+		"`site_artifact_status`",
+		"`dashboard.reportingStatus`",
+		"no-affected",
+		"Rerun attempt N",
+		"Missing or expired optional artifact",
+		"Malformed optional evidence",
+		"Fail closed",
+		"Bounded retries",
+		"Non-retryable",
+		"Exact-attempt replay",
+		"run_id",
+		"run_attempt",
+		"never changes, masks",
+	)
+	workflows := readContractFile(t, root, "docs/workflows.md")
+	requireText(t, "docs/workflows.md", workflows,
+		"`evidence_completeness`",
+		"Evidence completeness",
+	)
+	summary := readContractFile(t, root, ".github/workflows/reusable-report.yml")
+	requireText(t, "reusable-report.yml", summary,
+		"evidence_completeness",
+		"Attention diagnostics:",
+		"Replay exact evidence without rerunning source CI",
+		"docs/troubleshooting.md",
+	)
+}

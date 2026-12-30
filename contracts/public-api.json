@@ -541,7 +541,7 @@
           "value": "${{ jobs.report.outputs.ci_report_version }}"
         },
         "report_state": {
-          "description": "Report generation state (built when the workflow succeeded).",
+          "description": "Report generation state (built, failed, or not-run); independent of evidence completeness, site assembly and artifact availability.",
           "value": "${{ jobs.report.outputs.report_state }}"
         },
         "dashboard_status": {
@@ -587,6 +587,22 @@
         "site_artifact_url": {
           "description": "Uploaded site artifact URL.",
           "value": "${{ jobs.report.outputs.site_artifact_url }}"
+        },
+        "evidence_completeness": {
+          "description": "Evidence completeness from the generated dashboard (complete, partial, incomplete, or unknown when no report was built).",
+          "value": "${{ jobs.report.outputs.evidence_completeness }}"
+        },
+        "assembly_state": {
+          "description": "Site assembly state (assembled, failed, or not-run).",
+          "value": "${{ jobs.report.outputs.assembly_state }}"
+        },
+        "report_artifact_status": {
+          "description": "Report artifact availability (available, failed, or not-attempted).",
+          "value": "${{ jobs.report.outputs.report_artifact_status }}"
+        },
+        "site_artifact_status": {
+          "description": "Site artifact availability (available, failed, or not-attempted).",
+          "value": "${{ jobs.report.outputs.site_artifact_status }}"
         }
       },
       "jobs": {

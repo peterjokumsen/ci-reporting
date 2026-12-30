@@ -31,7 +31,8 @@ job with the permissions/hosting they choose; see
 File: `.github/workflows/reusable-report.yml`
 
 End-to-end workflow that generates a dashboard and report site from an existing
-source workflow run. It needs no consumer checkout, scripts, custom evidence or
+source workflow run. See [troubleshooting.md](troubleshooting.md) for state
+semantics, diagnostic codes, bounded retries and exact-attempt replay. It needs no consumer checkout, scripts, custom evidence or
 tool installation in basic mode. Minimal caller:
 
 ```yaml
@@ -83,7 +84,11 @@ floating fallbacks fail closed.
 | `head_sha`, `head_ref`, `event`, `conclusion`, `pr_number`, `kind` | Source provenance and derived `pr`/`nightly` kind. |
 | `tooling_source` | `release` for checksum-verified release assets or `pre-release-candidate` for pre-release validation. |
 | `ci_report_version` | Verified exact release tag in release mode; empty in candidate mode. |
-| `report_state` | Report generation state (`built` when complete). |
+| `report_state` | Report generation state (`built` when complete; `failed` when report build failed; `not-run` when skipped before build). Independent of evidence completeness, site assembly (`assembly_state`) and artifact availability (`report_artifact_status`, `site_artifact_status`). |
+| `evidence_completeness` | Evidence completeness from the generated dashboard (`complete`, `partial`, `incomplete`, or `unknown` when no report was built). Kept separate from source CI conclusion and report generation. |
+| `assembly_state` | Site assembly state (`assembled`, `failed`, or `not-run`). |
+| `report_artifact_status` | Report artifact availability (`available`, `failed`, or `not-attempted`). |
+| `site_artifact_status` | Site artifact availability (`available`, `failed`, or `not-attempted`). Artifact IDs/URLs remain empty when upload fails or is skipped. |
 | `dashboard_status`, `gate_status`, `visual_status`, `baseline_status` | Dashboard, gate, visual and baseline reporting states. |
 | `retention_status` | Visual retention status for nightly assembly (`applied`, `none`, `unavailable`, or `not-applicable`). |
 | `report_artifact_name`, `report_artifact_id`, `report_artifact_url` | Uploaded report directory artifact details. |

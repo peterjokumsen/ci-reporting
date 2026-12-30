@@ -15,7 +15,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/peterjokumsen/ci-reporting/internal/artifact"
 	"github.com/peterjokumsen/ci-reporting/internal/ghapi"
@@ -1023,4 +1025,149 @@ func TestCollectFetchesOptionalSonarEvidence(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestCollectSonarRetriesOnlyTransientErrors(t *testing.T) {
+	retrySleep := func(context.Context, time.Duration) error { return nil }
+	config := &Config{Sonar: &SonarConfig{Provider: ProviderSonarCloud, Job: "quality", ProjectKey: "acme_widgets"}}
+
+	t.Run("transient failure retries then succeeds", func(t *testing.T) {
+		var mu sync.Mutex
+		attempts := map[string]int{}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			attempts[r.URL.Path]++
+			attempt := attempts[r.URL.Path]
+			mu.Unlock()
+			if r.URL.Path == "/api/qualitygates/project_status" && attempt == 1 {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			switch r.URL.Path {
+			case "/api/qualitygates/project_status":
+				io.WriteString(w, `{"projectStatus":{"status":"OK"}}`)
+			case "/api/project_analyses/search":
+				io.WriteString(w, `{"analyses":[]}`)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer server.Close()
+		fake := newFakeCollectGitHub(t)
+		delete(fake.run, "pull_requests")
+		fake.run["event"] = "push"
+		fake.run["head_branch"] = "main"
+		output := filepath.Join(t.TempDir(), "evidence")
+		var stdout strings.Builder
+		if _, err := Collect(context.Background(), CollectOptions{
+			Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
+			OutputDir: output, Config: config, Runner: fake.handle,
+			HTTPClient: server.Client(), SonarBaseURL: server.URL, Out: &stdout,
+			retrySleep: retrySleep,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if attempts["/api/qualitygates/project_status"] != 2 || attempts["/api/project_analyses/search"] != 1 {
+			t.Fatalf("attempts = %v", attempts)
+		}
+		if strings.Contains(stdout.String(), "warning:") {
+			t.Fatalf("successful retry should not warn: %s", stdout.String())
+		}
+		if _, err := os.Stat(filepath.Join(output, "sonar-gate.json")); err != nil {
+			t.Fatalf("sonar gate evidence missing: %v", err)
+		}
+	})
+
+	t.Run("auth failure is explicit and not retried", func(t *testing.T) {
+		attempts := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			attempts++
+			http.Error(w, "bad credentials", http.StatusUnauthorized)
+		}))
+		defer server.Close()
+		fake := newFakeCollectGitHub(t)
+		delete(fake.run, "pull_requests")
+		fake.run["event"] = "push"
+		fake.run["head_branch"] = "main"
+		output := filepath.Join(t.TempDir(), "evidence")
+		var stdout strings.Builder
+		if _, err := Collect(context.Background(), CollectOptions{
+			Repository: "acme/widgets", RunID: 900, RunAttempt: 2,
+			OutputDir: output, Config: config, Runner: fake.handle,
+			HTTPClient: server.Client(), SonarBaseURL: server.URL, Out: &stdout,
+			retrySleep: retrySleep,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if attempts != 2 {
+			t.Fatalf("auth failure should be requested once per endpoint (2 endpoints), got %d", attempts)
+		}
+		if !strings.Contains(stdout.String(), "non-retryable authentication") {
+			t.Fatalf("expected explicit non-retryable auth diagnostic, got %s", stdout.String())
+		}
+		if _, err := os.Stat(filepath.Join(output, "sonar-gate.json")); !os.IsNotExist(err) {
+			t.Fatal("auth failure must not fabricate sonar evidence")
+		}
+	})
+}
+
+type recoveryRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn recoveryRoundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return fn(request)
+}
+
+type recoveryErrorReadCloser struct{}
+
+func (recoveryErrorReadCloser) Read([]byte) (int, error) { return 0, errors.New("read failed") }
+func (recoveryErrorReadCloser) Close() error             { return nil }
+
+func TestFetchSonarErrorBranchesAndDefaultBase(t *testing.T) {
+	config := &Config{Sonar: &SonarConfig{Provider: ProviderSonarCloud, Job: "quality", ProjectKey: "acme_widgets"}}
+	validClient := &http.Client{Transport: recoveryRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(`{"ok":true}`)),
+			Request:    request,
+		}, nil
+	})}
+	outputDir := t.TempDir()
+	if err := fetchSonarEvidence(context.Background(), CollectOptions{
+		Config: config, HTTPClient: validClient,
+	}, outputDir, Context{Ref: "main"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"sonar-gate.json", "sonar-analyses.json"} {
+		if _, err := os.Stat(filepath.Join(outputDir, name)); err != nil {
+			t.Fatalf("default-base sonar evidence missing %s: %v", name, err)
+		}
+	}
+
+	outputFile := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(outputFile, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := fetchSonarEvidence(context.Background(), CollectOptions{
+		Config: config, HTTPClient: validClient,
+	}, outputFile, Context{Ref: "main"}); err == nil {
+		t.Fatal("write failure should be returned")
+	}
+
+	if _, ok := fetchSonarDocument(context.Background(), CollectOptions{
+		Config: config, HTTPClient: validClient,
+	}, "http://[::1"); ok {
+		t.Fatal("invalid request URL must not produce evidence")
+	}
+	readErrorClient := &http.Client{Transport: recoveryRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       recoveryErrorReadCloser{},
+			Request:    request,
+		}, nil
+	})}
+	if _, ok := fetchSonarDocument(context.Background(), CollectOptions{
+		Config: config, HTTPClient: readErrorClient,
+	}, "http://example.test/sonar"); ok {
+		t.Fatal("response read failure must not produce evidence")
+	}
 }

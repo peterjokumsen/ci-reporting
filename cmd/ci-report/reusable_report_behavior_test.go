@@ -1124,6 +1124,15 @@ func TestReusableReportWorkflowContracts(t *testing.T) {
 		"steps.upload-report.outputs['artifact-url']",
 		"steps.upload-site.outputs['artifact-id']",
 		"steps.upload-site.outputs['artifact-url']",
+		"Record workflow outcome",
+		"Report generation state (built, failed, or not-run); independent of evidence completeness, site assembly and artifact availability.",
+		"if: ${{ always() && steps.build.outcome == 'success' }}",
+		"if: ${{ always() && steps.assemble.outcome == 'success' }}",
+		"steps.outcome.outputs.report_state",
+		"steps.outcome.outputs.evidence_completeness",
+		"steps.outcome.outputs.assembly_state",
+		"steps.outcome.outputs.report_artifact_status",
+		"steps.outcome.outputs.site_artifact_status",
 		"retention-days: ${{ inputs.artifact_retention_days }}",
 		"GITHUB_STEP_SUMMARY",
 		"read-only repository/actions/checks access",
@@ -1179,12 +1188,220 @@ func TestReusableReportWorkflowContracts(t *testing.T) {
 	}
 	for _, output := range []string{
 		"run_id", "run_attempt", "head_sha", "head_ref", "event", "conclusion", "pr_number", "kind",
-		"tooling_source", "ci_report_version", "report_state", "dashboard_status", "gate_status",
+		"tooling_source", "ci_report_version", "report_state", "evidence_completeness", "assembly_state",
+		"report_artifact_status", "site_artifact_status", "dashboard_status", "gate_status",
 		"visual_status", "baseline_status", "retention_status", "report_artifact_name", "report_artifact_id",
 		"report_artifact_url", "site_artifact_name", "site_artifact_id", "site_artifact_url",
 	} {
 		if !strings.Contains(docs, "`"+output+"`") {
 			t.Errorf("docs/workflows.md is missing reusable-report output %s", output)
 		}
+	}
+}
+
+func TestReusableReportOutcomeStepMapsExecutionStates(t *testing.T) {
+	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
+	script := extractWorkflowStepScript(t, workflow, "Record workflow outcome")
+	run := func(t *testing.T, env map[string]string) map[string]string {
+		t.Helper()
+		outputs, output, err := runWorkflowStep(t, script, t.TempDir(), env)
+		if err != nil {
+			t.Fatalf("outcome step failed: %v\n%s", err, output)
+		}
+		return outputs
+	}
+	success := run(t, map[string]string{
+		"BUILD_OUTCOME": "success", "BUILD_REPORT_STATE": "built",
+		"BUILD_EVIDENCE_COMPLETENESS": "complete", "ASSEMBLE_OUTCOME": "success",
+		"REPORT_UPLOAD_OUTCOME": "success", "SITE_UPLOAD_OUTCOME": "success",
+	})
+	if success["report_state"] != "built" || success["evidence_completeness"] != "complete" ||
+		success["assembly_state"] != "assembled" || success["report_artifact_status"] != "available" ||
+		success["site_artifact_status"] != "available" {
+		t.Fatalf("success outputs = %v", success)
+	}
+	buildFailed := run(t, map[string]string{
+		"BUILD_OUTCOME": "failure", "ASSEMBLE_OUTCOME": "skipped",
+		"REPORT_UPLOAD_OUTCOME": "skipped", "SITE_UPLOAD_OUTCOME": "skipped",
+	})
+	if buildFailed["report_state"] != "failed" || buildFailed["evidence_completeness"] != "unknown" ||
+		buildFailed["assembly_state"] != "not-run" || buildFailed["report_artifact_status"] != "not-attempted" ||
+		buildFailed["site_artifact_status"] != "not-attempted" {
+		t.Fatalf("build failure outputs = %v", buildFailed)
+	}
+	preBuildFailure := run(t, map[string]string{
+		"BUILD_OUTCOME": "skipped", "ASSEMBLE_OUTCOME": "skipped",
+		"REPORT_UPLOAD_OUTCOME": "skipped", "SITE_UPLOAD_OUTCOME": "skipped",
+	})
+	if preBuildFailure["report_state"] != "not-run" || preBuildFailure["evidence_completeness"] != "unknown" ||
+		preBuildFailure["assembly_state"] != "not-run" || preBuildFailure["report_artifact_status"] != "not-attempted" {
+		t.Fatalf("pre-build failure outputs = %v", preBuildFailure)
+	}
+	assemblyFailed := run(t, map[string]string{
+		"BUILD_OUTCOME": "success", "BUILD_REPORT_STATE": "built",
+		"BUILD_EVIDENCE_COMPLETENESS": "partial", "ASSEMBLE_OUTCOME": "failure",
+		"REPORT_UPLOAD_OUTCOME": "success", "SITE_UPLOAD_OUTCOME": "skipped",
+	})
+	if assemblyFailed["report_state"] != "built" || assemblyFailed["evidence_completeness"] != "partial" ||
+		assemblyFailed["assembly_state"] != "failed" || assemblyFailed["report_artifact_status"] != "available" ||
+		assemblyFailed["site_artifact_status"] != "not-attempted" {
+		t.Fatalf("assembly failure outputs = %v", assemblyFailed)
+	}
+	uploadFailed := run(t, map[string]string{
+		"BUILD_OUTCOME": "success", "BUILD_REPORT_STATE": "built",
+		"BUILD_EVIDENCE_COMPLETENESS": "complete", "ASSEMBLE_OUTCOME": "success",
+		"REPORT_UPLOAD_OUTCOME": "failure", "SITE_UPLOAD_OUTCOME": "failure",
+	})
+	if uploadFailed["assembly_state"] != "assembled" || uploadFailed["report_artifact_status"] != "failed" ||
+		uploadFailed["site_artifact_status"] != "failed" {
+		t.Fatalf("upload failure outputs = %v", uploadFailed)
+	}
+	cancelled := run(t, map[string]string{
+		"BUILD_OUTCOME": "cancelled", "ASSEMBLE_OUTCOME": "cancelled",
+		"REPORT_UPLOAD_OUTCOME": "cancelled", "SITE_UPLOAD_OUTCOME": "skipped",
+	})
+	if cancelled["report_state"] != "not-run" || cancelled["assembly_state"] != "not-run" ||
+		cancelled["report_artifact_status"] != "not-attempted" {
+		t.Fatalf("cancelled outputs = %v", cancelled)
+	}
+}
+
+func TestReusableReportSummaryIncludesStatesDiagnosticsAndReplayGuidance(t *testing.T) {
+	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
+	script := extractWorkflowStepScript(t, workflow, "Append report summary")
+	run := func(t *testing.T, withReport bool, overrides map[string]string) string {
+		t.Helper()
+		dir := t.TempDir()
+		summaryPath := filepath.Join(dir, "summary.md")
+		env := map[string]string{
+			"RUN_ID":                 "500",
+			"RUN_ATTEMPT":            "2",
+			"RUN_URL":                "https://github.com/acme/widgets/actions/runs/500",
+			"EVENT":                  "push",
+			"CONCLUSION":             "failure",
+			"HEAD_SHA":               strings.Repeat("a", 40),
+			"HEAD_REF":               "main",
+			"KIND":                   "nightly",
+			"TOOLING_SOURCE":         "release",
+			"VERSION":                "v0.5.0",
+			"REPORT_STATE":           "built",
+			"EVIDENCE_COMPLETENESS":  "partial",
+			"ASSEMBLY_STATE":         "assembled",
+			"REPORT_ARTIFACT_STATUS": "available",
+			"SITE_ARTIFACT_STATUS":   "available",
+			"DASHBOARD_STATUS":       "failure",
+			"GATE_STATUS":            "failure",
+			"VISUAL_STATUS":          "not-run",
+			"BASELINE_STATUS":        "not-applicable",
+			"RETENTION_STATUS":       "not-applicable",
+			"SNAPSHOT_STATUS":        "disabled",
+			"SNAPSHOT_REASON":        "discovery-disabled",
+			"REPORT_ARTIFACT_NAME":   "ci-report-report",
+			"REPORT_ARTIFACT_URL":    "https://github.com/acme/widgets/actions/artifacts/1",
+			"SITE_ARTIFACT_NAME":     "ci-report-site",
+			"SITE_ARTIFACT_URL":      "https://github.com/acme/widgets/actions/artifacts/2",
+			"GITHUB_STEP_SUMMARY":    summaryPath,
+		}
+		for key, value := range overrides {
+			env[key] = value
+		}
+		if withReport {
+			reportDir := filepath.Join(dir, "dist", "report")
+			if err := os.MkdirAll(reportDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeJSONFixture(t, filepath.Join(reportDir, "dashboard.json"), map[string]any{
+				"reportingStatus": "partial",
+				"diagnostics": []any{
+					map[string]any{"severity": "warning", "code": "missing-web-coverage", "message": "Web coverage artifact expired; use exact-attempt replay."},
+					map[string]any{"severity": "info", "code": "info-only", "message": "not printed"},
+				},
+			})
+		}
+		if _, output, err := runWorkflowStep(t, script, dir, env); err != nil {
+			t.Fatalf("summary step failed: %v\n%s", err, output)
+		}
+		data, err := os.ReadFile(summaryPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+
+	success := run(t, true, nil)
+	for _, want := range []string{
+		"Report generation: `built`; evidence completeness `partial`",
+		"Site assembly: `assembled`",
+		"Report artifact: `ci-report-report` — `available` — [download](https://github.com/acme/widgets/actions/artifacts/1)",
+		"Site artifact: `ci-report-site` — `available` — [download](https://github.com/acme/widgets/actions/artifacts/2)",
+		"Attention diagnostics:",
+		"missing-web-coverage",
+		"Web coverage artifact expired; use exact-attempt replay.",
+		"Replay exact evidence without rerunning source CI",
+		"run_id=500",
+		"run_attempt=2",
+		"docs/troubleshooting.md",
+	} {
+		if !strings.Contains(success, want) {
+			t.Errorf("success summary missing %q:\n%s", want, success)
+		}
+	}
+	if strings.Contains(success, "info-only") {
+		t.Errorf("info diagnostics should not appear in attention list:\n%s", success)
+	}
+	if strings.Contains(success, "Report generation did not complete") || strings.Contains(success, "downstream execution was incomplete") {
+		t.Errorf("successful summary must not claim failure:\n%s", success)
+	}
+
+	assemblyFailed := run(t, true, map[string]string{
+		"ASSEMBLY_STATE": "failed", "SITE_ARTIFACT_STATUS": "not-attempted", "SITE_ARTIFACT_URL": "",
+	})
+	for _, want := range []string{
+		"Site assembly: `failed`",
+		"Report artifact: `ci-report-report` — `available`",
+		"Site artifact: `ci-report-site` — `not-attempted`",
+		"Report generation succeeded but downstream execution was incomplete",
+	} {
+		if !strings.Contains(assemblyFailed, want) {
+			t.Errorf("assembly-failed summary missing %q:\n%s", want, assemblyFailed)
+		}
+	}
+	if strings.Contains(assemblyFailed, "Report generation did not complete") {
+		t.Errorf("assembly failure must not be reported as report generation failure:\n%s", assemblyFailed)
+	}
+
+	uploadFailed := run(t, true, map[string]string{
+		"REPORT_ARTIFACT_STATUS": "failed", "REPORT_ARTIFACT_URL": "",
+		"SITE_ARTIFACT_STATUS": "failed", "SITE_ARTIFACT_URL": "",
+	})
+	for _, want := range []string{
+		"Report artifact: `ci-report-report` — `failed`",
+		"Site artifact: `ci-report-site` — `failed`",
+		"downstream execution was incomplete",
+	} {
+		if !strings.Contains(uploadFailed, want) {
+			t.Errorf("upload-failed summary missing %q:\n%s", want, uploadFailed)
+		}
+	}
+
+	buildFailed := run(t, false, map[string]string{
+		"REPORT_STATE": "failed", "EVIDENCE_COMPLETENESS": "unknown",
+		"ASSEMBLY_STATE": "not-run", "REPORT_ARTIFACT_STATUS": "not-attempted",
+		"SITE_ARTIFACT_STATUS": "not-attempted", "REPORT_ARTIFACT_URL": "", "SITE_ARTIFACT_URL": "",
+	})
+	if !strings.Contains(buildFailed, "Report generation did not complete (`failed`)") ||
+		!strings.Contains(buildFailed, "Report artifact: `ci-report-report` — `not-attempted`") ||
+		!strings.Contains(buildFailed, "replay the exact source run/attempt") {
+		t.Fatalf("build-failed summary missing actionable guidance:\n%s", buildFailed)
+	}
+
+	skipped := run(t, false, map[string]string{
+		"REPORT_STATE": "not-run", "EVIDENCE_COMPLETENESS": "unknown",
+		"ASSEMBLY_STATE": "not-run", "REPORT_ARTIFACT_STATUS": "not-attempted",
+		"SITE_ARTIFACT_STATUS": "not-attempted", "REPORT_ARTIFACT_URL": "", "SITE_ARTIFACT_URL": "",
+	})
+	if !strings.Contains(skipped, "Report generation did not complete (`not-run`)") ||
+		!strings.Contains(skipped, "Site assembly: `not-run`") {
+		t.Fatalf("skipped-execution summary incorrect:\n%s", skipped)
 	}
 }

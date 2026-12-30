@@ -48,7 +48,8 @@ or Rulesets):
 - Update docs when behavior contracts change: `README.md`,
   `docs/quickstart.md`, `docs/architecture.md`, `docs/cli.md`,
   `docs/workflows.md`, `docs/release.md`, `docs/migration.md`,
-  `docs/dogfooding.md`, `docs/ux-evidence/README.md`, `web/README.md`,
+  `docs/contracts.md`, `docs/troubleshooting.md`, `docs/dogfooding.md`,
+  `docs/ux-evidence/README.md`, `web/README.md`,
   `examples/consumer-repo/README.md`.
 - Keep examples synchronized with actual workflows and CLI/schema behavior.
 

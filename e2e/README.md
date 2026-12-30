@@ -34,3 +34,8 @@ Playwright end-to-end validation for the real publication pipeline:
    `not-compared` evidence (never new), retained not-compared evidence stays
    current-only with explicit reasons, aggregate/dashboard counts include
    not-compared totals, and viewer mode controls stay truthful.
+9. Render a truthful partial dashboard from a failed multi-attempt run with
+   malformed test/coverage evidence: verify source failure is preserved,
+   reporting completeness is partial, diagnostics are visible, unavailable
+   counts are not fabricated as zero, and no screenshot manifest is presented as
+   fabricated evidence.
