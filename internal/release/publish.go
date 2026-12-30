@@ -113,7 +113,7 @@ func publishExisting(ctx context.Context, client *Client, opts PublishOptions, l
 		return fmt.Errorf("release ID %d state changed since plan: expected published release, found draft", opts.ReleaseID)
 	}
 	if plan.Mode == ModeVerifyPublished {
-		return verifyPublishedRelease(ctx, client, release, opts)
+		return verifyPublishedRelease(ctx, client, release, opts, local)
 	}
 	return publishDraft(ctx, client, release, opts, local)
 }
@@ -160,7 +160,7 @@ func resumeExistingRelease(ctx context.Context, client *Client, release *Release
 	}
 	if plan.Mode == ModeVerifyPublished {
 		logf(opts.Out, "Found existing published release ID %d for %s; verifying without modifying it", release.ID, opts.Tag)
-		return verifyPublishedRelease(ctx, client, release, opts)
+		return verifyPublishedRelease(ctx, client, release, opts, local)
 	}
 	logf(opts.Out, "Found existing draft release ID %d for %s; resuming publication", release.ID, opts.Tag)
 	return publishDraft(ctx, client, release, opts, local)
@@ -188,7 +188,7 @@ func recoverFailedCreate(ctx context.Context, client *Client, opts PublishOption
 		return fmt.Errorf("failed to create pre-release %s (%v); existing release is inconsistent: %w", opts.Tag, createErr, validateErr)
 	}
 	if plan.Mode == ModeVerifyPublished {
-		return verifyPublishedRelease(ctx, client, discovered, opts)
+		return verifyPublishedRelease(ctx, client, discovered, opts, local)
 	}
 	return publishDraft(ctx, client, discovered, opts, local)
 }
@@ -221,7 +221,7 @@ func publishDraft(ctx context.Context, client *Client, release *Release, opts Pu
 			if getErr != nil {
 				return fmt.Errorf("release ID %d was published concurrently but cannot be read: %w", release.ID, getErr)
 			}
-			return verifyPublishedRelease(ctx, client, fresh, opts)
+			return verifyPublishedRelease(ctx, client, fresh, opts, local)
 		}
 		return err
 	}
@@ -232,7 +232,7 @@ func publishDraft(ctx context.Context, client *Client, release *Release, opts Pu
 	}
 	if !fresh.Draft {
 		logf(opts.Out, "Release ID %d was published concurrently; verifying published assets", release.ID)
-		return verifyPublishedRelease(ctx, client, fresh, opts)
+		return verifyPublishedRelease(ctx, client, fresh, opts, local)
 	}
 	plan, err := validateExistingRelease(ctx, client, fresh, opts.Tag, opts.SHA, opts.mainBranch())
 	if err != nil {
@@ -241,18 +241,19 @@ func publishDraft(ctx context.Context, client *Client, release *Release, opts Pu
 	if plan.Mode != ModePublishExisting {
 		return fmt.Errorf("release ID %d is unexpectedly not a draft before publishing", release.ID)
 	}
-	if err := verifyRemoteAssets(ctx, client, fresh, opts.Tag, opts.Out); err != nil {
+	verified, err := verifyRemoteAssets(ctx, client, fresh, opts.Tag, local, opts.Out)
+	if err != nil {
 		return fmt.Errorf("remote assets failed verification before publishing; release ID %d remains draft and recoverable: %w", release.ID, err)
 	}
 	logf(opts.Out, "All four remote assets verified on draft release ID %d (%s); publishing (prerelease=%t)", release.ID, opts.Tag, opts.Prerelease)
-	if err := finalizeDraft(ctx, client, release.ID, opts); err != nil {
+	if err := finalizeDraft(ctx, client, release.ID, opts, verified); err != nil {
 		return err
 	}
 	final, err := client.GetReleaseByID(ctx, release.ID)
 	if err != nil {
 		return fmt.Errorf("failed to read release ID %d after publishing: %w", release.ID, err)
 	}
-	if err := verifyPublishedRelease(ctx, client, final, opts); err != nil {
+	if err := verifyPublishedRelease(ctx, client, final, opts, local); err != nil {
 		return fmt.Errorf("published release ID %d failed final verification: %w", release.ID, err)
 	}
 	logf(opts.Out, "Published release ID %d (%s) at commit %s (draft=false, prerelease=%t, assets=4)", final.ID, final.TagName, opts.SHA, final.Prerelease)
@@ -424,7 +425,7 @@ func uploadDraftAsset(ctx context.Context, client *Client, current *Release, nam
 	return false, nil
 }
 
-func finalizeDraft(ctx context.Context, client *Client, releaseID int64, opts PublishOptions) error {
+func finalizeDraft(ctx context.Context, client *Client, releaseID int64, opts PublishOptions, expected verifiedRemoteAssets) error {
 	attempts := client.maxAttempts()
 	for attempt := 1; attempt <= attempts; attempt++ {
 		current, err := client.GetReleaseByID(ctx, releaseID)
@@ -444,6 +445,13 @@ func finalizeDraft(ctx context.Context, client *Client, releaseID int64, opts Pu
 		if _, err := requireExactRemoteAssets(opts.Tag, current.Assets); err != nil {
 			return fmt.Errorf("release ID %d assets changed before final publishing and remains draft: %w", releaseID, err)
 		}
+		actual, err := verifyRemoteAssets(ctx, client, current, opts.Tag, nil, nil)
+		if err != nil {
+			return fmt.Errorf("release ID %d remote assets failed final revalidation and remains draft: %w", releaseID, err)
+		}
+		if err := verifyRemoteAssetSnapshot(expected, actual); err != nil {
+			return fmt.Errorf("release ID %d %v; remains draft and recoverable", releaseID, err)
+		}
 		if _, err := client.UpdateRelease(ctx, releaseID, false, opts.Prerelease); err == nil {
 			return nil
 		} else if isRetryable(err) && attempt < attempts {
@@ -459,7 +467,7 @@ func finalizeDraft(ctx context.Context, client *Client, releaseID int64, opts Pu
 	return fmt.Errorf("failed to publish release ID %d (%s) after retries; release remains draft and recoverable", releaseID, opts.Tag)
 }
 
-func verifyPublishedRelease(ctx context.Context, client *Client, release *Release, opts PublishOptions) error {
+func verifyPublishedRelease(ctx context.Context, client *Client, release *Release, opts PublishOptions, local map[string][]byte) error {
 	plan, err := validateExistingRelease(ctx, client, release, opts.Tag, opts.SHA, opts.mainBranch())
 	if err != nil {
 		return fmt.Errorf("published release ID %d failed validation: %w", release.ID, err)
@@ -470,7 +478,7 @@ func verifyPublishedRelease(ctx context.Context, client *Client, release *Releas
 	if release.Prerelease != opts.Prerelease {
 		return fmt.Errorf("published release ID %d prerelease=%t, expected %t", release.ID, release.Prerelease, opts.Prerelease)
 	}
-	if err := verifyRemoteAssets(ctx, client, release, opts.Tag, opts.Out); err != nil {
+	if _, err := verifyRemoteAssets(ctx, client, release, opts.Tag, local, opts.Out); err != nil {
 		return fmt.Errorf("published release ID %d (%s) failed asset verification; refusing to modify published assets: %w", release.ID, opts.Tag, err)
 	}
 	logf(opts.Out, "Verified published release ID %d (%s, prerelease=%t, draft=false) with all four assets", release.ID, opts.Tag, release.Prerelease)

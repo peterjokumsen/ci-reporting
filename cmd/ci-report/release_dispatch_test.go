@@ -269,3 +269,68 @@ func TestReleaseWorkflowDispatchFailsClearlyOnAPIErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestPublishReleaseWorkflowVerifiesStableTagSourceMetadata(t *testing.T) {
+	root := repoRoot(t)
+	workflow := readContractFile(t, root, ".github/workflows/publish-release.yml")
+	script := extractWorkflowStepScript(t, workflow, "Verify checked out release commit")
+	run := func(t *testing.T, tag, packageVersion, manifestVersion, fallbackVersion string) (string, error) {
+		dir := t.TempDir()
+		source := filepath.Join(dir, "source")
+		if err := os.MkdirAll(filepath.Join(source, "web"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(source, "internal", "version"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(source, "web", "package.json"), []byte(`{"version":"`+packageVersion+`"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(source, ".release-please-manifest.json"), []byte(`{".":"`+manifestVersion+`"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(source, "internal", "version", "version.go"), []byte("package version\nconst FallbackVersion = \""+fallbackVersion+"\" // x-release-please-version\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		git := func(args ...string) string {
+			cmd := exec.Command("git", append([]string{"-C", source}, args...)...)
+			cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com")
+			output, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("git %v failed: %v\n%s", args, err, output)
+			}
+			return strings.TrimSpace(string(output))
+		}
+		git("init", "-q")
+		git("add", ".")
+		git("commit", "-q", "-m", "release")
+		sha := git("rev-parse", "HEAD")
+		scriptPath := filepath.Join(dir, "verify.sh")
+		if err := os.WriteFile(scriptPath, []byte(script), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("bash", scriptPath)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "TARGET_SHA="+sha, "RELEASE_TAG="+tag)
+		output, err := cmd.CombinedOutput()
+		return string(output), err
+	}
+	if output, err := run(t, "v1.2.3", "1.2.3", "1.2.3", "v1.2.3"); err != nil {
+		t.Fatalf("valid stable release metadata failed: %v\n%s", err, output)
+	}
+	// Prereleases may target a main commit before version files are bumped.
+	if output, err := run(t, "v1.2.3-rc.1", "0.6.0", "0.6.0", "v0.6.0"); err != nil {
+		t.Fatalf("prerelease metadata should not require stable bump: %v\n%s", err, output)
+	}
+	for name, tc := range map[string]struct{ pkg, manifest, fallback string }{
+		"package mismatch":  {"1.2.4", "1.2.3", "v1.2.3"},
+		"manifest mismatch": {"1.2.3", "1.2.4", "v1.2.3"},
+		"fallback mismatch": {"1.2.3", "1.2.3", "v1.2.4"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if output, err := run(t, "v1.2.3", tc.pkg, tc.manifest, tc.fallback); err == nil || !strings.Contains(output, "mismatches stable tag") {
+				t.Fatalf("expected source metadata rejection, err=%v output=%s", err, output)
+			}
+		})
+	}
+}

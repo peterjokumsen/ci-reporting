@@ -474,6 +474,7 @@ jobs:
             case "$ref" in
               refs/tags/*) endpoint="repos/${repo}/git/ref/tags/${ref#refs/tags/}" ;;
               refs/heads/*) endpoint="repos/${repo}/git/ref/heads/${ref#refs/heads/}" ;;
+              v[0-9]*) endpoint="repos/${repo}/git/ref/tags/${ref}" ;;
               *) echo "Unsupported workflow ref: ${ref}" >&2; return 1 ;;
             esac
             json="$(gh api "$endpoint")" || return 1
@@ -513,7 +514,7 @@ jobs:
           helper_dir="$(mktemp -d)"
           trap 'rm -rf "$helper_dir"' EXIT
           helper_script="${helper_dir}/archive-verification.sh"
-          if ! gh api "repos/${WORKFLOW_REPOSITORY}/contents/scripts/archive-verification.sh?ref=${helper_commit}" --jq '.content' \
+          if ! gh api "repos/${WORKFLOW_REPOSITORY}/contents/internal/release/assets/archive-verification.sh?ref=${helper_commit}" --jq '.content' \
             | base64 -d > "$helper_script"; then
             echo "Failed to download the archive verification helper at ${helper_commit}." >&2
             exit 1
@@ -654,9 +655,22 @@ jobs:
             release_repo="peterjokumsen/ci-reporting"
             release_dir="dist/tooling/release"
             mkdir -p "$release_dir"
+            if [[ "$WORKFLOW_REPOSITORY" != "$release_repo" ]]; then
+              echo "Workflow repository ${WORKFLOW_REPOSITORY} does not match release repository ${release_repo}." >&2
+              exit 1
+            fi
+            if [[ "$helper_ref" != "refs/tags/$VERSION" && "$helper_ref" != "$VERSION" ]]; then
+              echo "mismatched workflow/tooling versions: workflow ref ${helper_ref} does not match release ${VERSION}." >&2
+              exit 1
+            fi
+            release_tag_commit="$(resolve_ref_commit "$release_repo" "refs/tags/$VERSION")"
+            if [[ "$release_tag_commit" != "$helper_commit" ]]; then
+              echo "Release tag ${VERSION} resolves to ${release_tag_commit}, not workflow commit ${helper_commit}; refusing moved/mismatched tag." >&2
+              exit 1
+            fi
             release_metadata="$(gh release view "$VERSION" --repo "$release_repo" --json id,isDraft,isPrerelease,tagName,targetCommitish,assets,url)"
-            if ! verify_release_metadata "$VERSION" "$release_metadata"; then
-              echo "Release ${VERSION} is not a published consumable release with exactly four immutable assets." >&2
+            if ! verify_release_metadata "$VERSION" "$release_metadata" "$release_tag_commit"; then
+              echo "Release ${VERSION} is not a published consumable release tied to immutable commit ${release_tag_commit} with exactly four immutable assets." >&2
               exit 1
             fi
             while IFS= read -r asset_name; do
@@ -726,6 +740,10 @@ jobs:
           fi
           if [[ "$(resolve_ref_commit "$WORKFLOW_REPOSITORY" "$helper_ref")" != "$helper_commit" ]]; then
             echo "Workflow ref ${helper_ref} moved during tooling resolution; refusing tooling." >&2
+            exit 1
+          fi
+          if [[ "$MODE" == "release" && "$(resolve_ref_commit "$release_repo" "refs/tags/$VERSION")" != "$helper_commit" ]]; then
+            echo "Release tag ${VERSION} moved during tooling resolution; refusing tooling." >&2
             exit 1
           fi
           test -f dist/tooling/cli/ci-report

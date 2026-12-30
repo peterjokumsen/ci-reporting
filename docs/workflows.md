@@ -140,7 +140,14 @@ workflow. Progressive modes consume artifacts that CI already produces.
 - Candidate tooling is validated before download/execution: only successful
   trusted-branch `push` CI on the same non-fork repository is accepted, and
   PR/fork runs never execute candidate binaries. Release mode uses only
-  checksum/version-verified release assets.
+  non-draft exact-tag release metadata tied to the exact resolved workflow-ref
+  commit, immutable release/asset IDs, bounded streaming downloads and strict
+  four-asset checksum/archive verification; moved tags or mismatched
+  workflow/tooling versions fail closed. Consumer workflows fetch the shared
+  `archive-verification.sh` helper from the exact resolved workflow commit and
+  revalidate that the ref did not move, without checking out consumer code.
+  Downloaded release/tooling executables run only in isolated credential-free
+  environments for version tests.
 - Report/site artifacts use `artifact_retention_days` and return native
   upload-artifact IDs/URLs. Snapshot restore is opt-in for nightly reports only
   and validates repository, caller workflow path, trusted branch, completed
@@ -211,7 +218,7 @@ jobs:
 | `max_prs` | no | `5` | Number of recent PR reports retained. |
 | `run_url` | no | `''` | Optional workflow run URL recorded in metadata. |
 | `updated_at` | no | `''` | Optional RFC3339 timestamp; CLI defaults to current UTC. |
-| `ci_report_version` | no | `v0.5.0` | Exact release tag for the checksum-verified CLI release asset; CLI version is verified against this tag. |
+| `ci_report_version` | no | `v0.5.0` | Exact release tag for the checksum-verified CLI release asset; must match the exact reusable-publish workflow tag (`job.workflow_ref`), and the CLI version is verified against this tag. |
 | `retain_visual_evidence` | no | `'false'` | Opt-in per-project visual evidence retention for nightly report assembly. |
 | `retire_visual_projects` | no | `''` | Comma-separated project/app identities to retire explicitly from retained nightly visual evidence. |
 | `max_retained_projects` | no | `'50'` | Maximum retained/displayed visual projects (1–1000). |
@@ -228,9 +235,12 @@ jobs:
 3. If configured, it restores an existing site artifact from the current run
    (empty `existing_site_run_id`) or another run (requires `actions: read` and a
    token able to read that artifact).
-4. It downloads and SHA-256 verifies the versioned Linux AMD64 CLI release
-   asset, extracts it and verifies `ci-report version` matches
-   `ci_report_version`.
+4. It requires the exact published release metadata to match the resolved
+   workflow-ref commit, non-draft/prerelease flags and exactly four immutable
+   named assets with positive asset IDs; it downloads bounded assets by asset
+   ID, verifies strict checksum format, extracts through the shared hardened
+   archive helper and runs the isolated credential-free CLI version check
+   against `ci_report_version`.
 5. It runs `ci-report assemble` with `--site` (when restored), `--kind`,
    `--pr-number`, `--max-prs`, `--run-url` and `--updated-at`, then uploads the
    output as `site_artifact_name` with `if-no-files-found: error`.

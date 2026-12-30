@@ -6,6 +6,8 @@ import (
 	"compress/gzip"
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -165,7 +167,7 @@ func makeRawTarGz(t *testing.T, headers []*tar.Header) []byte {
 	return buffer.Bytes()
 }
 
-func TestReadTarGzRejectsUnsafeArchiveEntries(t *testing.T) {
+func TestArchiveScriptRejectsUnsafeArchiveEntries(t *testing.T) {
 	cases := []struct {
 		name    string
 		headers []*tar.Header
@@ -174,12 +176,12 @@ func TestReadTarGzRejectsUnsafeArchiveEntries(t *testing.T) {
 		{
 			name:    "absolute path",
 			headers: []*tar.Header{{Name: "/etc/passwd", Mode: 0o644, Size: 1}},
-			want:    "absolute archive entry",
+			want:    "unsafe archive path",
 		},
 		{
 			name:    "backslash path",
 			headers: []*tar.Header{{Name: `dir\file`, Mode: 0o644, Size: 1}},
-			want:    "unsafe archive entry",
+			want:    "unsafe archive path",
 		},
 		{
 			name:    "duplicate entries",
@@ -189,14 +191,19 @@ func TestReadTarGzRejectsUnsafeArchiveEntries(t *testing.T) {
 		{
 			name:    "symlink entry",
 			headers: []*tar.Header{{Name: "link", Typeflag: tar.TypeSymlink, Linkname: "target", Mode: 0o777}},
-			want:    "unsupported archive entry type",
+			want:    "non-regular",
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := readTarGzArchive(makeRawTarGz(t, tc.headers))
+			root := t.TempDir()
+			archive := filepath.Join(root, "fixture.tar.gz")
+			if err := os.WriteFile(archive, makeRawTarGz(t, tc.headers), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_, err := runArchiveScript(context.Background(), "extract-tar-gz", archive, filepath.Join(root, "out"), "fixture")
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("readTarGzArchive error = %v, want containing %q", err, tc.want)
+				t.Fatalf("archive script error = %v, want containing %q", err, tc.want)
 			}
 		})
 	}

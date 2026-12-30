@@ -1,7 +1,6 @@
 package release
 
 import (
-	"archive/tar"
 	"bytes"
 	"context"
 	"errors"
@@ -13,47 +12,6 @@ import (
 	"strings"
 	"testing"
 )
-
-func TestReadTarGzArchiveEnforcesEntryAndSizeLimits(t *testing.T) {
-	data := makeRawTarGz(t, []*tar.Header{
-		{Name: "one.txt", Mode: 0o644, Size: 3},
-		{Name: "two.txt", Mode: 0o644, Size: 3},
-	})
-	cases := []struct {
-		name   string
-		limits archiveLimits
-		want   string
-	}{
-		{name: "entry count", limits: archiveLimits{maxEntries: 1, maxEntryBytes: 100, maxTotalBytes: 100}, want: "exceeds 1 entries"},
-		{name: "entry size", limits: archiveLimits{maxEntries: 10, maxEntryBytes: 2, maxTotalBytes: 100}, want: "exceeds 2 bytes"},
-		{name: "total size", limits: archiveLimits{maxEntries: 10, maxEntryBytes: 100, maxTotalBytes: 5}, want: "exceeds 5 bytes total"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := readTarGzArchiveWithLimits(data, tc.limits)
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("readTarGzArchiveWithLimits error = %v, want %q", err, tc.want)
-			}
-		})
-	}
-	if entries, err := readTarGzArchiveWithLimits(data, archiveLimits{maxEntries: 2, maxEntryBytes: 3, maxTotalBytes: 6}); err != nil || len(entries) != 2 {
-		t.Fatalf("valid archive limits returned entries=%v err=%v", entries, err)
-	}
-}
-
-func TestReadTarGzRejectsDuplicateDirectoryAndEmptyNames(t *testing.T) {
-	duplicateDirs := makeRawTarGz(t, []*tar.Header{
-		{Name: "assets/", Typeflag: tar.TypeDir, Mode: 0o755},
-		{Name: "assets/", Typeflag: tar.TypeDir, Mode: 0o755},
-	})
-	if _, err := readTarGzArchive(duplicateDirs); err == nil || !strings.Contains(err.Error(), "duplicate archive entry") {
-		t.Fatalf("duplicate directory error = %v", err)
-	}
-	emptyName := makeRawTarGz(t, []*tar.Header{{Name: "   ", Mode: 0o644, Size: 0}})
-	if _, err := readTarGzArchive(emptyName); err == nil || !strings.Contains(err.Error(), "unsafe archive entry") {
-		t.Fatalf("empty name error = %v", err)
-	}
-}
 
 func TestLoadAndVerifyLocalAssetsRejectsSymlinksAndExtraCLIEntries(t *testing.T) {
 	tag := "v1.2.3"
@@ -156,18 +114,9 @@ func TestVerifyRemoteAssetsRejectsTruncatedDownload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = verifyRemoteAssets(context.Background(), client, release, "v1.2.3", nil)
+	_, err = verifyRemoteAssets(context.Background(), client, release, "v1.2.3", nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "is incomplete") {
 		t.Fatalf("verifyRemoteAssets error = %v, want incomplete asset rejection", err)
-	}
-}
-
-func TestReadTarGzFuzzSeeds(t *testing.T) {
-	// Ensure malformed compressed input never panics through the public verifier.
-	for _, data := range [][]byte{nil, []byte("not gzip"), []byte{0x1f, 0x8b, 0x08, 0x00}} {
-		if _, err := readTarGzArchive(data); err == nil {
-			t.Fatalf("expected error for malformed archive %v", data)
-		}
 	}
 }
 
@@ -338,4 +287,26 @@ func TestReleaseClientDefensiveBranches(t *testing.T) {
 			t.Fatalf("redaction failed: %s", got)
 		}
 	})
+}
+
+func TestVerifyLocalCLIExecutionRejectsVersionMismatchWithoutCredentials(t *testing.T) {
+	tag := "v1.2.3"
+	assets := validReleaseAssets(t, tag)
+	script := "#!/usr/bin/env bash\nset -euo pipefail\nif [[ -n \"${GH_TOKEN:-}${GITHUB_TOKEN:-}\" ]]; then echo leaked >&2; exit 9; fi\necho 'ci-report v9.9.9'\n"
+	replaceArchiveWithChecksum(t, assets, cliArchiveName(tag), makeTarGz(t, map[string]struct {
+		Data string
+		Mode int64
+	}{"ci-report": {Data: script, Mode: 0o755}}))
+	dir := writeAssetsDir(t, assets)
+	if err := VerifyLocalCLIExecution(context.Background(), tag, dir); err == nil || !strings.Contains(err.Error(), "printed \"ci-report v9.9.9\"") {
+		t.Fatalf("VerifyLocalCLIExecution error = %v, want version mismatch", err)
+	}
+	// A matching executable succeeds even when the parent process has tokens in
+	// its environment because execution uses a scrubbed environment.
+	valid, _ := stagedAssets(t, tag)
+	t.Setenv("GH_TOKEN", "parent-secret-token")
+	t.Setenv("GITHUB_TOKEN", "parent-secret-token")
+	if err := VerifyLocalCLIExecution(context.Background(), tag, valid); err != nil {
+		t.Fatalf("valid CLI execution failed: %v", err)
+	}
 }

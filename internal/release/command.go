@@ -231,11 +231,15 @@ func runVerify(ctx context.Context, args []string, stdout, stderr io.Writer, get
 	if strings.TrimSpace(config.assetsDir) == "" {
 		return errors.New("verify requires an assets directory")
 	}
-	files, err := LoadAndVerifyLocalAssets(ctx, strings.TrimSpace(config.tag), config.assetsDir)
+	tag := strings.TrimSpace(config.tag)
+	files, err := LoadAndVerifyLocalAssets(ctx, tag, config.assetsDir)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "Verified staged release assets for %s (%d files); no remote mutation performed\n", config.tag, len(files))
+	if err := VerifyLocalCLIExecution(ctx, tag, config.assetsDir); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "Verified staged release assets for %s (%d files, isolated CLI execution); no remote mutation performed\n", tag, len(files))
 	return nil
 }
 

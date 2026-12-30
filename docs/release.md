@@ -68,24 +68,38 @@ Release PRs update `CHANGELOG.md`, `web/package.json` and
    before mutation.
 6. Trusted orchestration is checked out separately into `orchestration/`; the
    release commit is checked out into `source/` and verified to equal the
-   resolved SHA. Go/web tests and builds run from that commit; packaging and
-   verification use trusted scripts from `orchestration/`.
+   resolved SHA. For stable tags, `web/package.json`, the release-please
+   manifest and `internal/version.FallbackVersion` must match the exact tag so
+   mismatched tooling/source versions fail closed. Go/web tests and builds run
+   from that commit; packaging and verification use trusted scripts from
+   `orchestration/`.
 7. The CLI is built with the tag injected into `internal/version.Version` and
    must print exactly `ci-report <tag>`. The viewer is packaged with
    `scripts/package-viewer.sh`; both archives and their SHA-256 checksums are
-   staged, and `scripts/verify-release-assets.sh` verifies the four-file set
-   before remote mutation.
-8. `cmd/ci-release publish` verifies staged assets locally, re-reads the release
-   by immutable ID, reconciles draft assets (reusing byte-identical assets,
-   replacing incomplete/mismatched ones and rejecting unexpected assets),
-   revalidates metadata/tag/commit/`main`/CI, and keeps the release draft until
-   all four remote assets are downloaded and verified: checksums match, viewer
-   `version.json` matches the tag with `manifestSchemaVersion: 1`, and the CLI
-   archive's executable prints `ci-report <tag>`.
-9. Publication changes only draft/prerelease flags while preserving name, tag,
-   target and release notes, then verifies final flags and all four assets. No
-   public release appears until remote verification passes. Pushing a `v*` tag
-   directly does not trigger a release.
+   staged, and the shared `scripts/archive-verification.sh` helper (canonical
+   implementation embedded by Go tooling and fetched by consumer workflows at
+   an exact resolved workflow-ref commit) verifies strict checksum line format
+   and bounded compressed/decompressed archive extraction before remote
+   mutation. Passive asset verification is separated from the isolated,
+   credential-free CLI execution/version test (`ci-release verify` and
+   `verify-release-assets.sh` run the executable with a scrubbed environment,
+   not publication credentials).
+8. `cmd/ci-release publish` passively verifies staged assets locally, re-reads
+   the release by immutable ID, reconciles draft assets (reusing byte-identical
+   assets, replacing incomplete/mismatched ones and rejecting unexpected
+   assets), revalidates metadata/tag/exact tag commit/`main`/CI, and keeps the
+   release draft until all four remote assets are downloaded by immutable asset
+   ID and verified against the staged bytes: strict checksums match, viewer
+   `version.json` matches the tag with `manifestSchemaVersion: 1`, and archive
+   structure is valid. Downloaded release executables are not run with the
+   privileged publish token.
+9. Before publishing, the publisher re-reads the release and revalidates every
+   remote asset's immutable asset ID and SHA-256 content immediately before the
+   draft/prerelease flag update, rejecting concurrent same-filename replacement
+   while leaving the draft recoverable. Publication changes only draft/prerelease
+   flags while preserving name, tag, target and release notes, then verifies
+   final flags and all four assets. No public release appears until remote
+   verification passes. Pushing a `v*` tag directly does not trigger a release.
 
 ### Idempotency, concurrency and recovery
 
@@ -228,7 +242,10 @@ upgrade PR.
 ### Rollback runbook and checklists
 
 Published releases and tags are immutable: never overwrite assets, force-push
-or delete/retag a published version to roll back. Checksum-verified release
+or delete/retag a published version to roll back. Exact tag resolution is bound
+to immutable release/asset IDs, strict checksums and the caller workflow's
+resolved exact-tag commit; moved tags or mismatched workflow/tooling versions
+(`ci_report_version` vs reusable workflow tag) fail closed. Checksum-verified release
 state and fail-closed published-release verification prevent silent replacement.
 
 - **Consumer rollback (fast path):** pin the previous known-good exact tag in

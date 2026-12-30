@@ -40,7 +40,7 @@ screenshots or production secrets.
   symlinks/hardlinks and unsupported types, with bounded entry count (10,000),
   per-entry (128 MiB) and total decompressed (256 MiB) sizes; CLI archives must
   contain only the `ci-report` executable. `verify-release-assets.sh` and the
-  shared `scripts/archive-verification.sh` helper validate checksum
+  shared `scripts/archive-verification.sh` (backed by the canonical `internal/release/assets/archive-verification.sh` embedded by Go tooling) helper validate checksum
   line/filename/digest format and enforce compressed (300 MiB), per-entry
   (128 MiB), total decompressed (256 MiB), entry-count, duplicate, traversal and
   symlink/regular-file restrictions before and during extraction. Consumer

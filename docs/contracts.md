@@ -103,7 +103,11 @@ surface in `contracts/public-api.json`.
    release tag from `job.workflow_ref`, rejects floating refs and mismatched
    `ci_report_version`, verifies release/draft status, checksums, CLI version
    and viewer `version.json` `manifestSchemaVersion`/major compatibility.
-   `reusable-publish.yml` and the composite action verify the exact pinned CLI.
+   `reusable-publish.yml` derives the exact workflow tag, requires
+   `ci_report_version` to match it, binds release metadata/downloads to the
+   exact resolved tag commit and immutable release/asset IDs, verifies bounded
+   checksums/archive structure and clean-room CLI version; the composite action
+   verifies the exact pinned CLI.
    Consumers never mix versions or use floating `latest`.
 
 ## Public CLI, workflow and action API snapshots

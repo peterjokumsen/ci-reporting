@@ -31,7 +31,7 @@ func TestReleaseRehearsalRunsOfflineAndVerifiesAssets(t *testing.T) {
 	if !strings.Contains(string(output), "Release rehearsal verified for "+tag+" (dry run; no publication performed)") {
 		t.Fatalf("unexpected rehearsal output:\n%s", output)
 	}
-	if !strings.Contains(string(output), "Verified staged release assets for "+tag+" (4 files); no remote mutation performed") {
+	if !strings.Contains(string(output), "Verified staged release assets for "+tag+" (4 files, isolated CLI execution); no remote mutation performed") {
 		t.Fatalf("offline verify did not run:\n%s", output)
 	}
 	for _, name := range []string{

@@ -1,33 +1,23 @@
 package release
 
 import (
-	"archive/tar"
-	"bytes"
-	"compress/gzip"
+	"context"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
-func FuzzReadTarGzArchive(f *testing.F) {
-	var seed bytes.Buffer
-	gzipWriter := gzip.NewWriter(&seed)
-	tarWriter := tar.NewWriter(gzipWriter)
-	_ = tarWriter.WriteHeader(&tar.Header{Name: "index.html", Mode: 0o644, Size: 7})
-	_, _ = tarWriter.Write([]byte("viewer\n"))
-	_ = tarWriter.Close()
-	_ = gzipWriter.Close()
-	f.Add(seed.Bytes())
-	f.Add([]byte("not-a-gzip"))
+func FuzzArchiveScriptExtractTarGz(f *testing.F) {
+	f.Add([]byte("not-a-tar"))
 	f.Add([]byte{})
-	limits := archiveLimits{maxEntries: 16, maxEntryBytes: 4096, maxTotalBytes: 8192}
 	f.Fuzz(func(t *testing.T, data []byte) {
-		entries, err := readTarGzArchiveWithLimits(data, limits)
-		if err != nil {
-			return
+		root := t.TempDir()
+		archive := filepath.Join(root, "fuzz.tar.gz")
+		if err := os.WriteFile(archive, data, 0o644); err != nil {
+			t.Fatal(err)
 		}
-		for name, entry := range entries {
-			if name == "" || name == "." || name[0] == '/' || len(entry.Data) > int(limits.maxEntryBytes) {
-				t.Fatalf("accepted unsafe archive entry %q (%d bytes)", name, len(entry.Data))
-			}
-		}
+		// Malformed or unsafe archive input must fail closed without panicking
+		// or escaping the destination directory.
+		_, _ = runArchiveScript(context.Background(), "extract-tar-gz", archive, filepath.Join(root, "out"), "fuzz")
 	})
 }

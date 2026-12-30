@@ -97,3 +97,61 @@ func TestInterruptedPublicationResumesFromUploadedAssetSubset(t *testing.T) {
 		t.Fatalf("expected one replacement and one publish: %v", m.mutationCounts())
 	}
 }
+
+func TestFinalPublicationRevalidatesRemoteAssetIdentityAndIntegrity(t *testing.T) {
+	m := newMockGitHub(t)
+	setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
+	dir, assets := stagedAssets(t, "v1.2.3")
+	viewer := viewerArchiveName("v1.2.3")
+	checksumName := viewer + ".sha256"
+	// Prepare replacement assets with the same filenames but new content/IDs.
+	replacementViewer := makeTarGz(t, map[string]struct {
+		Data string
+		Mode int64
+	}{
+		"./index.html":   {Data: "<html>replaced</html>"},
+		"./version.json": {Data: `{"version":"v1.2.3","manifestSchemaVersion":1}`},
+	})
+	replacementChecksum := []byte(sha256Hex(replacementViewer) + "  " + viewer + "\n")
+	assetDownloads := 0
+	m.after = func(method, path string) {
+		if method != "GET" || !strings.Contains(path, "/releases/assets/") {
+			return
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		assetDownloads++
+		// After the initial four-asset remote verification completes, replace
+		// the viewer archive and checksum with same-filename assets carrying new IDs.
+		if assetDownloads != 4 {
+			return
+		}
+		release := m.releases[testReleaseID]
+		for _, asset := range release.Assets {
+			switch asset.Name {
+			case viewer:
+				asset.ID = 990001
+				asset.Data = replacementViewer
+			case checksumName:
+				asset.ID = 990002
+				asset.Data = replacementChecksum
+			}
+		}
+	}
+	client := newTestClient(t, m, nil)
+	var out bytes.Buffer
+	opts := publishOptions(testReleaseID, "v1.2.3", testSHA, dir)
+	opts.Out = &out
+	err := Publish(context.Background(), client, opts)
+	if err == nil || !strings.Contains(err.Error(), "changed identity") {
+		t.Fatalf("Publish error = %v, want final asset identity revalidation failure\nlogs: %s", err, out.String())
+	}
+	release := m.releaseSnapshot(testReleaseID)
+	if !release.Draft {
+		t.Fatal("release must remain draft after concurrent asset replacement")
+	}
+	if mutations := m.mutationCounts(); mutations["PATCH"] != 0 {
+		t.Fatalf("release was published despite changed asset identity: %v", mutations)
+	}
+	_ = assets
+}
