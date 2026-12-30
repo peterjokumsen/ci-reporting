@@ -4,6 +4,7 @@
     "davidanson.vscode-markdownlint",
     "editorconfig.editorconfig",
     "golang.go",
+    "SonarSource.sonarqube",
     "ms-playwright.playwright",
     "redhat.vscode-yaml",
     "timonwong.shellcheck"

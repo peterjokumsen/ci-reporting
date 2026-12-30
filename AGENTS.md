@@ -41,6 +41,32 @@ file only adds agent-specific rules.
 - Never weaken coverage thresholds, test assertions, exclusions or security
   checks to make validation pass.
 
+## Isolated local Sonar preflight
+
+- Discover and use the repository-local entry point `./scripts/sonar-local`
+  and its versioned contract in
+  [`docs/sonar-local.md`](docs/sonar-local.md) /
+  `contracts/sonar-local/v1/result.schema.json`.
+- Default invocation is read-only local preflight. Run it before publishing
+  when the entry point is available and local preflight is authorized; it
+  requires no live credential and prepares fresh full-scope coverage.
+- Use `--submit` only with explicit authorization for isolated cloud
+  submission and a developer-supplied `SONAR_TOKEN` from the environment.
+  Never pass credentials as CLI arguments, never write them to tracked files,
+  logs or results, and never extract or reuse CI credentials.
+- Use only the reserved isolated local target namespace and a clean committed
+  candidate; never target production/main, official PR analysis or fabricate an
+  SCM revision/PR ID. Do not create projects, change settings, delete/clean up
+  analyses, change plans or secrets without owner approval. If the current plan
+  cannot isolate analysis, report blocked and use IDE Connected Mode.
+- Report `blocked`, `unavailable`, `gate-failed`, `findings` and advisory
+  status explicitly; never present a local advisory result as authoritative PR
+  evidence. Still verify exact-head `ci-success` and SonarCloud checks after
+  publishing. Keep offline tests credential-free; do not run full scans in
+  commit hooks.
+- Preserve CI's secretless OIDC authentication, `sonar`/`ci-success` job
+  semantics, coverage thresholds and release/reporting behavior.
+
 ## CI, SonarCloud and PR stacks
 
 - Monitor the entire stack (not just the head PR) and report per-PR CI and

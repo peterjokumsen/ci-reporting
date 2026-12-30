@@ -49,7 +49,7 @@ or Rulesets):
   `docs/quickstart.md`, `docs/architecture.md`, `docs/cli.md`,
   `docs/workflows.md`, `docs/release.md`, `docs/migration.md`,
   `docs/contracts.md`, `docs/troubleshooting.md`, `docs/dogfooding.md`,
-  `docs/ux-evidence/README.md`, `web/README.md`,
+  `docs/sonar-local.md`, `docs/ux-evidence/README.md`, `web/README.md`,
   `examples/consumer-repo/README.md`.
 - Keep examples synchronized with actual workflows and CLI/schema behavior.
 
@@ -115,6 +115,25 @@ go test ./cmd/ci-report -run 'TestPackageViewer|TestVerifyReleaseAssets'
 `scripts/package-viewer.sh` and `scripts/verify-release-assets.sh` are also
 covered by Go tests. Never publish a release without authorization.
 
+### Isolated local Sonar preflight
+
+Developer-triggered preflight/analysis uses `./scripts/sonar-local`; see
+[`docs/sonar-local.md`](docs/sonar-local.md) and the versioned
+[`contracts/sonar-local/v1/result.schema.json`](contracts/sonar-local/v1/result.schema.json).
+Default invocation is read-only local preflight and requires no live
+credential; it prepares fresh full-scope coverage with the same scripts as CI.
+Explicit `--submit --target <reserved-local-target>` uploads source/coverage
+data and requires a developer-supplied `SONAR_TOKEN` in the environment only.
+The local result is advisory, never authoritative PR evidence; CI keeps its
+pinned secretless OIDC authentication, `sonar` job and `ci-success` gates.
+Offline Go tests cover the runner, contract and adapters without live scans.
+
+```sh
+./scripts/sonar-local
+# Explicit, authorized isolated cloud submission only:
+# SONAR_TOKEN=... ./scripts/sonar-local --submit --target local-<sha12>-<run-id>
+```
+
 ### Documentation
 
 Keep documentation aligned with actual CLI and workflow behavior. Documentation
@@ -177,6 +196,10 @@ both web/ and e2e/ and install Chromium as described above.
   use Delve through the Go extension and make no release or deployment.
 - **Validate** tasks run the existing Go, viewer and E2E commands in their
   owning directories. Run all documented contributor checks before publishing.
+- Optional SonarQube for IDE Connected Mode is recommended in
+  `.vscode/extensions.json`; use it when the current SonarCloud plan cannot
+  isolate local branch analysis. Keep tokens in the IDE secret store, never in
+  repository files. See [docs/sonar-local.md](docs/sonar-local.md).
 - Go uses gofmt on save. Viewer formatting remains unchanged by default
   because CI does not enforce a viewer formatter. Worktrees have separate
   dependency installs but share listening ports; stop another viewer first.
