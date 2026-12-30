@@ -75,3 +75,24 @@ printf 'streamed-data'
 		t.Fatalf("stream error did not redact URL query: %s", err)
 	}
 }
+
+func TestDefaultStreamCallMissingGhAndBoundedBuffer(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	if _, err := DefaultStreamCall(context.Background(), "api", "path"); err == nil {
+		t.Fatal("missing gh should fail")
+	}
+	buffer := &boundedBuffer{}
+	data := make([]byte, maxStreamErrorMessage+128)
+	for index := range data {
+		data[index] = 'a'
+	}
+	if n, err := buffer.Write(data); err != nil || n != len(data) {
+		t.Fatalf("boundedBuffer.Write = %d, %v", n, err)
+	}
+	if len(buffer.String()) != maxStreamErrorMessage {
+		t.Fatalf("bounded buffer length = %d, want %d", len(buffer.String()), maxStreamErrorMessage)
+	}
+	if n, err := buffer.Write([]byte("more")); err != nil || n != 4 {
+		t.Fatalf("boundedBuffer.Write after full = %d, %v", n, err)
+	}
+}

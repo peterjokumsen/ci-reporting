@@ -256,3 +256,86 @@ func TestReleaseClientRequiresHTTPSRestrictsRedirectsAndRedactsSignedURLs(t *tes
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestReleaseClientDefensiveBranches(t *testing.T) {
+	t.Run("invalid base url and scheme", func(t *testing.T) {
+		c := &Client{BaseURL: "://invalid"}
+		if _, err := c.resolveURL("/x"); err == nil {
+			t.Fatal("invalid base URL should fail")
+		}
+		c = &Client{BaseURL: "http://api.github.com"}
+		if _, err := c.resolveURL("/x"); err == nil || !strings.Contains(err.Error(), "HTTPS") {
+			t.Fatalf("insecure base URL error = %v", err)
+		}
+		if err := validateEndpointURL(nil); err == nil {
+			t.Fatal("nil endpoint URL should fail")
+		}
+	})
+	t.Run("enterprise uploads host allowed", func(t *testing.T) {
+		c := &Client{BaseURL: "https://api.enterprise.example"}
+		if !c.allowedAbsoluteHost("uploads.enterprise.example") || !c.allowedAbsoluteHost("API.ENTERPRISE.EXAMPLE") {
+			t.Fatal("expected enterprise API/uploads hosts to be allowed")
+		}
+		if c.allowedAbsoluteHost("evil.example") {
+			t.Fatal("untrusted host should be rejected")
+		}
+	})
+	t.Run("redirect policy blocks insecure userinfo and loops", func(t *testing.T) {
+		for name, location := range map[string]string{
+			"insecure": "http://evil.example/next",
+			"userinfo": "https://user:pass@api.github.com/next",
+		} {
+			t.Run(name, func(t *testing.T) {
+				transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": []string{location}}, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
+				})
+				c := &Client{BaseURL: "https://api.github.com", Repo: testRepo, Token: "token", HTTP: &http.Client{Transport: transport}, MaxAttempts: 1}
+				if _, err := c.GetReleaseByID(context.Background(), 1); err == nil {
+					t.Fatal("unsafe redirect should fail")
+				}
+			})
+		}
+		transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": []string{"https://api.github.com/loop"}}, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
+		})
+		c := &Client{BaseURL: "https://api.github.com", Repo: testRepo, Token: "token", HTTP: &http.Client{Transport: transport}, MaxAttempts: 1}
+		if _, err := c.GetReleaseByID(context.Background(), 1); err == nil || !strings.Contains(err.Error(), "stopped after 10 redirects") {
+			t.Fatalf("redirect loop error = %v", err)
+		}
+	})
+	t.Run("base redirect policy error propagated", func(t *testing.T) {
+		transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": []string{"https://api.github.com/next"}}, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
+		})
+		c := &Client{BaseURL: "https://api.github.com", Repo: testRepo, Token: "token", MaxAttempts: 1,
+			HTTP: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("custom redirect denial") }}}
+		if _, err := c.GetReleaseByID(context.Background(), 1); err == nil || !strings.Contains(err.Error(), "custom redirect denial") {
+			t.Fatalf("base redirect policy error = %v", err)
+		}
+	})
+	t.Run("plain transport error sanitized", func(t *testing.T) {
+		transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return nil, errors.New("plain failure raw-secret-token")
+		})
+		c := &Client{BaseURL: "https://api.github.com", Repo: testRepo, Token: "raw-secret-token", HTTP: &http.Client{Transport: transport}, MaxAttempts: 1}
+		_, err := c.GetReleaseByID(context.Background(), 1)
+		if err == nil || strings.Contains(err.Error(), "raw-secret-token") || !strings.Contains(err.Error(), "plain failure") {
+			t.Fatalf("plain transport error = %v", err)
+		}
+	})
+	t.Run("absolute URL trusted https and token redaction pattern", func(t *testing.T) {
+		c := &Client{BaseURL: "https://api.github.com"}
+		if _, err := c.resolveURL("https://api.github.com/x?q=1"); err != nil {
+			t.Fatalf("trusted absolute URL rejected: %v", err)
+		}
+		if _, err := c.resolveURL("ftp://api.github.com/x"); err == nil {
+			t.Fatal("unsupported absolute scheme should fail")
+		}
+		if _, err := c.resolveURL("https://api.github.com.evil/x"); err == nil {
+			t.Fatal("host suffix spoof should fail")
+		}
+		if got := redactCredentials("ghp_1234567890 https://x.test/a?signature=secret", "other"); strings.Contains(got, "1234567890") || strings.Contains(got, "signature=secret") {
+			t.Fatalf("redaction failed: %s", got)
+		}
+	})
+}

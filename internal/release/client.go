@@ -289,16 +289,13 @@ func readLimited(reader io.Reader, limit int64) ([]byte, error) {
 }
 
 func (c *Client) resolveURL(raw string) (string, error) {
-	if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
-		parsed, err := url.Parse(raw)
-		if err != nil {
+	parsedRaw, parseErr := url.Parse(raw)
+	if parseErr == nil && parsedRaw.IsAbs() {
+		if err := validateEndpointURL(parsedRaw); err != nil {
 			return "", err
 		}
-		if err := validateEndpointURL(parsed); err != nil {
-			return "", err
-		}
-		if !c.allowedAbsoluteHost(parsed.Host) {
-			return "", fmt.Errorf("refusing to send credentials to untrusted host %q", parsed.Host)
+		if !c.allowedAbsoluteHost(parsedRaw.Host) {
+			return "", fmt.Errorf("refusing to send credentials to untrusted host %q", parsedRaw.Host)
 		}
 		return raw, nil
 	}

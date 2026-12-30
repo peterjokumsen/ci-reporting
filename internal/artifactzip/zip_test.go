@@ -308,3 +308,68 @@ type failingReader struct{}
 
 func (f *failingReader) Read([]byte) (int, error) { return 0, errors.New("read failed") }
 func (f *failingReader) Close() error             { return nil }
+
+type staticReader struct {
+	data []byte
+	err  error
+}
+
+func (r *staticReader) Read(p []byte) (int, error) {
+	if len(r.data) == 0 {
+		return 0, r.err
+	}
+	n := copy(p, r.data)
+	r.data = r.data[n:]
+	return n, nil
+}
+
+type closeErrorReader struct {
+	data []byte
+}
+
+func (r *closeErrorReader) Read(p []byte) (int, error) {
+	if len(r.data) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, r.data)
+	r.data = r.data[n:]
+	return n, nil
+}
+func (r *closeErrorReader) Close() error { return errors.New("close failed") }
+
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	for index := range p {
+		p[index] = 0
+	}
+	return len(p), nil
+}
+
+func TestDownloadStreamRejectsOversizedStreamAndCloseFailure(t *testing.T) {
+	t.Run("oversized compressed stream", func(t *testing.T) {
+		err := DownloadStream(context.Background(), func(context.Context, ...string) (io.ReadCloser, error) {
+			return io.NopCloser(zeroReader{}), nil
+		}, "acme/widgets", 42, filepath.Join(t.TempDir(), "out"), 1)
+		if !errors.Is(err, artifact.ErrIncompatible) || !strings.Contains(err.Error(), "artifact archive exceeds") {
+			t.Fatalf("expected stream size limit error, got %v", err)
+		}
+	})
+	t.Run("reader close failure", func(t *testing.T) {
+		archive := buildTestZip(t, []zipTestEntry{{name: "file.txt", content: "ok"}})
+		err := DownloadStream(context.Background(), func(context.Context, ...string) (io.ReadCloser, error) {
+			return &closeErrorReader{data: archive}, nil
+		}, "acme/widgets", 42, filepath.Join(t.TempDir(), "out"), 1024)
+		if !errors.Is(err, artifact.ErrDownload) || !strings.Contains(err.Error(), "close failed") {
+			t.Fatalf("expected download close error, got %v", err)
+		}
+	})
+	t.Run("reader non-eof error", func(t *testing.T) {
+		err := DownloadStream(context.Background(), func(context.Context, ...string) (io.ReadCloser, error) {
+			return io.NopCloser(&staticReader{err: errors.New("stream broke")}), nil
+		}, "acme/widgets", 42, filepath.Join(t.TempDir(), "out"), 1024)
+		if !errors.Is(err, artifact.ErrDownload) || !strings.Contains(err.Error(), "stream broke") {
+			t.Fatalf("expected download stream error, got %v", err)
+		}
+	})
+}
