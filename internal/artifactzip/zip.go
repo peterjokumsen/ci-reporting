@@ -50,6 +50,72 @@ func Download(
 	if err != nil {
 		return fmt.Errorf("%w: open artifact archive: %w", artifact.ErrIncompatible, err)
 	}
+	return extractZipReader(reader, destination, maxBytes)
+}
+
+// DownloadStream fetches an artifact zip while streaming the response into a
+// bounded temporary file, then validates and extracts it safely. It never
+// buffers the full compressed artifact in memory.
+func DownloadStream(
+	ctx context.Context,
+	open func(context.Context, ...string) (io.ReadCloser, error),
+	repository string,
+	artifactID int64,
+	destination string,
+	maxBytes int64,
+) error {
+	if maxBytes <= 0 {
+		maxBytes = DefaultMaxBytes
+	}
+	reader, err := open(ctx, "api", fmt.Sprintf("repos/%s/actions/artifacts/%d/zip", repository, artifactID))
+	if err != nil {
+		return fmt.Errorf("%w: artifact %d: %w", artifact.ErrDownload, artifactID, err)
+	}
+	readerClosed := false
+	defer func() {
+		if !readerClosed {
+			_ = reader.Close()
+		}
+	}()
+	temp, err := os.CreateTemp("", "ci-artifact-download-*.zip")
+	if err != nil {
+		return fmt.Errorf("%w: create artifact download file: %w", artifact.ErrFilesystem, err)
+	}
+	tempPath := temp.Name()
+	defer os.Remove(tempPath)
+	archiveLimit := archiveLimitFor(maxBytes)
+	written, copyErr := io.Copy(temp, io.LimitReader(reader, archiveLimit+1))
+	closeReadErr := reader.Close()
+	readerClosed = true
+	if copyErr != nil {
+		_ = temp.Close()
+		return fmt.Errorf("%w: artifact %d download: %w", artifact.ErrDownload, artifactID, copyErr)
+	}
+	if closeReadErr != nil {
+		_ = temp.Close()
+		return fmt.Errorf("%w: artifact %d download: %w", artifact.ErrDownload, artifactID, closeReadErr)
+	}
+	if written > archiveLimit {
+		_ = temp.Close()
+		return fmt.Errorf("%w: artifact archive exceeds %d bytes", artifact.ErrIncompatible, archiveLimit)
+	}
+	if _, err := temp.Seek(0, io.SeekStart); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("%w: rewind artifact archive: %w", artifact.ErrFilesystem, err)
+	}
+	zipReader, err := zip.NewReader(temp, written)
+	if err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("%w: open artifact archive: %w", artifact.ErrIncompatible, err)
+	}
+	extractErr := extractZipReader(zipReader, destination, maxBytes)
+	if closeErr := temp.Close(); closeErr != nil && extractErr == nil {
+		return fmt.Errorf("%w: close artifact archive: %w", artifact.ErrFilesystem, closeErr)
+	}
+	return extractErr
+}
+
+func extractZipReader(reader *zip.Reader, destination string, maxBytes int64) error {
 	var total int64
 	entries := 0
 	seen := make(map[string]struct{})

@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/archive-verification.sh
+source "$script_dir/archive-verification.sh"
+
 if [[ $# -ne 4 ]]; then
   echo "Usage: $0 <run-id> <run-attempt> <repository> <output-dir>" >&2
   exit 2
@@ -85,17 +89,28 @@ download_artifact() {
     echo "artifact ${name}: unavailable"
     return 1
   fi
-  local tmp="${out_dir}/.download-${name}"
-  rm -rf "$tmp"
-  mkdir -p "$tmp"
-  if ! gh run download "$run_id" --repo "$repo" --name "$name" --dir "$tmp" >/dev/null 2>"${tmp}.err"; then
-    echo "warning: failed to download artifact ${name} from run ${run_id}" >&2
-    rm -rf "$tmp" "${tmp}.err"
+  local artifact_id tmp
+  artifact_id="$(jq -r --arg name "$name" '[.artifacts[]? | select(.name == $name and (.expired | not)) | .id] | if length == 1 then .[0] | tostring else empty end' "${out_dir}/artifacts.json" 2>/dev/null || true)"
+  if [[ ! "$artifact_id" =~ ^[1-9][0-9]*$ ]]; then
+    echo "warning: artifact ${name} metadata is ambiguous or missing an immutable id" >&2
     return 1
   fi
-  rm -f "${tmp}.err"
+  tmp="${out_dir}/.download-${name}"
+  rm -rf "$tmp"
+  mkdir -p "$tmp/extract"
+  if ! download_artifact_zip_bounded "$repo" "$artifact_id" "$tmp/artifact.zip" "$ARCHIVE_MAX_COMPRESSED_BYTES"; then
+    echo "warning: failed bounded download of artifact ${name} from run ${run_id}" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  if ! extract_zip "$tmp/artifact.zip" "$tmp/extract" "artifact ${name}"; then
+    echo "warning: rejected unsafe or corrupt artifact ${name} from run ${run_id}" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  rm -rf "$destination"
   mkdir -p "$destination"
-  cp -a "${tmp}/." "${destination}/"
+  cp -a "$tmp/extract/." "$destination/"
   rm -rf "$tmp"
   echo "artifact ${name}: downloaded"
   return 0

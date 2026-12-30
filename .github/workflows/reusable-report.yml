@@ -465,8 +465,67 @@ jobs:
           CONFIG_ARTIFACT_NAME: ${{ inputs.report_config_artifact_name }}
           PRE_RELEASE_TOOLING_RUN_ID: ${{ inputs.pre_release_tooling_run_id }}
           PRE_RELEASE_TOOLING_RUN_ATTEMPT: ${{ inputs.pre_release_tooling_run_attempt }}
+          JOB_WORKFLOW_REF: ${{ job.workflow_ref }}
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
         run: |
           set -euo pipefail
+          resolve_ref_commit() {
+            local repo="$1" ref="$2" endpoint json object_type object_sha depth=0
+            case "$ref" in
+              refs/tags/*) endpoint="repos/${repo}/git/ref/tags/${ref#refs/tags/}" ;;
+              refs/heads/*) endpoint="repos/${repo}/git/ref/heads/${ref#refs/heads/}" ;;
+              *) echo "Unsupported workflow ref: ${ref}" >&2; return 1 ;;
+            esac
+            json="$(gh api "$endpoint")" || return 1
+            if ! jq -e --arg ref "$ref" '.ref == $ref and (.object.type | type == "string") and (.object.sha | type == "string")' <<<"$json" >/dev/null; then
+              echo "Workflow ref ${ref} metadata is invalid." >&2
+              return 1
+            fi
+            object_type="$(jq -r '.object.type' <<<"$json")"
+            object_sha="$(jq -r '.object.sha' <<<"$json")"
+            while [[ "$object_type" == "tag" ]]; do
+              depth=$((depth + 1))
+              if (( depth > 10 )) || [[ ! "$object_sha" =~ ^[0-9a-f]{40}$ ]]; then
+                echo "Workflow ref ${ref} has invalid annotated tag metadata." >&2
+                return 1
+              fi
+              json="$(gh api "repos/${repo}/git/tags/${object_sha}")" || return 1
+              object_type="$(jq -r '.object.type // empty' <<<"$json")"
+              object_sha="$(jq -r '.object.sha // empty' <<<"$json")"
+            done
+            if [[ "$object_type" != "commit" || ! "$object_sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "Workflow ref ${ref} does not resolve to a commit SHA." >&2
+              return 1
+            fi
+            printf '%s\n' "$object_sha"
+          }
+
+          if [[ ! "${WORKFLOW_REPOSITORY:-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "Workflow repository is invalid: ${WORKFLOW_REPOSITORY:-unavailable}." >&2
+            exit 1
+          fi
+          if [[ "${JOB_WORKFLOW_REF:-}" != *"@"* ]]; then
+            echo "Unable to derive immutable workflow ref for archive verification helper." >&2
+            exit 1
+          fi
+          helper_ref="${JOB_WORKFLOW_REF##*@}"
+          helper_commit="$(resolve_ref_commit "$WORKFLOW_REPOSITORY" "$helper_ref")"
+          helper_dir="$(mktemp -d)"
+          trap 'rm -rf "$helper_dir"' EXIT
+          helper_script="${helper_dir}/archive-verification.sh"
+          if ! gh api "repos/${WORKFLOW_REPOSITORY}/contents/scripts/archive-verification.sh?ref=${helper_commit}" --jq '.content' \
+            | base64 -d > "$helper_script"; then
+            echo "Failed to download the archive verification helper at ${helper_commit}." >&2
+            exit 1
+          fi
+          if [[ ! -s "$helper_script" ]] || ! head -n 1 "$helper_script" | grep -q '^#!/usr/bin/env bash'; then
+            echo "Downloaded archive verification helper is invalid." >&2
+            exit 1
+          fi
+          chmod +x "$helper_script"
+          # shellcheck source=scripts/archive-verification.sh
+          source "$helper_script"
+
           WINDOW_RUN_ID=""
           WINDOW_ATTEMPT=""
           WINDOW_START=""
@@ -546,45 +605,25 @@ jobs:
           download_attempt_artifact() {
             local artifact_json="$1"
             local destination="$2"
-            local id zip tmp entry
+            local id zip tmp
             id="$(jq -r '.id // empty' <<<"$artifact_json")"
             if [[ ! "$id" =~ ^[1-9][0-9]*$ ]]; then
               echo "Artifact metadata is missing a valid numeric id." >&2
               return 1
             fi
-            rm -rf "$destination"
-            mkdir -p "$destination"
             tmp="$(mktemp -d)"
             zip="${tmp}/artifact.zip"
-            if ! gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip" > "$zip"; then
+            if ! download_artifact_zip_bounded "$GITHUB_REPOSITORY" "$id" "$zip" "$ARCHIVE_MAX_COMPRESSED_BYTES"; then
               rm -rf "$tmp"
               return 1
             fi
-            while IFS= read -r entry; do
-              [[ -z "$entry" ]] && continue
-              if [[ "$entry" == /* || "$entry" == *"\\"* || "/${entry}/" == *"/../"* || "/${entry}/" == *"/./"* ]]; then
-                echo "Artifact ${id} contains an unsafe archive path." >&2
-                rm -rf "$tmp"
-                return 1
-              fi
-            done < <(unzip -Z1 "$zip")
-            if ! unzip -q "$zip" -d "$destination"; then
+            rm -rf "$destination"
+            mkdir -p "$destination"
+            if ! extract_zip "$zip" "$destination" "Artifact ${id}"; then
               rm -rf "$tmp"
               return 1
             fi
             rm -rf "$tmp"
-            if find "$destination" -type l -print -quit | grep -q .; then
-              echo "Artifact ${id} contains symbolic links." >&2
-              return 1
-            fi
-            if find "$destination" ! -type f ! -type d -print -quit | grep -q .; then
-              echo "Artifact ${id} contains non-regular files." >&2
-              return 1
-            fi
-            if (( $(find "$destination" -type f -printf '%s\n' | awk '{ total += $1 } END { print total + 0 }') > 268435456 )); then
-              echo "Artifact ${id} exceeds the 256 MiB limit." >&2
-              return 1
-            fi
           }
 
           rm -rf dist/tooling dist/config-artifact
@@ -612,33 +651,27 @@ jobs:
           fi
 
           if [[ "$MODE" == "release" ]]; then
+            release_repo="peterjokumsen/ci-reporting"
             release_dir="dist/tooling/release"
             mkdir -p "$release_dir"
-            release_metadata="$(gh release view "$VERSION" --repo peterjokumsen/ci-reporting --json isDraft,tagName)"
-            if ! jq -e --arg tag "$VERSION" '.isDraft == false and .tagName == $tag' <<<"$release_metadata" >/dev/null; then
-              echo "Release ${VERSION} is not a published consumable release." >&2
+            release_metadata="$(gh release view "$VERSION" --repo "$release_repo" --json id,isDraft,isPrerelease,tagName,targetCommitish,assets,url)"
+            if ! verify_release_metadata "$VERSION" "$release_metadata"; then
+              echo "Release ${VERSION} is not a published consumable release with exactly four immutable assets." >&2
               exit 1
             fi
-            gh release download "$VERSION" \
-              --repo peterjokumsen/ci-reporting \
-              --dir "$release_dir" \
-              --pattern "ci-report-viewer-${VERSION}.tar.gz" \
-              --pattern "ci-report-viewer-${VERSION}.tar.gz.sha256" \
-              --pattern "ci-report-cli-${VERSION}-linux-amd64.tar.gz" \
-              --pattern "ci-report-cli-${VERSION}-linux-amd64.tar.gz.sha256"
-            (
-              cd "$release_dir"
-              sha256sum -c "ci-report-viewer-${VERSION}.tar.gz.sha256"
-              sha256sum -c "ci-report-cli-${VERSION}-linux-amd64.tar.gz.sha256"
-            )
-            tar -xzf "$release_dir/ci-report-viewer-${VERSION}.tar.gz" -C dist/tooling/viewer
-            tar -xzf "$release_dir/ci-report-cli-${VERSION}-linux-amd64.tar.gz" -C dist/tooling/cli
-            if [[ "$(dist/tooling/cli/ci-report version)" != "ci-report ${VERSION}" ]]; then
+            while IFS= read -r asset_name; do
+              [[ -n "$asset_name" ]] || continue
+              if ! download_release_asset_by_name "$release_repo" "$release_metadata" "$asset_name" "$release_dir/$asset_name"; then
+                echo "Failed to download bounded release asset ${asset_name}." >&2
+                exit 1
+              fi
+            done < <(jq -r '.assets[].name' <<<"$release_metadata")
+            verify_release_directory "$VERSION" "$release_dir"
+            extract_viewer_archive "$VERSION" "$release_dir" dist/tooling/viewer
+            extract_cli_archive "$VERSION" "$release_dir" dist/tooling/cli
+            released_version="$(env -i PATH=/usr/bin:/bin HOME="$release_dir" dist/tooling/cli/ci-report version)"
+            if [[ "$released_version" != "ci-report ${VERSION}" ]]; then
               echo "Installed CLI version does not match ${VERSION}." >&2
-              exit 1
-            fi
-            if ! jq -e --arg tag "$VERSION" '.version == $tag and .manifestSchemaVersion == 1' dist/tooling/viewer/version.json >/dev/null; then
-              echo "Installed viewer version metadata does not match ${VERSION} or schema version 1." >&2
               exit 1
             fi
             echo "tooling_source=release" >> "$GITHUB_OUTPUT"
@@ -679,7 +712,7 @@ jobs:
             test -f dist/tooling/viewer/index.html
             chmod +x dist/tooling/cli/ci-report
             test -x dist/tooling/cli/ci-report
-            cli_version="$(dist/tooling/cli/ci-report version)"
+            cli_version="$(env -i PATH=/usr/bin:/bin HOME="$PWD" dist/tooling/cli/ci-report version)"
             if [[ ! "$cli_version" =~ ^ci-report\ v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
               echo "Candidate CLI returned an unexpected version: ${cli_version}." >&2
               exit 1
@@ -689,6 +722,10 @@ jobs:
             echo "Pre-release candidate tooling installed from trusted run ${WINDOW_RUN_ID} attempt ${WINDOW_ATTEMPT} (${cli_version}); not a released consumer smoke test."
           else
             echo "Unsupported tooling mode: ${MODE}." >&2
+            exit 1
+          fi
+          if [[ "$(resolve_ref_commit "$WORKFLOW_REPOSITORY" "$helper_ref")" != "$helper_commit" ]]; then
+            echo "Workflow ref ${helper_ref} moved during tooling resolution; refusing tooling." >&2
             exit 1
           fi
           test -f dist/tooling/cli/ci-report

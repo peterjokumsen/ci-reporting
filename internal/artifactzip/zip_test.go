@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -248,3 +249,62 @@ func FuzzSafeZipEntryName(f *testing.F) {
 		}
 	})
 }
+
+func TestDownloadStreamExtractsValidArchiveAndBoundsErrors(t *testing.T) {
+	archive := buildTestZip(t, []zipTestEntry{{name: "nested/file.txt", content: "hello"}})
+	destination := filepath.Join(t.TempDir(), "artifact")
+	opened := false
+	err := DownloadStream(context.Background(), func(ctx context.Context, args ...string) (io.ReadCloser, error) {
+		opened = true
+		return io.NopCloser(bytes.NewReader(archive)), nil
+	}, "acme/widgets", 42, destination, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !opened {
+		t.Fatal("stream opener was not called")
+	}
+	data, err := os.ReadFile(filepath.Join(destination, "nested", "file.txt"))
+	if err != nil || string(data) != "hello" {
+		t.Fatalf("streamed extraction = %q, %v", data, err)
+	}
+
+	t.Run("open failure", func(t *testing.T) {
+		err := DownloadStream(context.Background(), func(context.Context, ...string) (io.ReadCloser, error) {
+			return nil, errors.New("network")
+		}, "acme/widgets", 42, filepath.Join(t.TempDir(), "out"), 1024)
+		if !errors.Is(err, artifact.ErrDownload) || !strings.Contains(err.Error(), "network") {
+			t.Fatalf("expected download error, got %v", err)
+		}
+	})
+	t.Run("read failure", func(t *testing.T) {
+		err := DownloadStream(context.Background(), func(context.Context, ...string) (io.ReadCloser, error) {
+			return &failingReader{}, nil
+		}, "acme/widgets", 42, filepath.Join(t.TempDir(), "out"), 1024)
+		if !errors.Is(err, artifact.ErrDownload) || !strings.Contains(err.Error(), "read failed") {
+			t.Fatalf("expected stream read error, got %v", err)
+		}
+	})
+	t.Run("invalid archive", func(t *testing.T) {
+		err := DownloadStream(context.Background(), func(context.Context, ...string) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader("not-a-zip")), nil
+		}, "acme/widgets", 42, filepath.Join(t.TempDir(), "out"), 1024)
+		if !errors.Is(err, artifact.ErrIncompatible) || !strings.Contains(err.Error(), "open artifact archive") {
+			t.Fatalf("expected archive error, got %v", err)
+		}
+	})
+	t.Run("unsafe streamed archive", func(t *testing.T) {
+		unsafe := buildTestZip(t, []zipTestEntry{{name: "../escape", content: "x"}})
+		err := DownloadStream(context.Background(), func(context.Context, ...string) (io.ReadCloser, error) {
+			return io.NopCloser(bytes.NewReader(unsafe)), nil
+		}, "acme/widgets", 42, filepath.Join(t.TempDir(), "out"), 1024)
+		if !errors.Is(err, artifact.ErrIncompatible) || !strings.Contains(err.Error(), "unsafe path") {
+			t.Fatalf("expected unsafe archive error, got %v", err)
+		}
+	})
+}
+
+type failingReader struct{}
+
+func (f *failingReader) Read([]byte) (int, error) { return 0, errors.New("read failed") }
+func (f *failingReader) Close() error             { return nil }

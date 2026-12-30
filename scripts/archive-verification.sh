@@ -1,0 +1,571 @@
+#!/usr/bin/env bash
+# Shared hardened archive download/validation/extraction helpers used by release
+# scripts and consumer workflows. Requires bash, gh, jq, tar, unzip and coreutils.
+set -euo pipefail
+
+: "${ARCHIVE_MAX_ENTRIES:=10000}"
+: "${ARCHIVE_MAX_ENTRY_BYTES:=134217728}"
+: "${ARCHIVE_MAX_TOTAL_BYTES:=268435456}"
+: "${ARCHIVE_MAX_COMPRESSED_BYTES:=314572800}"
+
+redact_sensitive_text() {
+  sed -E \
+    -e 's/(gh[pousr]_[A-Za-z0-9_]{8,})/[redacted]/g' \
+    -e 's/(github_pat_[A-Za-z0-9_]{8,})/[redacted]/g' \
+    -e 's/(https?:\/\/[^[:space:]"'"'"'<>?#]+)\?[^[:space:]"'"'"'<>]*/\1?[redacted]/g'
+}
+
+redact_sensitive_file() {
+  if [[ -s "$1" ]]; then
+    redact_sensitive_text < "$1" >&2
+  fi
+}
+
+download_bounded() {
+  local limit="$1" destination="$2"
+  shift 2
+  local error_file="${destination}.download.err" statuses=() producer_status limiter_status size
+  rm -f "$destination" "$error_file"
+  set +e
+  "$@" 2>"$error_file" | head -c $((limit + 1)) > "$destination"
+  statuses=("${PIPESTATUS[@]}")
+  set -e
+  producer_status="${statuses[0]:-1}"
+  limiter_status="${statuses[1]:-1}"
+  size="$(wc -c < "$destination" 2>/dev/null || echo 0)"
+  if (( size > limit )); then
+    echo "download exceeds the ${limit} byte limit" >&2
+    rm -f "$destination" "$error_file"
+    return 1
+  fi
+  if (( producer_status != 0 )); then
+    redact_sensitive_file "$error_file"
+    echo "download failed (exit ${producer_status})" >&2
+    rm -f "$destination" "$error_file"
+    return 1
+  fi
+  if (( limiter_status != 0 )); then
+    echo "bounded download writer failed" >&2
+    rm -f "$destination" "$error_file"
+    return 1
+  fi
+  rm -f "$error_file"
+  return 0
+}
+
+download_artifact_zip_bounded() {
+  local repository="$1" artifact_id="$2" destination="$3" limit="${4:-$ARCHIVE_MAX_COMPRESSED_BYTES}"
+  if [[ ! "$artifact_id" =~ ^[1-9][0-9]*$ ]]; then
+    echo "Invalid artifact id: $artifact_id" >&2
+    return 1
+  fi
+  download_bounded "$limit" "$destination" gh api "repos/${repository}/actions/artifacts/${artifact_id}/zip"
+}
+
+download_release_asset_bounded() {
+  local repository="$1" asset_id="$2" destination="$3" limit="${4:-$ARCHIVE_MAX_COMPRESSED_BYTES}"
+  if [[ ! "$asset_id" =~ ^[1-9][0-9]*$ ]]; then
+    echo "Invalid release asset id: $asset_id" >&2
+    return 1
+  fi
+  download_bounded "$limit" "$destination" \
+    gh api -H "Accept: application/octet-stream" "repos/${repository}/releases/assets/${asset_id}"
+}
+
+release_asset_names() {
+  local tag="$1"
+  jq -cn --arg tag "$tag" '[
+    "ci-report-viewer-\($tag).tar.gz",
+    "ci-report-viewer-\($tag).tar.gz.sha256",
+    "ci-report-cli-\($tag)-linux-amd64.tar.gz",
+    "ci-report-cli-\($tag)-linux-amd64.tar.gz.sha256"
+  ] | sort'
+}
+
+verify_release_metadata() {
+  local tag="$1" metadata="$2" expected_commit="${3:-}"
+  local expected_prerelease=false expected_assets
+  if [[ "$tag" == *-* ]]; then
+    expected_prerelease=true
+  fi
+  expected_assets="$(release_asset_names "$tag")"
+  jq -e --arg tag "$tag" --argjson prerelease "$expected_prerelease" --argjson expected "$expected_assets" --arg commit "$expected_commit" '
+    (.id | type == "number") and .id > 0
+    and .isDraft == false
+    and .tagName == $tag
+    and .isPrerelease == $prerelease
+    and ((.targetCommitish // "") | type == "string")
+    and ($commit == "" or ((.targetCommitish // "") | ascii_downcase) == ($commit | ascii_downcase))
+    and ((.assets // []) as $assets
+      | ($assets | length) == 4
+      and (($assets | map(.name) | sort) == $expected)
+      and (($assets | map(.id) | unique | length) == 4)
+      and all($assets[]; (.id | type == "number") and .id > 0 and .state == "uploaded"))
+  ' <<<"$metadata" >/dev/null
+}
+
+download_release_asset_by_name() {
+  local repo="$1" metadata="$2" name="$3" destination="$4"
+  local asset_id
+  asset_id="$(jq -r --arg name "$name" '[.assets[] | select(.name == $name) | .id] | if length == 1 then .[0] | tostring else empty end' <<<"$metadata" 2>/dev/null || true)"
+  if [[ ! "$asset_id" =~ ^[1-9][0-9]*$ ]]; then
+    echo "Release asset ${name} has an invalid or ambiguous immutable asset id." >&2
+    return 1
+  fi
+  download_release_asset_bounded "$repo" "$asset_id" "$destination" "$ARCHIVE_MAX_COMPRESSED_BYTES"
+}
+
+verify_checksum_file() {
+  local release_dir="$1" archive="$2"
+  local checksum_file="${archive}.sha256"
+  if [[ ! -f "$release_dir/$archive" ]]; then
+    echo "Missing release asset: $release_dir/$archive" >&2
+    return 1
+  fi
+  if [[ ! -f "$release_dir/$checksum_file" ]]; then
+    echo "Missing checksum file: $release_dir/$checksum_file" >&2
+    return 1
+  fi
+  local line expected declared actual
+  line="$(tr -d '\r' < "$release_dir/$checksum_file")"
+  if [[ "$line" == *$'\n'* ]]; then
+    echo "Checksum file ${checksum_file} must contain exactly one line" >&2
+    return 1
+  fi
+  if [[ ! "$line" =~ ^([0-9a-f]{64})\ [\ *](.+)$ ]]; then
+    echo "Checksum file ${checksum_file} has invalid format" >&2
+    return 1
+  fi
+  expected="${BASH_REMATCH[1]}"
+  declared="${BASH_REMATCH[2]}"
+  if [[ "$declared" != "$archive" ]]; then
+    echo "Checksum file ${checksum_file} references ${declared}, expected ${archive}" >&2
+    return 1
+  fi
+  actual="$(sha256sum "$release_dir/$archive" | awk '{print $1}')"
+  if [[ "$actual" != "$expected" ]]; then
+    echo "Checksum mismatch for ${archive}" >&2
+    return 1
+  fi
+  (
+    cd "$release_dir"
+    sha256sum --status -c "$checksum_file"
+  )
+}
+
+normalize_archive_path() {
+  local raw="$1" path="$1" part
+  while [[ "$path" == ./* ]]; do
+    path="${path#./}"
+  done
+  path="${path%/}"
+  if [[ -z "$path" || "$path" == "." ]]; then
+    printf '%s\n' "."
+    return 0
+  fi
+  if [[ "$path" == /* || "$path" == /* || "$path" == *\\* || "$path" == *$'\n'* || "$path" == *$'\r'* || "$path" == -* ]]; then
+    printf 'unsafe archive path %q\n' "$raw" >&2
+    return 1
+  fi
+  local IFS='/'
+  local -a segments=()
+  read -r -a segments <<< "$path"
+  if [[ "${#segments[@]}" -eq 0 ]]; then
+    printf 'unsafe archive path %q\n' "$raw" >&2
+    return 1
+  fi
+  for part in "${segments[@]}"; do
+    if [[ -z "$part" || "$part" == "." || "$part" == ".." ]]; then
+      printf 'unsafe archive path %q\n' "$raw" >&2
+      return 1
+    fi
+  done
+  printf '%s\n' "$path"
+}
+
+validate_extracted_tree() {
+  local directory="$1" label="$2" entries total
+  if find "$directory" -type l -print -quit | grep -q .; then
+    echo "${label} archive contains symbolic links" >&2
+    return 1
+  fi
+  if find "$directory" ! -type f ! -type d -print -quit | grep -q .; then
+    echo "${label} archive contains non-regular files" >&2
+    return 1
+  fi
+  entries="$(find "$directory" | wc -l | tr -d ' ')"
+  if (( entries > ARCHIVE_MAX_ENTRIES )); then
+    echo "${label} archive exceeds ${ARCHIVE_MAX_ENTRIES} entries" >&2
+    return 1
+  fi
+  total="$(find "$directory" -type f -printf '%s\n' | awk '{ total += $1 } END { print total + 0 }')"
+  if (( total > ARCHIVE_MAX_TOTAL_BYTES )); then
+    echo "${label} archive exceeds the ${ARCHIVE_MAX_TOTAL_BYTES} byte extracted size limit" >&2
+    return 1
+  fi
+}
+
+tar_entry_command() {
+  local destination="${ARCHIVE_EXTRACT_DESTINATION:?}" state="${ARCHIVE_EXTRACT_STATE:?}"
+  local name size type mode total count normalized target existing_total existing_count next_total
+  name="${TAR_FILENAME:-}"
+  size="${TAR_SIZE:-}"
+  type="${TAR_FILETYPE:-}"
+  mode="${TAR_MODE:-0644}"
+  if [[ "$type" != "f" ]]; then
+    echo "tar archive contains unsupported entry type ${type} for ${name}" >&2
+    return 1
+  fi
+  if [[ ! "$size" =~ ^[0-9]+$ || "$size" -gt "$ARCHIVE_MAX_ENTRY_BYTES" ]]; then
+    echo "tar archive entry ${name} has invalid or oversized length ${size}" >&2
+    return 1
+  fi
+  normalized="$(normalize_archive_path "$name")" || return 1
+  if [[ "$normalized" == "." ]]; then
+    echo "tar archive contains unexpected root file entry" >&2
+    return 1
+  fi
+  read -r existing_total existing_count < "$state"
+  existing_total="${existing_total:-0}"
+  existing_count="${existing_count:-0}"
+  next_total=$((existing_total + size))
+  if (( existing_count + 1 > ARCHIVE_MAX_ENTRIES )); then
+    echo "tar archive exceeds ${ARCHIVE_MAX_ENTRIES} entries" >&2
+    return 1
+  fi
+  if (( next_total > ARCHIVE_MAX_TOTAL_BYTES )); then
+    echo "tar archive exceeds the ${ARCHIVE_MAX_TOTAL_BYTES} byte extracted size limit" >&2
+    return 1
+  fi
+  target="${destination}/${normalized}"
+  mkdir -p "$(dirname "$target")"
+  head -c $((size + 1)) > "$target"
+  local written
+  written="$(wc -c < "$target" | tr -d ' ')"
+  if (( written != size )); then
+    echo "tar archive entry ${name} was truncated or exceeded its declared size" >&2
+    return 1
+  fi
+  local numeric_mode
+  numeric_mode=$((8#$mode & 0777))
+  chmod "$(printf '%o' "$numeric_mode")" "$target"
+  printf '%s %s\n' "$next_total" "$((existing_count + 1))" > "$state"
+}
+
+extract_tar_gz() {
+  local archive="$1" destination="$2" label="$3"
+  local compressed_size state verbose names normalized duplicates
+  if [[ ! -f "$archive" ]]; then
+    echo "Missing ${label} archive: $archive" >&2
+    return 1
+  fi
+  compressed_size="$(wc -c < "$archive" | tr -d ' ')"
+  if (( compressed_size > ARCHIVE_MAX_COMPRESSED_BYTES )); then
+    echo "${label} archive exceeds compressed size limit" >&2
+    return 1
+  fi
+  if ! names="$(tar -tzf "$archive" 2>/dev/null)"; then
+    echo "${label} archive is not a readable tar.gz archive" >&2
+    return 1
+  fi
+  local count=0 normalized_name list=""
+  while IFS= read -r name; do
+    [[ -z "$name" ]] && continue
+    count=$((count + 1))
+    if (( count > ARCHIVE_MAX_ENTRIES )); then
+      echo "${label} archive exceeds ${ARCHIVE_MAX_ENTRIES} entries" >&2
+      return 1
+    fi
+    if ! normalized_name="$(normalize_archive_path "$name")"; then
+      return 1
+    fi
+    list="${list}${normalized_name}"$'\n'
+  done <<< "$names"
+  duplicates="$(printf '%s' "$list" | sed '/^$/d' | sort | uniq -d | head -n 1)"
+  if [[ -n "$duplicates" ]]; then
+    echo "${label} archive contains duplicate entry: ${duplicates}" >&2
+    return 1
+  fi
+  if ! verbose="$(tar -tvzf "$archive" --numeric-owner 2>/dev/null)"; then
+    echo "${label} archive listing failed" >&2
+    return 1
+  fi
+  if ! printf '%s\n' "$verbose" | awk -v max_entry="$ARCHIVE_MAX_ENTRY_BYTES" -v max_total="$ARCHIVE_MAX_TOTAL_BYTES" -v max_entries="$ARCHIVE_MAX_ENTRIES" '
+    BEGIN { count = 0; total = 0 }
+    {
+      type = substr($1, 1, 1)
+      if (type != "-" && type != "d") {
+        printf "archive contains non-regular entry type in %s\n", $1 > "/dev/stderr"
+        exit 2
+      }
+      size = $3
+      if (size !~ /^[0-9]+$/ || length(size) > 18) {
+        printf "invalid tar entry size %s\n", size > "/dev/stderr"
+        exit 3
+      }
+      count++
+      total += size
+      if (count > max_entries) {
+        printf "tar archive exceeds %d entries\n", max_entries > "/dev/stderr"
+        exit 4
+      }
+      if (size + 0 > max_entry) {
+        printf "tar archive entry exceeds %d bytes\n", max_entry > "/dev/stderr"
+        exit 5
+      }
+      if (total > max_total) {
+        printf "tar archive exceeds %d bytes total\n", max_total > "/dev/stderr"
+        exit 6
+      }
+    }
+  '; then
+    echo "${label} archive failed metadata validation" >&2
+    return 1
+  fi
+  if [[ -e "$destination" && -n "$(ls -A "$destination" 2>/dev/null || true)" ]]; then
+    echo "${label} extraction destination must be empty: $destination" >&2
+    return 1
+  fi
+  mkdir -p "$destination"
+  state="$(mktemp)"
+  printf '0 0\n' > "$state"
+  local self="${BASH_SOURCE[0]}"
+  if ! ARCHIVE_EXTRACT_DESTINATION="$destination" ARCHIVE_EXTRACT_STATE="$state" \
+    tar --no-same-owner --no-same-permissions -xzf "$archive" -C "$destination" \
+      --to-command="bash '$self' _tar-entry"; then
+    rm -f "$state"
+    echo "${label} archive extraction failed" >&2
+    return 1
+  fi
+  rm -f "$state"
+  validate_extracted_tree "$destination" "$label"
+}
+
+escape_unzip_pattern() {
+  local value="$1"
+  value="${value//\\/\\\\}"
+  value="${value//\*/\\*}"
+  value="${value//\?/\\?}"
+  value="${value//\[/\\[}"
+  value="${value//\]/\\]}"
+  printf '%s' "$value"
+}
+
+extract_zip() {
+  local archive="$1" destination="$2" label="$3"
+  local compressed_size names=() meta_lines=() i raw normalized perms size type
+  local seen=" " total=0 count=0 expected_total=0
+  declare -A seen_paths=()
+  if [[ ! -f "$archive" ]]; then
+    echo "Missing ${label} archive: $archive" >&2
+    return 1
+  fi
+  compressed_size="$(wc -c < "$archive" | tr -d ' ')"
+  if (( compressed_size > ARCHIVE_MAX_COMPRESSED_BYTES )); then
+    echo "${label} archive exceeds compressed size limit" >&2
+    return 1
+  fi
+  if ! unzip -Z -t "$archive" >/dev/null 2>&1; then
+    echo "${label} archive is not a readable zip archive" >&2
+    return 1
+  fi
+  if unzip -Z -v "$archive" 2>/dev/null | grep -q 'file security status:[[:space:]]*encrypted'; then
+    echo "${label} archive contains encrypted entries" >&2
+    return 1
+  fi
+  mapfile -t names < <(unzip -Z1 "$archive")
+  mapfile -t meta_lines < <(unzip -Z -l "$archive" | awk '$1 ~ /^[-dlbcps?]/ { print }')
+  if [[ "${#names[@]}" -eq 0 || "${#names[@]}" -gt "$ARCHIVE_MAX_ENTRIES" ]]; then
+    echo "${label} archive exceeds ${ARCHIVE_MAX_ENTRIES} entries (found ${#names[@]})" >&2
+    return 1
+  fi
+  if [[ "${#names[@]}" -ne "${#meta_lines[@]}" ]]; then
+    echo "${label} archive metadata entry count does not match its name list" >&2
+    return 1
+  fi
+  for ((i = 0; i < ${#names[@]}; i++)); do
+    raw="${names[$i]}"
+    normalized="$(normalize_archive_path "$raw")" || return 1
+    if [[ "$normalized" == "." ]]; then
+      echo "${label} archive contains an unexpected root entry" >&2
+      return 1
+    fi
+    if [[ -n "${seen_paths[$normalized]+x}" ]]; then
+      echo "${label} archive contains duplicate entry: ${normalized}" >&2
+      return 1
+    fi
+    seen_paths["$normalized"]=1
+    read -r perms _ _ size _ <<< "${meta_lines[$i]}"
+    type="${perms:0:1}"
+    if [[ "$type" != "-" && "$type" != "d" ]]; then
+      echo "${label} archive contains unsupported entry type ${type} for ${raw}" >&2
+      return 1
+    fi
+    if [[ ! "$size" =~ ^[0-9]+$ || ${#size} -gt 18 ]]; then
+      echo "${label} archive entry ${raw} has invalid size" >&2
+      return 1
+    fi
+    if (( 10#$size > ARCHIVE_MAX_ENTRY_BYTES )); then
+      echo "${label} archive entry ${raw} exceeds ${ARCHIVE_MAX_ENTRY_BYTES} bytes" >&2
+      return 1
+    fi
+    expected_total=$((expected_total + 10#$size))
+    if (( expected_total > ARCHIVE_MAX_TOTAL_BYTES )); then
+      echo "${label} archive exceeds the ${ARCHIVE_MAX_TOTAL_BYTES} byte extracted size limit" >&2
+      return 1
+    fi
+    count=$((count + 1))
+    if (( count > ARCHIVE_MAX_ENTRIES )); then
+      echo "${label} archive exceeds ${ARCHIVE_MAX_ENTRIES} entries" >&2
+      return 1
+    fi
+  done
+  if [[ -e "$destination" && -n "$(ls -A "$destination" 2>/dev/null || true)" ]]; then
+    echo "${label} extraction destination must be empty: $destination" >&2
+    return 1
+  fi
+  mkdir -p "$destination"
+  local escape_status=0
+  local -a statuses=()
+  for ((i = 0; i < ${#names[@]}; i++)); do
+    raw="${names[$i]}"
+    normalized="$(normalize_archive_path "$raw")" || return 1
+    read -r perms _ _ size _ <<< "${meta_lines[$i]}"
+    type="${perms:0:1}"
+    target="${destination}/${normalized}"
+    if [[ "$type" == "d" || "$raw" == */ ]]; then
+      mkdir -p "$target"
+      continue
+    fi
+    mkdir -p "$(dirname "$target")"
+    local escaped
+    escaped="$(escape_unzip_pattern "$raw")"
+    local error_file="${archive}.entry.err"
+    set +e
+    unzip -p "$archive" "$escaped" 2>"$error_file" | head -c $((ARCHIVE_MAX_ENTRY_BYTES + 1)) > "$target"
+    statuses=("${PIPESTATUS[@]}")
+    set -e
+    if (( statuses[0] != 0 )); then
+      redact_sensitive_file "$error_file"
+      rm -f "$error_file"
+      echo "${label} archive entry ${raw} failed extraction" >&2
+      return 1
+    fi
+    rm -f "$error_file"
+    if (( statuses[1] != 0 )); then
+      echo "${label} archive entry ${raw} bounded extraction failed" >&2
+      return 1
+    fi
+    local written
+    written="$(wc -c < "$target" | tr -d ' ')"
+    if (( written > ARCHIVE_MAX_ENTRY_BYTES )); then
+      echo "${label} archive entry ${raw} exceeds ${ARCHIVE_MAX_ENTRY_BYTES} bytes" >&2
+      return 1
+    fi
+    if (( written != 10#$size )); then
+      echo "${label} archive entry ${raw} size does not match archive metadata" >&2
+      return 1
+    fi
+    total=$((total + written))
+    if (( total > ARCHIVE_MAX_TOTAL_BYTES )); then
+      echo "${label} archive exceeds the ${ARCHIVE_MAX_TOTAL_BYTES} byte extracted size limit" >&2
+      return 1
+    fi
+  done
+  validate_extracted_tree "$destination" "$label"
+}
+
+verify_release_directory() {
+  local tag="$1" release_dir="$2"
+  local viewer="ci-report-viewer-${tag}.tar.gz"
+  local cli="ci-report-cli-${tag}-linux-amd64.tar.gz"
+  local entry_count unexpected
+  if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+    echo "Release tag must be a semantic version such as v0.1.0: $tag" >&2
+    return 1
+  fi
+  if [[ ! -d "$release_dir" ]]; then
+    echo "Release directory does not exist: $release_dir" >&2
+    return 1
+  fi
+  if find "$release_dir" -mindepth 1 -type l -print -quit | grep -q .; then
+    echo "Release directory contains symbolic links" >&2
+    return 1
+  fi
+  if find "$release_dir" -mindepth 1 ! -type f ! -type d -print -quit | grep -q .; then
+    echo "Release directory contains non-regular files" >&2
+    return 1
+  fi
+  entry_count="$(find "$release_dir" -mindepth 1 -maxdepth 1 -type f | wc -l | tr -d ' ')"
+  if [[ "$entry_count" != "4" ]]; then
+    echo "Release directory must contain exactly four release assets (found ${entry_count})" >&2
+    return 1
+  fi
+  unexpected="$(
+    find "$release_dir" -mindepth 1 -maxdepth 1 -type f -printf '%f\n' \
+      | awk -v viewer="$viewer" -v viewer_sha="${viewer}.sha256" -v cli="$cli" -v cli_sha="${cli}.sha256" \
+        '$0 != viewer && $0 != viewer_sha && $0 != cli && $0 != cli_sha { print; exit }'
+  )"
+  if [[ -n "$unexpected" ]]; then
+    echo "Release directory contains unexpected asset: ${unexpected}" >&2
+    return 1
+  fi
+  verify_checksum_file "$release_dir" "$viewer"
+  verify_checksum_file "$release_dir" "$cli"
+}
+
+extract_viewer_archive() {
+  local tag="$1" release_dir="$2" destination="$3"
+  local viewer="ci-report-viewer-${tag}.tar.gz"
+  extract_tar_gz "$release_dir/$viewer" "$destination" "Viewer"
+  if [[ ! -f "$destination/index.html" ]]; then
+    echo "Viewer archive is missing index.html" >&2
+    return 1
+  fi
+  if [[ ! -f "$destination/version.json" ]]; then
+    echo "Viewer archive is missing version.json" >&2
+    return 1
+  fi
+  if ! jq -e --arg tag "$tag" '.version == $tag and .manifestSchemaVersion == 1' "$destination/version.json" >/dev/null; then
+    echo "Viewer version.json does not match release tag ${tag} or schema 1" >&2
+    return 1
+  fi
+}
+
+extract_cli_archive() {
+  local tag="$1" release_dir="$2" destination="$3"
+  local cli="ci-report-cli-${tag}-linux-amd64.tar.gz"
+  extract_tar_gz "$release_dir/$cli" "$destination" "CLI"
+  local entries
+  entries="$(find "$destination" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
+  if [[ "$entries" != "1" || ! -x "$destination/ci-report" ]]; then
+    echo "CLI archive must contain only the ci-report executable" >&2
+    return 1
+  fi
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  if [[ "${1:-}" == "_tar-entry" ]]; then
+    tar_entry_command
+    exit $?
+  fi
+  if [[ $# -lt 1 ]]; then
+    echo "Usage: $0 <extract-zip|extract-tar-gz|verify-release-dir|...> [args]" >&2
+    exit 2
+  fi
+  command="$1"
+  shift
+  case "$command" in
+    download-artifact) download_artifact_zip_bounded "$@" ;;
+    download-release-asset) download_release_asset_bounded "$@" ;;
+    verify-checksum) verify_checksum_file "$@" ;;
+    verify-release-metadata) verify_release_metadata "$@" ;;
+    download-release-asset) download_release_asset_by_name "$@" ;;
+    verify-release-dir) verify_release_directory "$@" ;;
+    extract-zip) extract_zip "$@" ;;
+    extract-tar-gz) extract_tar_gz "$@" ;;
+    extract-viewer) extract_viewer_archive "$@" ;;
+    extract-cli) extract_cli_archive "$@" ;;
+    *) echo "Unknown archive verification command: $command" >&2; exit 2 ;;
+  esac
+fi

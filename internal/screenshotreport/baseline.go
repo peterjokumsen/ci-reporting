@@ -85,6 +85,7 @@ type BaselineOptions struct {
 	Projects        []string
 	Expected        []ExpectedScenario
 	Runner          CommandRunner
+	StreamRunner    ghapi.StreamRunner
 }
 
 // BaselineSelection describes the baseline choice and why it was made.
@@ -154,7 +155,7 @@ func runGhCommand(ctx context.Context, executable string, args ...string) ([]byt
 	command.Stdout = &stdout
 	command.Stderr = &stderr
 	if err := command.Run(); err != nil {
-		message := strings.TrimSpace(stderr.String())
+		message := strings.TrimSpace(ghapi.Redact(stderr.String()))
 		if message != "" {
 			return nil, fmt.Errorf("%w: %s", err, message)
 		}
@@ -716,7 +717,19 @@ func aggregateProjectUnavailable(outcomes map[string]*baselineOutcomes) (string,
 }
 
 func normalizeBaselineOptions(opts BaselineOptions) (BaselineOptions, error) {
-	if opts.Runner == nil {
+	if opts.Runner == nil && opts.StreamRunner == nil {
+		opts.Runner = GhCommandRunner
+		opts.StreamRunner = ghapi.DefaultStreamCall
+	} else if opts.StreamRunner == nil {
+		runner := opts.Runner
+		opts.StreamRunner = func(ctx context.Context, args ...string) (io.ReadCloser, error) {
+			data, err := runner(ctx, args...)
+			if err != nil {
+				return nil, err
+			}
+			return io.NopCloser(bytes.NewReader(data)), nil
+		}
+	} else if opts.Runner == nil {
 		opts.Runner = GhCommandRunner
 	}
 	if len(opts.Workflows) == 0 {
@@ -1126,6 +1139,9 @@ func decodeBaselineArtifactsPage(raw []byte) ([]ghArtifact, int, error) {
 }
 
 func downloadArtifact(ctx context.Context, opts BaselineOptions, artifactID int64, destination string) error {
+	if opts.StreamRunner != nil {
+		return artifactzip.DownloadStream(ctx, opts.StreamRunner, opts.Repository, artifactID, destination, artifactzip.DefaultMaxBytes)
+	}
 	return artifactzip.Download(ctx, opts.Runner, opts.Repository, artifactID, destination, artifactzip.DefaultMaxBytes)
 }
 

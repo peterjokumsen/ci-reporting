@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"os"
@@ -87,6 +88,13 @@ func TestSecurityDocumentationAndWorkflowBoundaries(t *testing.T) {
 	)
 	securityPolicy := readContractFile(t, root, "SECURITY.md")
 	requireText(t, "SECURITY.md", securityPolicy, "GitHub Security Advisories", "docs/security.md")
+	requireText(t, "docs/security.md", securityDoc,
+		"scripts/archive-verification.sh",
+		"bounded writers",
+		"exact resolved workflow-ref commit",
+		"signed asset redirect",
+		"credential-free environments",
+	)
 	readme := readContractFile(t, root, "README.md")
 	requireText(t, "README.md", readme, "docs/security.md")
 
@@ -145,8 +153,8 @@ func TestVerifyReleaseAssetsRejectsUnsafeArchives(t *testing.T) {
 		want       string
 		checksumFn func(*testing.T, string, string)
 	}{
-		{name: "path traversal", viewer: []unsafeTarEntry{{name: "../escape", content: "x"}, validViewer[0], validViewer[1]}, cli: validCLI, want: "unsafe path"},
-		{name: "absolute path", viewer: []unsafeTarEntry{{name: "/tmp/escape", content: "x"}, validViewer[0], validViewer[1]}, cli: validCLI, want: "unsafe path"},
+		{name: "path traversal", viewer: []unsafeTarEntry{{name: "../escape", content: "x"}, validViewer[0], validViewer[1]}, cli: validCLI, want: "unsafe archive path"},
+		{name: "absolute path", viewer: []unsafeTarEntry{{name: "/tmp/escape", content: "x"}, validViewer[0], validViewer[1]}, cli: validCLI, want: "unsafe archive path"},
 		{name: "symlink", viewer: []unsafeTarEntry{{name: "link", typeflag: tar.TypeSymlink, linkname: "/etc/passwd", mode: 0o777}, validViewer[0], validViewer[1]}, cli: validCLI, want: "non-regular"},
 		{name: "hardlink", viewer: []unsafeTarEntry{{name: "link", typeflag: tar.TypeLink, linkname: "index.html"}, validViewer[0], validViewer[1]}, cli: validCLI, want: "non-regular"},
 		{name: "duplicate entry", viewer: []unsafeTarEntry{validViewer[0], validViewer[0], validViewer[1]}, cli: validCLI, want: "duplicate entry"},
@@ -234,6 +242,91 @@ func TestCheckReleaseAvailabilityRejectsAmbiguousReleaseAndAssetSets(t *testing.
 				if !strings.Contains(text, want) {
 					t.Fatalf("output missing %q:\n%s", want, text)
 				}
+			}
+		})
+	}
+}
+
+func TestArchiveVerificationLibraryBoundsDownloadsAndExtraction(t *testing.T) {
+	root := repoRoot(t)
+	library := filepath.Join(root, "scripts", "archive-verification.sh")
+
+	t.Run("bounded download rejects overflow and accepts boundary", func(t *testing.T) {
+		dir := t.TempDir()
+		script := `set -euo pipefail
+source "$1"
+download_bounded 8 "$2/ok.bin" bash -c "printf '12345678'"
+if download_bounded 8 "$2/too-big.bin" bash -c "printf '123456789'"; then
+  echo "oversized download unexpectedly succeeded" >&2
+  exit 1
+fi
+test ! -e "$2/too-big.bin"
+`
+		cmd := exec.Command("bash", "-c", script, "_", library, dir)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("bounded download test failed: %v\n%s", err, output)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "ok.bin"))
+		if err != nil || string(data) != "12345678" {
+			t.Fatalf("bounded download content = %q, %v", data, err)
+		}
+	})
+
+	zipArchive := filepath.Join(t.TempDir(), "test.zip")
+	var buffer bytes.Buffer
+	zipWriter := zip.NewWriter(&buffer)
+	for _, entry := range []struct{ name, content string }{{"dir/a.txt", "abc"}, {"dir/b.txt", "def"}} {
+		writer, err := zipWriter.Create(entry.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.Write([]byte(entry.content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zipWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(zipArchive, buffer.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		env  string
+		want string
+	}{
+		"entry count": {env: "ARCHIVE_MAX_ENTRIES=1", want: "exceeds"},
+		"entry size":  {env: "ARCHIVE_MAX_ENTRY_BYTES=2", want: "exceeds"},
+		"total size":  {env: "ARCHIVE_MAX_TOTAL_BYTES=5", want: "exceeds"},
+	} {
+		t.Run("zip "+name, func(t *testing.T) {
+			dest := filepath.Join(t.TempDir(), "out")
+			cmd := exec.Command("bash", library, "extract-zip", zipArchive, dest, "fixture")
+			cmd.Env = append(os.Environ(), tc.env)
+			output, err := cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(output), tc.want) {
+				t.Fatalf("extract-zip error=%v output=%s", err, output)
+			}
+		})
+	}
+
+	tarArchive := filepath.Join(t.TempDir(), "test.tar.gz")
+	writeTarGzFixture(t, tarArchive, []unsafeTarEntry{{name: "a.txt", content: "abc"}, {name: "b.txt", content: "def"}})
+	for name, tc := range map[string]struct {
+		env  string
+		want string
+	}{
+		"entry count": {env: "ARCHIVE_MAX_ENTRIES=1", want: "exceeds"},
+		"entry size":  {env: "ARCHIVE_MAX_ENTRY_BYTES=2", want: "exceeds"},
+		"total size":  {env: "ARCHIVE_MAX_TOTAL_BYTES=5", want: "exceeds"},
+		"compressed":  {env: "ARCHIVE_MAX_COMPRESSED_BYTES=5", want: "compressed size limit"},
+	} {
+		t.Run("tar "+name, func(t *testing.T) {
+			dest := filepath.Join(t.TempDir(), "out")
+			cmd := exec.Command("bash", library, "extract-tar-gz", tarArchive, dest, "fixture")
+			cmd.Env = append(os.Environ(), tc.env)
+			output, err := cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(output), tc.want) {
+				t.Fatalf("extract-tar-gz error=%v output=%s", err, output)
 			}
 		})
 	}

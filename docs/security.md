@@ -39,18 +39,30 @@ screenshots or production secrets.
   archives reject traversal/absolute/NUL/backslash paths, duplicate entries,
   symlinks/hardlinks and unsupported types, with bounded entry count (10,000),
   per-entry (128 MiB) and total decompressed (256 MiB) sizes; CLI archives must
-  contain only the `ci-report` executable. `verify-release-assets.sh` validates
-  checksum line format/filename/digest before extraction and rejects unsafe tar
-  entries before extracting into a private temporary directory.
+  contain only the `ci-report` executable. `verify-release-assets.sh` and the
+  shared `scripts/archive-verification.sh` helper validate checksum
+  line/filename/digest format and enforce compressed (300 MiB), per-entry
+  (128 MiB), total decompressed (256 MiB), entry-count, duplicate, traversal and
+  symlink/regular-file restrictions before and during extraction. Consumer
+  workflows fetch that helper from the exact resolved workflow-ref commit (and
+  revalidate the ref did not move), without checking out consumer code.
+  Release/artifact downloads stream through bounded writers; oversized responses
+  are rejected while reading rather than after buffering to memory or disk.
 - **Images and untrusted evidence:** PNG dimensions are checked with
   `image.DecodeConfig`, bounded to 16384 px per side and 32M pixels before decode;
   parsed PNGs are revalidated; corrupt/truncated/non-regular images fail closed.
   Malformed JSON/HTML/URL inputs fail validation or are strictly escaped.
 - **Credential and log exposure:** API errors include bounded sanitized GitHub
-  response messages, never request headers; release tooling redacts supplied tokens
-  and common GitHub token patterns; CLI summaries strip control/backtick/newline
-  characters from untrusted metadata; release and report workflows fail closed
-  before writing or publishing on validation errors.
+  response messages, never request headers; release tooling redacts supplied
+  tokens, common GitHub token patterns and URL query/signed parameters from
+  errors and retry logs; CLI summaries strip control/backtick/newline characters
+  from untrusted metadata; release and report workflows fail closed before
+  writing or publishing on validation errors. Release HTTP endpoints require
+  HTTPS outside loopback tests, restrict credential-bearing requests/redirects
+  to trusted hosts, and strip authorization/cookies when following an allowed
+  signed asset redirect. Downloaded/staged release executables run only in
+  isolated credential-free environments for version verification, separate from
+  passive checksum/archive validation and privileged publication.
 - **Quotas and resource bounds:** GitHub API reads use bounded pagination and
   retries (≤5 attempts), artifact downloads are bounded, snapshot discovery is
   bounded (5 pages × 50 runs, 10 artifact/job pages), retention defaults to

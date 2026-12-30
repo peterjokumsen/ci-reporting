@@ -4,6 +4,10 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -166,3 +170,89 @@ func TestReadTarGzFuzzSeeds(t *testing.T) {
 		}
 	}
 }
+
+func TestReleaseClientRequiresHTTPSRestrictsRedirectsAndRedactsSignedURLs(t *testing.T) {
+	client, err := NewClient(testRepo, "raw-secret-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.resolveURL("http://api.github.com/repos/o/r"); err == nil || !strings.Contains(err.Error(), "HTTPS") {
+		t.Fatalf("http production endpoint error = %v, want HTTPS rejection", err)
+	}
+	localClient := &Client{BaseURL: "http://127.0.0.1:8080"}
+	if _, err := localClient.resolveURL("http://127.0.0.1:8080/test"); err != nil {
+		t.Fatalf("loopback http should remain allowed for local tests: %v", err)
+	}
+	if _, err := client.resolveURL(`https://api.github.com/x?signature=secret`); err != nil {
+		t.Fatalf("trusted HTTPS URL rejected: %v", err)
+	}
+
+	t.Run("redirect to untrusted host rejected for normal requests", func(t *testing.T) {
+		transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusFound,
+				Header:     http.Header{"Location": []string{"https://evil.example/next?signature=secret"}},
+				Body:       io.NopCloser(strings.NewReader("")),
+				Request:    req,
+			}, nil
+		})
+		c := &Client{BaseURL: "https://api.github.com", Repo: testRepo, Token: "raw-secret-token", HTTP: &http.Client{Transport: transport}, MaxAttempts: 1}
+		_, err := c.GetReleaseByID(context.Background(), 1)
+		if err == nil || !strings.Contains(err.Error(), "untrusted host") {
+			t.Fatalf("redirect error = %v, want untrusted host rejection", err)
+		}
+		if strings.Contains(err.Error(), "signature=secret") || strings.Contains(err.Error(), "raw-secret-token") {
+			t.Fatalf("redirect error leaked sensitive data: %s", err)
+		}
+	})
+
+	t.Run("asset redirects strip credentials on untrusted HTTPS host", func(t *testing.T) {
+		requests := 0
+		transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			requests++
+			if requests == 1 {
+				if req.Header.Get("Authorization") == "" {
+					t.Fatal("initial API request missing authorization")
+				}
+				return &http.Response{
+					StatusCode: http.StatusFound,
+					Header:     http.Header{"Location": []string{"https://release-assets.githubusercontent.com/signed?signature=secret"}},
+					Body:       io.NopCloser(strings.NewReader("")),
+					Request:    req,
+				}, nil
+			}
+			if req.Header.Get("Authorization") != "" || req.Header.Get("Cookie") != "" {
+				t.Fatalf("credentials leaked to redirect host: %v", req.Header)
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("asset")), Header: http.Header{}, Request: req}, nil
+		})
+		c := &Client{BaseURL: "https://api.github.com", Repo: testRepo, Token: "raw-secret-token", HTTP: &http.Client{Transport: transport}, MaxAttempts: 1}
+		data, err := c.DownloadAsset(context.Background(), 42)
+		if err != nil || string(data) != "asset" {
+			t.Fatalf("asset download = %q err=%v", data, err)
+		}
+		if requests != 2 {
+			t.Fatalf("requests = %d, want 2", requests)
+		}
+	})
+
+	t.Run("transport error redacts signed URL query and token", func(t *testing.T) {
+		transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return nil, &url.Error{Op: "Get", URL: "https://api.github.com/repos/o/r/releases/1?signature=secret&token=raw-secret-token", Err: errors.New("dial failed raw-secret-token")}
+		})
+		c := &Client{BaseURL: "https://api.github.com", Repo: testRepo, Token: "raw-secret-token", HTTP: &http.Client{Transport: transport}, MaxAttempts: 1}
+		_, err := c.GetReleaseByID(context.Background(), 1)
+		if err == nil {
+			t.Fatal("expected transport failure")
+		}
+		for _, forbidden := range []string{"signature=secret", "raw-secret-token"} {
+			if strings.Contains(err.Error(), forbidden) {
+				t.Fatalf("transport error leaked %q: %s", forbidden, err)
+			}
+		}
+	})
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
