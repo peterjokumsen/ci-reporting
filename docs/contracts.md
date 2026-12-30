@@ -62,6 +62,18 @@ projections above are frozen.
   status, so CLI and viewer must be upgraded together on the same exact tag.
   New viewers continue to accept legacy v0.x manifests without these fields.
 
+### Local developer tooling contract
+
+The local Sonar preflight/result contract is separate repository developer
+tooling, not a consumer report-viewer schema or public product API. Its v1
+schema and examples live under
+[`contracts/sonar-local/v1/`](../contracts/sonar-local/v1/result.schema.json),
+with invocation, exit codes, isolation and advisory semantics documented in
+[`docs/sonar-local.md`](sonar-local.md). The machine contract uses
+`schemaVersion: 1`, includes candidate/project/scope/task/gate/findings fields
+and never contains credentials. It does not alter the public CLI/workflow
+surface in `contracts/public-api.json`.
+
 ## Compatibility rules
 
 1. **Additive fields:** new optional fields may be added to manifest,
