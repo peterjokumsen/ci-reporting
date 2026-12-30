@@ -16,7 +16,11 @@ import (
 	"time"
 )
 
-const checksumSuffix = ".sha256"
+const (
+	checksumSuffix       = ".sha256"
+	sha256DigestPrefix   = "sha256:"
+	sha256DigestHexChars = 64
+)
 
 func assetNames(tag string) []string {
 	viewer := viewerArchiveName(tag)
@@ -231,36 +235,58 @@ func downloadRemoteAssetFiles(ctx context.Context, client *Client, tag string, e
 	verified := make(verifiedRemoteAssets, len(exact))
 	for _, name := range assetNames(tag) {
 		asset := exact[name]
-		if asset.State != "uploaded" {
-			return nil, nil, fmt.Errorf("remote asset %s has state %q, expected uploaded", name, asset.State)
+		if err := validateRemoteAssetMetadata(name, asset); err != nil {
+			return nil, nil, err
 		}
-		if asset.Size <= 0 {
-			return nil, nil, fmt.Errorf("remote asset %s has invalid size %d", name, asset.Size)
-		}
-		if asset.Digest != "" {
-			if !strings.HasPrefix(asset.Digest, "sha256:") || len(asset.Digest) != len("sha256:")+64 {
-				return nil, nil, fmt.Errorf("remote asset %s has invalid digest %q", name, asset.Digest)
-			}
-			for _, char := range strings.TrimPrefix(asset.Digest, "sha256:") {
-				if (char < '0' || char > '9') && (char < 'a' || char > 'f') {
-					return nil, nil, fmt.Errorf("remote asset %s has invalid digest %q", name, asset.Digest)
-				}
-			}
-		}
-		data, err := client.DownloadAsset(ctx, asset.ID)
+		data, err := downloadAndVerifyRemoteAsset(ctx, client, name, asset)
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to download remote asset %s: %w", name, err)
-		}
-		if int64(len(data)) != asset.Size {
-			return nil, nil, fmt.Errorf("remote asset %s is incomplete: API reports %d bytes, download returned %d", name, asset.Size, len(data))
-		}
-		if asset.Digest != "" && "sha256:"+sha256Hex(data) != asset.Digest {
-			return nil, nil, fmt.Errorf("remote asset %s content digest does not match GitHub metadata", name)
+			return nil, nil, err
 		}
 		files[name] = data
 		verified[name] = verifiedRemoteAsset{ID: asset.ID, SHA256: sha256Hex(data)}
 	}
 	return files, verified, nil
+}
+
+func validateRemoteAssetMetadata(name string, asset Asset) error {
+	if asset.State != "uploaded" {
+		return fmt.Errorf("remote asset %s has state %q, expected uploaded", name, asset.State)
+	}
+	if asset.Size <= 0 {
+		return fmt.Errorf("remote asset %s has invalid size %d", name, asset.Size)
+	}
+	if !validRemoteAssetDigest(asset.Digest) {
+		return fmt.Errorf("remote asset %s has invalid digest %q", name, asset.Digest)
+	}
+	return nil
+}
+
+func validRemoteAssetDigest(digest string) bool {
+	if digest == "" {
+		return true
+	}
+	if !strings.HasPrefix(digest, sha256DigestPrefix) || len(digest) != len(sha256DigestPrefix)+sha256DigestHexChars {
+		return false
+	}
+	if digest != strings.ToLower(digest) {
+		return false
+	}
+	_, err := hex.DecodeString(strings.TrimPrefix(digest, sha256DigestPrefix))
+	return err == nil
+}
+
+func downloadAndVerifyRemoteAsset(ctx context.Context, client *Client, name string, asset Asset) ([]byte, error) {
+	data, err := client.DownloadAsset(ctx, asset.ID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to download remote asset %s: %w", name, err)
+	}
+	if int64(len(data)) != asset.Size {
+		return nil, fmt.Errorf("remote asset %s is incomplete: API reports %d bytes, download returned %d", name, asset.Size, len(data))
+	}
+	if asset.Digest != "" && sha256DigestPrefix+sha256Hex(data) != asset.Digest {
+		return nil, fmt.Errorf("remote asset %s content digest does not match GitHub metadata", name)
+	}
+	return data, nil
 }
 
 func compareRemoteAssetsToLocal(tag string, files map[string][]byte, verified verifiedRemoteAssets, local map[string][]byte) error {
