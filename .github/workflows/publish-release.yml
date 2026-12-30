@@ -58,6 +58,7 @@ jobs:
           go run ./cmd/ci-release plan --outputs-file "${GITHUB_OUTPUT:?}"
 
       - name: Checkout release commit
+        if: ${{ steps.target.outputs.mode != 'verify-published' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.target.outputs.sha }}
@@ -66,6 +67,7 @@ jobs:
           fetch-depth: 1
 
       - name: Verify checked out release commit
+        if: ${{ steps.target.outputs.mode != 'verify-published' }}
         env:
           TARGET_SHA: ${{ steps.target.outputs.sha }}
           RELEASE_TAG: ${{ steps.target.outputs.tag }}
@@ -89,6 +91,7 @@ jobs:
           echo "Building release assets from verified commit ${actual}."
 
       - name: Build Go release sources
+        if: ${{ steps.target.outputs.mode != 'verify-published' }}
         working-directory: source
         run: |
           set -euo pipefail
@@ -96,32 +99,39 @@ jobs:
           go build ./...
 
       - name: Test Go release sources
+        if: ${{ steps.target.outputs.mode != 'verify-published' }}
         working-directory: source
         run: go test ./...
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: ${{ steps.target.outputs.mode != 'verify-published' }}
         with:
           version: 10
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ steps.target.outputs.mode != 'verify-published' }}
         with:
           node-version: '22'
           cache: 'pnpm'
           cache-dependency-path: source/web/pnpm-lock.yaml
 
       - name: Install web dependencies
+        if: ${{ steps.target.outputs.mode != 'verify-published' }}
         working-directory: source/web
         run: pnpm install --frozen-lockfile
 
       - name: Test web viewer
+        if: ${{ steps.target.outputs.mode != 'verify-published' }}
         working-directory: source/web
         run: pnpm test --watch=false
 
       - name: Build web viewer
+        if: ${{ steps.target.outputs.mode != 'verify-published' }}
         working-directory: source/web
         run: pnpm build
 
       - name: Package and verify versioned release assets
+        if: ${{ steps.target.outputs.mode != 'verify-published' }}
         shell: bash
         env:
           RELEASE_TAG: ${{ steps.target.outputs.tag }}

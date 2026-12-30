@@ -620,6 +620,7 @@ func TestReleaseLifecycleDocumentationContracts(t *testing.T) {
 		"independently packaged",
 		"numeric REST release/asset IDs",
 		"digest",
+		"verify-published",
 	)
 }
 

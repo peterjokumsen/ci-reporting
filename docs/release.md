@@ -65,13 +65,17 @@ Release PRs update `CHANGELOG.md`, `web/package.json` and
    `main` (`ahead` or `identical`), and that a completed successful
    `ci-success` GitHub Actions check exists for that SHA. Missing/mismatched
    metadata, moved tags, off-`main` commits or missing/failed CI fail closed
-   before mutation.
-6. Trusted orchestration is checked out separately into `orchestration/`; the
-   release commit is checked out into `source/` and verified to equal the
-   resolved SHA. For stable tags, `web/package.json`, the release-please
-   manifest and `internal/version.FallbackVersion` must match the exact tag so
-   mismatched tooling/source versions fail closed. Go/web tests and builds run
-   from that commit; packaging and verification use trusted scripts from
+   before mutation. When the resolved mode is `verify-published`, the workflow
+   skips source checkout, source verification, builds, tests and asset
+   packaging entirely and verifies the existing release from remote metadata and
+   assets only, with no publication mutation.
+6. For draft/create publication modes, trusted orchestration is checked out
+   separately into `orchestration/`; the release commit is checked out into
+   `source/` and verified to equal the resolved SHA. For stable tags,
+   `web/package.json`, the release-please manifest and
+   `internal/version.FallbackVersion` must match the exact tag so mismatched
+   tooling/source versions fail closed. Go/web tests and builds run from that
+   commit; packaging and verification use trusted scripts from
    `orchestration/`.
 7. The CLI is built with the tag injected into `internal/version.Version` and
    must print exactly `ci-report <tag>`. The viewer is packaged with
@@ -166,8 +170,10 @@ Dispatch `publish-release` from `main` with an exact `version` (and optionally
   validates metadata/tag/commit/`main`/CI, resumes/reconciles assets, verifies
   remotely and publishes with the matching `prerelease` flag. Stable drafts
   recover without creating a new version.
-- **Existing published release**: verifies all four assets and returns success
-  without overwriting anything; missing/invalid published assets fail closed.
+- **Existing published release**: `verify-published` skips source checkout,
+  build, tests and packaging, verifies all four remote assets and returns
+  success without overwriting anything; missing/invalid published assets fail
+  closed.
 - **New pre-release tag** (for example `v0.2.0-rc.1`): tag must include a
   pre-release suffix, must not exist and must have no release. The dispatch
   commit on `main` must have a successful `ci-success` check. The workflow
