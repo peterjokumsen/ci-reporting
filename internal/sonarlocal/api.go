@@ -1,0 +1,463 @@
+package sonarlocal
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// ErrAuthentication classifies rejected developer credentials without
+// exposing credential values.
+var ErrAuthentication = errors.New("sonar authentication failed")
+
+// HTTPOptions configures the bounded read-only SonarCloud API client.
+type HTTPOptions struct {
+	BaseURL        string
+	Token          string
+	Client         *http.Client
+	MaxAttempts    int
+	BaseDelay      time.Duration
+	MaxDelay       time.Duration
+	RequestTimeout time.Duration
+	MaxPages       int
+	PageSize       int
+	Sleep          func(context.Context, time.Duration) error
+}
+
+// HTTPClient implements bounded read-only SonarCloud API access.
+type HTTPClient struct {
+	baseURL        string
+	token          string
+	client         *http.Client
+	maxAttempts    int
+	baseDelay      time.Duration
+	maxDelay       time.Duration
+	requestTimeout time.Duration
+	maxPages       int
+	pageSize       int
+	sleep          func(context.Context, time.Duration) error
+}
+
+// NewHTTPClient validates options and builds a bounded GET-only client.
+func NewHTTPClient(options HTTPOptions) (*HTTPClient, error) {
+	parsed, err := url.Parse(strings.TrimSpace(options.BaseURL))
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+		return nil, fmt.Errorf("invalid Sonar API base URL")
+	}
+	client := options.Client
+	if client == nil {
+		client = &http.Client{}
+	}
+	maxAttempts := options.MaxAttempts
+	if maxAttempts <= 0 {
+		maxAttempts = 3
+	}
+	if maxAttempts > 5 {
+		maxAttempts = 5
+	}
+	baseDelay := options.BaseDelay
+	if baseDelay <= 0 {
+		baseDelay = 150 * time.Millisecond
+	}
+	maxDelay := options.MaxDelay
+	if maxDelay <= 0 {
+		maxDelay = 2 * time.Second
+	}
+	requestTimeout := options.RequestTimeout
+	if requestTimeout <= 0 {
+		requestTimeout = 15 * time.Second
+	}
+	maxPages := options.MaxPages
+	if maxPages <= 0 {
+		maxPages = 20
+	}
+	pageSize := options.PageSize
+	if pageSize <= 0 {
+		pageSize = 100
+	}
+	if pageSize > 500 {
+		pageSize = 500
+	}
+	sleep := options.Sleep
+	if sleep == nil {
+		sleep = sleepContext
+	}
+	return &HTTPClient{
+		baseURL:        strings.TrimRight(parsed.String(), "/"),
+		token:          strings.TrimSpace(options.Token),
+		client:         client,
+		maxAttempts:    maxAttempts,
+		baseDelay:      baseDelay,
+		maxDelay:       maxDelay,
+		requestTimeout: requestTimeout,
+		maxPages:       maxPages,
+		pageSize:       pageSize,
+		sleep:          sleep,
+	}, nil
+}
+
+func (c *HTTPClient) getJSON(ctx context.Context, path string, query url.Values, output any) error {
+	endpoint := c.baseURL + path
+	if len(query) > 0 {
+		endpoint += "?" + query.Encode()
+	}
+	var lastErr error
+	for attempt := 1; attempt <= c.maxAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		requestCtx, cancel := context.WithTimeout(ctx, c.requestTimeout)
+		request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			cancel()
+			return fmt.Errorf("create Sonar API request: %w", err)
+		}
+		request.Header.Set("Accept", "application/json")
+		if c.token != "" {
+			request.Header.Set("Authorization", "Bearer "+c.token)
+		}
+		response, err := c.client.Do(request)
+		if err != nil {
+			cancel()
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			lastErr = fmt.Errorf("Sonar API request failed: %w", err)
+			if attempt < c.maxAttempts {
+				if sleepErr := c.sleep(ctx, c.retryDelay(attempt)); sleepErr != nil {
+					return sleepErr
+				}
+				continue
+			}
+			return lastErr
+		}
+		body, readErr := io.ReadAll(io.LimitReader(response.Body, 8<<20))
+		closeErr := response.Body.Close()
+		cancel()
+		if readErr != nil {
+			return fmt.Errorf("read Sonar API response: %w", readErr)
+		}
+		if closeErr != nil {
+			return fmt.Errorf("close Sonar API response: %w", closeErr)
+		}
+		if response.StatusCode >= 200 && response.StatusCode < 300 {
+			if err := json.Unmarshal(body, output); err != nil {
+				return fmt.Errorf("decode Sonar API response from %s: %w", path, err)
+			}
+			return nil
+		}
+		message := sonarErrorMessage(body, response.StatusCode)
+		message = RedactSecrets(message, c.token)
+		switch {
+		case response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden:
+			return fmt.Errorf("%w: %s", ErrAuthentication, message)
+		case response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500:
+			lastErr = fmt.Errorf("Sonar API %s: %s", path, message)
+			if attempt < c.maxAttempts {
+				if sleepErr := c.sleep(ctx, c.retryDelay(attempt)); sleepErr != nil {
+					return sleepErr
+				}
+				continue
+			}
+			return lastErr
+		default:
+			return fmt.Errorf("Sonar API %s: %s", path, message)
+		}
+	}
+	if lastErr != nil {
+		return lastErr
+	}
+	return errors.New("Sonar API request failed")
+}
+
+func (c *HTTPClient) retryDelay(attempt int) time.Duration {
+	delay := c.baseDelay
+	for step := 1; step < attempt; step++ {
+		delay *= 2
+		if delay >= c.maxDelay {
+			return c.maxDelay
+		}
+	}
+	if delay > c.maxDelay {
+		return c.maxDelay
+	}
+	return delay
+}
+
+func sonarErrorMessage(body []byte, status int) string {
+	var document struct {
+		Errors []struct {
+			Msg string `json:"msg"`
+		} `json:"errors"`
+	}
+	if err := json.Unmarshal(body, &document); err == nil && len(document.Errors) > 0 {
+		messages := make([]string, 0, len(document.Errors))
+		for _, item := range document.Errors {
+			if strings.TrimSpace(item.Msg) != "" {
+				messages = append(messages, strings.TrimSpace(item.Msg))
+			}
+		}
+		if len(messages) > 0 {
+			return fmt.Sprintf("HTTP %d: %s", status, strings.Join(messages, "; "))
+		}
+	}
+	return fmt.Sprintf("HTTP %d", status)
+}
+
+func (c *HTTPClient) CheckOrganization(ctx context.Context, organization string) (OrganizationCapability, error) {
+	var document struct {
+		Organization struct {
+			Key          string `json:"key"`
+			Subscription string `json:"subscription"`
+		} `json:"organization"`
+	}
+	query := url.Values{"organization": {organization}}
+	if err := c.getJSON(ctx, "/api/navigation/organization", query, &document); err != nil {
+		return OrganizationCapability{}, err
+	}
+	if strings.TrimSpace(document.Organization.Subscription) == "" {
+		return OrganizationCapability{}, errors.New("Sonar organization response is missing subscription capability")
+	}
+	if document.Organization.Key != "" && document.Organization.Key != organization {
+		return OrganizationCapability{}, fmt.Errorf("Sonar organization response %q does not match %q", document.Organization.Key, organization)
+	}
+	return OrganizationCapability{Subscription: document.Organization.Subscription}, nil
+}
+
+func (c *HTTPClient) CheckProject(ctx context.Context, organization, projectKey string) (ProjectCapability, error) {
+	var document struct {
+		Component struct {
+			Key          string `json:"key"`
+			Organization string `json:"organization"`
+			Qualifier    string `json:"qualifier"`
+		} `json:"component"`
+	}
+	query := url.Values{"component": {projectKey}, "organization": {organization}}
+	if err := c.getJSON(ctx, "/api/components/show", query, &document); err != nil {
+		return ProjectCapability{}, err
+	}
+	if document.Component.Key == "" {
+		return ProjectCapability{}, errors.New("Sonar project response is missing component identity")
+	}
+	return ProjectCapability{
+		Key:          document.Component.Key,
+		Organization: document.Component.Organization,
+		Qualifier:    document.Component.Qualifier,
+	}, nil
+}
+
+func (c *HTTPClient) ListBranches(ctx context.Context, organization, projectKey string) ([]BranchSummary, error) {
+	var document struct {
+		Branches []struct {
+			Name   string `json:"name"`
+			IsMain bool   `json:"isMain"`
+		} `json:"branches"`
+	}
+	query := url.Values{"project": {projectKey}, "organization": {organization}}
+	if err := c.getJSON(ctx, "/api/project_branches/list", query, &document); err != nil {
+		return nil, err
+	}
+	branches := make([]BranchSummary, 0, len(document.Branches))
+	for _, branch := range document.Branches {
+		branches = append(branches, BranchSummary{Name: branch.Name, IsMain: branch.IsMain})
+	}
+	return branches, nil
+}
+
+func (c *HTTPClient) GetTask(ctx context.Context, taskID string) (TaskStatus, error) {
+	var document struct {
+		Task struct {
+			ID           string `json:"id"`
+			Status       string `json:"status"`
+			AnalysisID   string `json:"analysisId"`
+			ComponentKey string `json:"componentKey"`
+			ErrorMessage string `json:"errorMessage"`
+		} `json:"task"`
+	}
+	query := url.Values{"id": {taskID}}
+	if err := c.getJSON(ctx, "/api/ce/task", query, &document); err != nil {
+		return TaskStatus{}, err
+	}
+	if document.Task.ID == "" && document.Task.Status == "" {
+		return TaskStatus{}, errors.New("Sonar Compute Engine task response is empty")
+	}
+	return TaskStatus{
+		ID:           document.Task.ID,
+		Status:       document.Task.Status,
+		AnalysisID:   document.Task.AnalysisID,
+		ComponentKey: document.Task.ComponentKey,
+		ErrorMessage: document.Task.ErrorMessage,
+	}, nil
+}
+
+type pagingInfo struct {
+	PageIndex int `json:"pageIndex"`
+	PageSize  int `json:"pageSize"`
+	Total     int `json:"total"`
+}
+
+func (c *HTTPClient) paginate(
+	ctx context.Context,
+	path string,
+	baseQuery url.Values,
+	fetch func(ctx context.Context, query url.Values) (pageCount int, paging pagingInfo, err error),
+) (int, error) {
+	expectedTotal := -1
+	accumulated := 0
+	for page := 1; page <= c.maxPages; page++ {
+		query := url.Values{}
+		for key, values := range baseQuery {
+			for _, value := range values {
+				query.Add(key, value)
+			}
+		}
+		query.Set("ps", strconv.Itoa(c.pageSize))
+		query.Set("p", strconv.Itoa(page))
+		pageCount, paging, err := fetch(ctx, query)
+		if err != nil {
+			return accumulated, err
+		}
+		if paging.PageIndex != page {
+			return accumulated, fmt.Errorf("Sonar API %s returned page %d while requesting page %d", path, paging.PageIndex, page)
+		}
+		if paging.PageSize <= 0 || paging.PageSize > 500 || paging.Total < 0 {
+			return accumulated, fmt.Errorf("Sonar API %s returned invalid paging metadata", path)
+		}
+		if expectedTotal < 0 {
+			expectedTotal = paging.Total
+			if expectedTotal > c.maxPages*c.pageSize {
+				return accumulated, fmt.Errorf("Sonar API %s requires more than %d pages", path, c.maxPages)
+			}
+		} else if paging.Total != expectedTotal {
+			return accumulated, fmt.Errorf("Sonar API %s changed total count between pages", path)
+		}
+		accumulated += pageCount
+		if accumulated > expectedTotal {
+			return accumulated, fmt.Errorf("Sonar API %s returned more items than total %d", path, expectedTotal)
+		}
+		if accumulated == expectedTotal {
+			return accumulated, nil
+		}
+		if pageCount == 0 {
+			return accumulated, fmt.Errorf("Sonar API %s returned an empty page before total %d", path, expectedTotal)
+		}
+	}
+	return accumulated, fmt.Errorf("Sonar API %s exceeded %d pages", path, c.maxPages)
+}
+
+func (c *HTTPClient) SearchAnalyses(ctx context.Context, organization, projectKey, branch string) ([]AnalysisSummary, error) {
+	var all []AnalysisSummary
+	baseQuery := url.Values{
+		"project":      {projectKey},
+		"branch":       {branch},
+		"organization": {organization},
+	}
+	_, err := c.paginate(ctx, "/api/project_analyses/search", baseQuery, func(ctx context.Context, query url.Values) (int, pagingInfo, error) {
+		var document struct {
+			Analyses []struct {
+				Key      string `json:"key"`
+				Revision string `json:"revision"`
+			} `json:"analyses"`
+			Paging pagingInfo `json:"paging"`
+		}
+		if err := c.getJSON(ctx, "/api/project_analyses/search", query, &document); err != nil {
+			return 0, pagingInfo{}, err
+		}
+		items := make([]AnalysisSummary, 0, len(document.Analyses))
+		for _, analysis := range document.Analyses {
+			items = append(items, AnalysisSummary{Key: analysis.Key, Revision: analysis.Revision})
+		}
+		all = append(all, items...)
+		return len(items), document.Paging, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if all == nil {
+		all = []AnalysisSummary{}
+	}
+	return all, nil
+}
+
+func (c *HTTPClient) GetGate(ctx context.Context, organization, projectKey, analysisID string) (Gate, error) {
+	var document struct {
+		ProjectStatus struct {
+			Status     string `json:"status"`
+			Conditions []struct {
+				MetricKey      string `json:"metricKey"`
+				Status         string `json:"status"`
+				ActualValue    string `json:"actualValue"`
+				ErrorThreshold string `json:"errorThreshold"`
+				Comparator     string `json:"comparator"`
+			} `json:"conditions"`
+		} `json:"projectStatus"`
+	}
+	query := url.Values{
+		"projectKey":   {projectKey},
+		"analysisId":   {analysisID},
+		"organization": {organization},
+	}
+	if err := c.getJSON(ctx, "/api/qualitygates/project_status", query, &document); err != nil {
+		return Gate{}, err
+	}
+	gate := Gate{
+		RawStatus:  strings.TrimSpace(document.ProjectStatus.Status),
+		Conditions: make([]GateCondition, 0, len(document.ProjectStatus.Conditions)),
+	}
+	for _, condition := range document.ProjectStatus.Conditions {
+		gate.Conditions = append(gate.Conditions, GateCondition{
+			MetricKey:      condition.MetricKey,
+			Status:         condition.Status,
+			ActualValue:    condition.ActualValue,
+			ErrorThreshold: condition.ErrorThreshold,
+			Comparator:     condition.Comparator,
+		})
+	}
+	return gate, nil
+}
+
+func (c *HTTPClient) SearchIssues(ctx context.Context, organization, projectKey, branch string) ([]RawIssue, error) {
+	var all []RawIssue
+	seen := map[string]bool{}
+	baseQuery := url.Values{
+		"projects":     {projectKey},
+		"branch":       {branch},
+		"organization": {organization},
+		"resolved":     {"false"},
+		"types":        {"BUG,VULNERABILITY,CODE_SMELL,SECURITY_HOTSPOT"},
+	}
+	_, err := c.paginate(ctx, "/api/issues/search", baseQuery, func(ctx context.Context, query url.Values) (int, pagingInfo, error) {
+		var document struct {
+			Issues []RawIssue `json:"issues"`
+			Paging pagingInfo `json:"paging"`
+		}
+		if err := c.getJSON(ctx, "/api/issues/search", query, &document); err != nil {
+			return 0, pagingInfo{}, err
+		}
+		for _, issue := range document.Issues {
+			if issue.Key == "" {
+				return 0, pagingInfo{}, errors.New("Sonar issues response contains an issue without a key")
+			}
+			if seen[issue.Key] {
+				return 0, pagingInfo{}, fmt.Errorf("Sonar issues response contains duplicate issue key %q", issue.Key)
+			}
+			seen[issue.Key] = true
+			all = append(all, issue)
+		}
+		return len(document.Issues), document.Paging, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if all == nil {
+		all = []RawIssue{}
+	}
+	return all, nil
+}
