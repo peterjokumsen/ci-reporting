@@ -25,7 +25,7 @@ func runArchiveScript(ctx context.Context, args ...string) ([]byte, error) {
 	if err := os.WriteFile(scriptPath, archiveVerificationScript, 0o700); err != nil {
 		return nil, fmt.Errorf("write archive verification helper: %w", err)
 	}
-	command := exec.CommandContext(ctx, "bash", append([]string{scriptPath}, args...)...)
+	command := exec.CommandContext(ctx, "/bin/bash", append([]string{scriptPath}, args...)...)
 	command.Env = []string{"HOME=" + tempDir, "TMPDIR=" + tempDir, "LC_ALL=C"}
 	output, err := command.CombinedOutput()
 	if err != nil {
