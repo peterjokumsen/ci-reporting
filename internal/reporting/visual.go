@@ -67,9 +67,11 @@ type manifestRetention struct {
 		RetiredAt string `json:"retiredAt"`
 		Reason    string `json:"reason"`
 	} `json:"retiredProjects"`
-	MaxProjects int          `json:"maxProjects"`
-	MaxAgeDays  int          `json:"maxAgeDays"`
-	SnapshotRun *manifestRun `json:"snapshotRun"`
+	ExpiredProjects []string     `json:"expiredProjects"`
+	PrunedProjects  []string     `json:"prunedProjects"`
+	MaxProjects     int          `json:"maxProjects"`
+	MaxAgeDays      int          `json:"maxAgeDays"`
+	SnapshotRun     *manifestRun `json:"snapshotRun"`
 }
 
 type manifestDocument struct {
@@ -298,12 +300,11 @@ func mapManifestRetention(retention *manifestRetention) *VisualRetention {
 	mapped := &VisualRetention{
 		Status:             retention.Status,
 		Reason:             optionalString(retention.Reason),
-		RetainedProjects:   append([]string{}, retention.RetainedProjects...),
+		RetainedProjects:   nonNilStrings(retention.RetainedProjects),
+		ExpiredProjects:    nonNilStrings(retention.ExpiredProjects),
+		PrunedProjects:     nonNilStrings(retention.PrunedProjects),
 		RetiredProjects:    []VisualRetiredProject{},
 		SnapshotProvenance: provenanceFromManifestRun(retention.SnapshotRun),
-	}
-	if mapped.RetainedProjects == nil {
-		mapped.RetainedProjects = []string{}
 	}
 	if retention.MaxProjects > 0 {
 		mapped.MaxProjects = intPtr(retention.MaxProjects)
@@ -319,6 +320,13 @@ func mapManifestRetention(retention *manifestRetention) *VisualRetention {
 		})
 	}
 	return mapped
+}
+
+func nonNilStrings(values []string) []string {
+	if len(values) == 0 {
+		return []string{}
+	}
+	return append([]string{}, values...)
 }
 
 func baselineReasonForMappedStatus(status string, reason *string) *string {

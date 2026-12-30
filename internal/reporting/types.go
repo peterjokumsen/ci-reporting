@@ -336,6 +336,8 @@ type VisualRetention struct {
 	Reason             *string                `json:"reason"`
 	RetainedProjects   []string               `json:"retainedProjects"`
 	RetiredProjects    []VisualRetiredProject `json:"retiredProjects"`
+	ExpiredProjects    []string               `json:"expiredProjects"`
+	PrunedProjects     []string               `json:"prunedProjects"`
 	MaxProjects        *int                   `json:"maxProjects"`
 	MaxAgeDays         *int                   `json:"maxAgeDays"`
 	SnapshotProvenance *VisualProvenance      `json:"snapshotProvenance"`

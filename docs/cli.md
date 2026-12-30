@@ -71,6 +71,10 @@ regenerating the root landing page and shared theme assets.
 | `--max-prs` | `5` | Number of recent PR reports retained (most recently updated first). |
 | `--run-url` | `""` | Optional source workflow run URL recorded in `meta.json`/root index. |
 | `--updated-at` | current UTC | Optional RFC3339 report update timestamp. |
+| `--retain-visual` | `false` | Retain the latest valid visual evidence per project from the restored nightly snapshot while publishing the latest dashboard. |
+| `--retire-project` | `""` | Explicit project/app identity to retire from retained visual evidence (repeatable). |
+| `--max-retained-projects` | `50` | Bound on retained/displayed visual projects (1–1000). |
+| `--max-retained-age-days` | `30` | Bound on age of retained visual evidence in days (1–3650). |
 
 Retention and preservation rules:
 
@@ -80,6 +84,18 @@ Retention and preservation rules:
   `--max-prs`; ties sort by PR number descending.
 - Nightly reports are preserved when publishing PR reports, and PR reports are
   preserved when publishing nightly reports.
+- With `--retain-visual` on nightly reports, `visual-state.json` stores
+  checksummed per-project valid evidence (entries, assets, exact capture and
+  baseline provenance). Subsequent runs refresh only validated compatible
+  current-project evidence; skipped, not-affected, failed, partial, empty,
+  corrupt or stale-attempt evidence retains the previous valid project report
+  and records the current capture outcome separately. Assets are copied into the
+  assembled report and path collisions, corrupted state or provenance failures
+  fail closed for retained evidence with diagnostic retention state. Retired
+  projects are removed and recorded; bounded age/project limits prune earlier
+  evidence. A delayed older run or lower attempt cannot overwrite a newer
+  report or newer retained project evidence. PR publications never retain
+  trusted snapshot state.
 - The root `index.html`, `report-theme.css` and `report-theme.js` are regenerated.
   The root index and assembly `meta.json` record the consuming repository and
   run/candidate metadata (`candidateRef`, `runId`, `runUrl`) from authoritative

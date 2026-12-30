@@ -15,15 +15,19 @@ import (
 
 // AssembleOptions configures publishing one report into the Pages site tree.
 type AssembleOptions struct {
-	Site      string
-	Report    string
-	Output    string
-	Kind      string
-	PRNumber  int
-	MaxPRs    int
-	UpdatedAt time.Time
-	RunURL    string
-	Out       io.Writer
+	Site                string
+	Report              string
+	Output              string
+	Kind                string
+	PRNumber            int
+	MaxPRs              int
+	UpdatedAt           time.Time
+	RunURL              string
+	RetainVisual        bool
+	RetireProjects      []string
+	MaxRetainedProjects int
+	MaxRetainedAgeDays  int
+	Out                 io.Writer
 }
 
 type prReport struct {
@@ -48,6 +52,9 @@ func AssembleSite(opts AssembleOptions) error {
 	if err != nil {
 		return err
 	}
+	if _, _, _, err := retentionOptions(opts); err != nil {
+		return err
+	}
 	outputDir, err := filepath.Abs(opts.Output)
 	if err != nil {
 		return err
@@ -59,15 +66,68 @@ func AssembleSite(opts AssembleOptions) error {
 	if siteDir != "" && samePath(siteDir, outputDir) {
 		return errors.New("site and output directories must differ")
 	}
+	targetRel := reportTargetPath(opts)
+	incomingOrder, hasIncomingOrder := orderFromDashboardMeta(dashboard)
+	if !hasIncomingOrder {
+		incomingOrder, hasIncomingOrder = orderFromProvenance(manifest.Current)
+	}
+	previousSiteTarget := ""
+	if siteDir != "" {
+		previousSiteTarget = filepath.Join(siteDir, targetRel)
+	}
+	existingOrder, hasExistingOrder := existingTargetOrder(previousSiteTarget)
+	if hasIncomingOrder && hasExistingOrder && comparePublicationOrder(incomingOrder, existingOrder) < 0 {
+		if err := prepareSiteOutput(outputDir, siteDir); err != nil {
+			return err
+		}
+		if opts.Out != nil {
+			fmt.Fprintf(
+				opts.Out,
+				"Preserved newer %s report (run %d attempt %d) instead of stale run %d attempt %d.\n",
+				targetRel, existingOrder.runID, existingOrder.attempt, incomingOrder.runID, incomingOrder.attempt,
+			)
+		}
+		return nil
+	}
 	if err := prepareSiteOutput(outputDir, siteDir); err != nil {
 		return err
 	}
-	targetRel := reportTargetPath(opts)
 	targetDir := filepath.Join(outputDir, targetRel)
-	if err := replaceTargetReport(reportDir, targetDir); err != nil {
+	previousTarget := ""
+	if siteDir != "" || targetDir != "" {
+		previousTarget = filepath.Join(outputDir, targetRel)
+	}
+	stagingDir := targetDir + ".staging"
+	if err := os.RemoveAll(stagingDir); err != nil {
 		return err
 	}
-	if err := writeReportMeta(targetDir, reportMetaFor(opts, manifest, hasManifest, dashboard)); err != nil {
+	if err := os.MkdirAll(stagingDir, 0o755); err != nil {
+		return err
+	}
+	if err := copyTree(reportDir, stagingDir); err != nil {
+		_ = os.RemoveAll(stagingDir)
+		return err
+	}
+	mergedManifest := manifest
+	mergedHasManifest := hasManifest
+	if opts.Kind == "nightly" && opts.RetainVisual {
+		mergedManifest, mergedHasManifest, err = applyVisualRetention(opts, stagingDir, previousTarget, manifest, hasManifest, dashboard)
+		if err != nil {
+			_ = os.RemoveAll(stagingDir)
+			return err
+		}
+	} else {
+		_ = os.Remove(filepath.Join(stagingDir, VisualStateFileName))
+	}
+	if err := os.RemoveAll(targetDir); err != nil {
+		_ = os.RemoveAll(stagingDir)
+		return err
+	}
+	if err := os.Rename(stagingDir, targetDir); err != nil {
+		_ = os.RemoveAll(stagingDir)
+		return err
+	}
+	if err := writeReportMeta(targetDir, reportMetaFor(opts, mergedManifest, mergedHasManifest, dashboard)); err != nil {
 		return err
 	}
 	maxPRs := opts.MaxPRs
@@ -217,6 +277,10 @@ func reportMetaFor(opts AssembleOptions, manifest Manifest, hasManifest bool, da
 		if dashboard.GeneratedAt != "" {
 			meta.GeneratedAt = dashboard.GeneratedAt
 		}
+	}
+	if manifest.Retention != nil {
+		meta.RetentionStatus = manifest.Retention.Status
+		meta.RetainedProjects = append([]string(nil), manifest.Retention.RetainedProjects...)
 	}
 	return meta
 }
@@ -654,12 +718,7 @@ func writeReportCard(builder *strings.Builder, href, title string, meta ReportMe
 	statusText, statusClass := reportStatusPill(meta)
 	builder.WriteString("      <article class=\"report-card\">\n")
 	builder.WriteString("        <header class=\"report-card__header\">\n")
-	fmt.Fprintf(
-		builder,
-		"          <h3><a href=\"%s\">%s</a></h3>\n",
-		escapedHref,
-		html.EscapeString(title),
-	)
+	fmt.Fprintf(builder, "          <h3><a href=\"%s\">%s</a></h3>\n", escapedHref, html.EscapeString(title))
 	fmt.Fprintf(
 		builder,
 		"          <span class=\"status-pill %s\">%s</span>\n",
@@ -668,44 +727,68 @@ func writeReportCard(builder *strings.Builder, href, title string, meta ReportMe
 	)
 	builder.WriteString("        </header>\n")
 	builder.WriteString("        <div class=\"report-card__meta\">\n")
-	candidateSha := strings.TrimSpace(meta.CandidateSha)
-	if candidateSha != "" {
-		short := candidateSha
-		if len([]rune(short)) > 12 {
-			short = string([]rune(short)[:12])
-		}
-		fmt.Fprintf(
-			builder,
-			"        <span class=\"meta-item\"><span class=\"meta-label\">Candidate</span> <code title=\"%s\">%s</code></span>\n",
-			html.EscapeString(candidateSha),
-			html.EscapeString(short),
-		)
-		if short != candidateSha {
-			fmt.Fprintf(
-				builder,
-				"        <details class=\"meta-details\"><summary>Full candidate SHA</summary><code>%s</code></details>\n",
-				html.EscapeString(candidateSha),
-			)
-		}
-	}
-	if ref := strings.TrimSpace(meta.CandidateRef); ref != "" {
-		fmt.Fprintf(
-			builder,
-			"        <span class=\"meta-item\"><span class=\"meta-label\">Ref</span> <code>%s</code></span>\n",
-			html.EscapeString(ref),
-		)
-	}
-	if meta.RunAttempt > 0 {
-		fmt.Fprintf(
-			builder,
-			"        <span class=\"meta-item\"><span class=\"meta-label\">Attempt</span> %d</span>\n",
-			meta.RunAttempt,
-		)
-	}
+	writeReportCardCandidate(builder, meta.CandidateSha)
+	writeReportCardRef(builder, meta.CandidateRef)
+	writeReportCardAttempt(builder, meta.RunAttempt)
 	writeTimestampItem(builder, "Updated", meta.UpdatedAt)
 	if meta.GeneratedAt != "" && meta.GeneratedAt != meta.UpdatedAt {
 		writeTimestampItem(builder, "Generated", meta.GeneratedAt)
 	}
+	writeReportCardScreenshots(builder, meta)
+	writeReportCardRetention(builder, meta)
+	builder.WriteString("        </div>\n")
+	writeReportCardFooter(builder, escapedHref, meta)
+}
+
+func writeReportCardCandidate(builder *strings.Builder, candidateSha string) {
+	candidateSha = strings.TrimSpace(candidateSha)
+	if candidateSha == "" {
+		return
+	}
+	short := candidateSha
+	if len([]rune(short)) > 12 {
+		short = string([]rune(short)[:12])
+	}
+	fmt.Fprintf(
+		builder,
+		"        <span class=\"meta-item\"><span class=\"meta-label\">Candidate</span> <code title=\"%s\">%s</code></span>\n",
+		html.EscapeString(candidateSha),
+		html.EscapeString(short),
+	)
+	if short == candidateSha {
+		return
+	}
+	fmt.Fprintf(
+		builder,
+		"        <details class=\"meta-details\"><summary>Full candidate SHA</summary><code>%s</code></details>\n",
+		html.EscapeString(candidateSha),
+	)
+}
+
+func writeReportCardRef(builder *strings.Builder, candidateRef string) {
+	ref := strings.TrimSpace(candidateRef)
+	if ref == "" {
+		return
+	}
+	fmt.Fprintf(
+		builder,
+		"        <span class=\"meta-item\"><span class=\"meta-label\">Ref</span> <code>%s</code></span>\n",
+		html.EscapeString(ref),
+	)
+}
+
+func writeReportCardAttempt(builder *strings.Builder, attempt int) {
+	if attempt <= 0 {
+		return
+	}
+	fmt.Fprintf(
+		builder,
+		"        <span class=\"meta-item\"><span class=\"meta-label\">Attempt</span> %d</span>\n",
+		attempt,
+	)
+}
+
+func writeReportCardScreenshots(builder *strings.Builder, meta ReportMeta) {
 	if meta.HasScreenshots {
 		fmt.Fprintf(
 			builder,
@@ -716,13 +799,31 @@ func writeReportCard(builder *strings.Builder, href, title string, meta ReportMe
 			meta.Summary.Unchanged,
 			meta.Summary.Total,
 		)
-	} else if meta.Title != "" || meta.Status != "" || meta.Conclusion != "" {
+		return
+	}
+	if meta.Title != "" || meta.Status != "" || meta.Conclusion != "" {
 		builder.WriteString("        <span class=\"meta-item\"><span class=\"meta-label\">Screenshots</span> unavailable</span>\n")
 	}
-	builder.WriteString("        </div>\n")
+}
+
+func writeReportCardRetention(builder *strings.Builder, meta ReportMeta) {
+	if len(meta.RetainedProjects) > 0 {
+		fmt.Fprintf(
+			builder,
+			"        <span class=\"meta-item\"><span class=\"meta-label\">Retained visual evidence</span> %s</span>\n",
+			html.EscapeString(strings.Join(meta.RetainedProjects, ", ")),
+		)
+	}
+	if meta.RetentionStatus == RetentionStatusUnavailable {
+		builder.WriteString("        <span class=\"meta-item\"><span class=\"meta-label\">Retained visual evidence</span> unavailable</span>\n")
+	}
+}
+
+func writeReportCardFooter(builder *strings.Builder, escapedHref string, meta ReportMeta) {
 	builder.WriteString("        <footer class=\"report-card__links\">\n")
 	fmt.Fprintf(builder, "          <a href=\"%s\">Open report</a>\n", escapedHref)
-	if runURL := strings.TrimSpace(meta.RunURL); runURL != "" {
+	runURL := strings.TrimSpace(meta.RunURL)
+	if runURL != "" {
 		runLabel := "Workflow run"
 		if meta.RunID > 0 {
 			runLabel = fmt.Sprintf("Workflow run #%d", meta.RunID)
