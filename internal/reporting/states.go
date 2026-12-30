@@ -41,6 +41,13 @@ func ResolveReportState(run Run, diagnostics []Diagnostic) ReportState {
 	}
 }
 
+func reportingStatusForState(completeness string, missing bool) string {
+	if missing && completeness == EvidenceCompletenessComplete {
+		return EvidenceCompletenessPartial
+	}
+	return completeness
+}
+
 // ResolveEvidenceCompleteness maps diagnostics and source conclusion to the
 // public dashboard reportingStatus value.
 func ResolveEvidenceCompleteness(sourceStatus string, diagnostics []Diagnostic) string {

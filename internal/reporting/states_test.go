@@ -31,3 +31,15 @@ func TestResolveReportStateTable(t *testing.T) {
 		})
 	}
 }
+
+func TestReportingStatusForStateHandlesBoundedDiagnosticsMissingFlag(t *testing.T) {
+	if got := reportingStatusForState(EvidenceCompletenessComplete, true); got != EvidenceCompletenessPartial {
+		t.Fatalf("missing complete -> %s", got)
+	}
+	if got := reportingStatusForState(EvidenceCompletenessIncomplete, true); got != EvidenceCompletenessIncomplete {
+		t.Fatalf("missing incomplete -> %s", got)
+	}
+	if got := reportingStatusForState(EvidenceCompletenessComplete, false); got != EvidenceCompletenessComplete {
+		t.Fatalf("present complete -> %s", got)
+	}
+}

@@ -128,3 +128,72 @@ func TestClassifyAndRetryability(t *testing.T) {
 		t.Fatal("nil error must not be retryable")
 	}
 }
+
+func TestClassifyCoversStatusCodesAndMarkerGroups(t *testing.T) {
+	cases := map[string]ErrorKind{
+		"status code 401":                      ErrorKindAuth,
+		"status 403":                           ErrorKindAuth,
+		"status code 404":                      ErrorKindNotFound,
+		"status code 429":                      ErrorKindRateLimited,
+		"status code 400":                      ErrorKindValidation,
+		"status code 422":                      ErrorKindValidation,
+		"status code 503":                      ErrorKindTransient,
+		"status code 301":                      ErrorKindPermanent,
+		"bad credentials":                      ErrorKindAuth,
+		"validation failed for request":        ErrorKindValidation,
+		"could not resolve to a repository":    ErrorKindNotFound,
+		"temporary failure in name resolution": ErrorKindTransient,
+		"too many requests":                    ErrorKindRateLimited,
+		"unrecognised failure":                 ErrorKindPermanent,
+	}
+	for message, want := range cases {
+		if got := Classify(errors.New(message)); got != want {
+			t.Errorf("Classify(%q) = %s, want %s", message, got, want)
+		}
+	}
+}
+
+func TestRetryDelayBoundsSleepAndErrorPaths(t *testing.T) {
+	if got := retryDelay(2, 10*time.Millisecond, time.Second); got != 20*time.Millisecond {
+		t.Fatalf("retryDelay normal = %v", got)
+	}
+	if got := retryDelay(4, time.Second, 3*time.Second); got != 3*time.Second {
+		t.Fatalf("retryDelay loop clamp = %v", got)
+	}
+	if got := retryDelay(1, 5*time.Second, time.Second); got != time.Second {
+		t.Fatalf("retryDelay final clamp = %v", got)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := sleepContext(ctx, time.Millisecond); !errors.Is(err, context.Canceled) {
+		t.Fatalf("sleepContext canceled = %v", err)
+	}
+	if err := sleepContext(context.Background(), time.Millisecond); err != nil {
+		t.Fatalf("sleepContext normal = %v", err)
+	}
+	sentinel := errors.New("sleep interrupted")
+	_, err := RetryCall(context.Background(), func(context.Context, ...string) ([]byte, error) {
+		return nil, errors.New("HTTP 503 Service Unavailable")
+	}, RetryOptions{
+		MaxAttempts: 3,
+		BaseDelay:   time.Millisecond,
+		Sleep: func(context.Context, time.Duration) error {
+			return sentinel
+		},
+	}, "api", "endpoint")
+	if !errors.Is(err, sentinel) || !strings.Contains(err.Error(), "waiting to retry") {
+		t.Fatalf("sleep error = %v", err)
+	}
+	if got := normalizeRetryOptions(RetryOptions{MaxAttempts: 10, BaseDelay: -1, MaxDelay: -1}).MaxAttempts; got != 5 {
+		t.Fatalf("normalized MaxAttempts = %d", got)
+	}
+}
+
+func TestDefaultRetryCallSuccess(t *testing.T) {
+	output, err := DefaultRetryCall(context.Background(), func(context.Context, ...string) ([]byte, error) {
+		return []byte("ok"), nil
+	}, "api", "endpoint")
+	if err != nil || string(output) != "ok" {
+		t.Fatalf("output=%q err=%v", output, err)
+	}
+}

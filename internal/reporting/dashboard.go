@@ -123,12 +123,7 @@ func (builder *dashboardBuilder) build(repository string, generatedAt time.Time)
 	}
 	state := ResolveReportState(run, builder.problems)
 	status := state.SourceStatus
-	reportingStatus := state.EvidenceCompleteness
-	if builder.missing {
-		if reportingStatus == EvidenceCompletenessComplete {
-			reportingStatus = EvidenceCompletenessPartial
-		}
-	}
+	reportingStatus := reportingStatusForState(state.EvidenceCompleteness, builder.missing)
 	return DashboardReport{
 		SchemaVersion:   DashboardSchemaVersion,
 		Kind:            DashboardKind,

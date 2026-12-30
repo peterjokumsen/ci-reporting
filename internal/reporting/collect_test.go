@@ -1110,3 +1110,64 @@ func TestCollectSonarRetriesOnlyTransientErrors(t *testing.T) {
 		}
 	})
 }
+
+type recoveryRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn recoveryRoundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return fn(request)
+}
+
+type recoveryErrorReadCloser struct{}
+
+func (recoveryErrorReadCloser) Read([]byte) (int, error) { return 0, errors.New("read failed") }
+func (recoveryErrorReadCloser) Close() error             { return nil }
+
+func TestFetchSonarErrorBranchesAndDefaultBase(t *testing.T) {
+	config := &Config{Sonar: &SonarConfig{Provider: ProviderSonarCloud, Job: "quality", ProjectKey: "acme_widgets"}}
+	validClient := &http.Client{Transport: recoveryRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(`{"ok":true}`)),
+			Request:    request,
+		}, nil
+	})}
+	outputDir := t.TempDir()
+	if err := fetchSonarEvidence(context.Background(), CollectOptions{
+		Config: config, HTTPClient: validClient,
+	}, outputDir, Context{Ref: "main"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"sonar-gate.json", "sonar-analyses.json"} {
+		if _, err := os.Stat(filepath.Join(outputDir, name)); err != nil {
+			t.Fatalf("default-base sonar evidence missing %s: %v", name, err)
+		}
+	}
+
+	outputFile := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(outputFile, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := fetchSonarEvidence(context.Background(), CollectOptions{
+		Config: config, HTTPClient: validClient,
+	}, outputFile, Context{Ref: "main"}); err == nil {
+		t.Fatal("write failure should be returned")
+	}
+
+	if _, ok := fetchSonarDocument(context.Background(), CollectOptions{
+		Config: config, HTTPClient: validClient,
+	}, "http://[::1"); ok {
+		t.Fatal("invalid request URL must not produce evidence")
+	}
+	readErrorClient := &http.Client{Transport: recoveryRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       recoveryErrorReadCloser{},
+			Request:    request,
+		}, nil
+	})}
+	if _, ok := fetchSonarDocument(context.Background(), CollectOptions{
+		Config: config, HTTPClient: readErrorClient,
+	}, "http://example.test/sonar"); ok {
+		t.Fatal("response read failure must not produce evidence")
+	}
+}

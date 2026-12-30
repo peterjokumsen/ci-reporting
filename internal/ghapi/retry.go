@@ -2,7 +2,6 @@ package ghapi
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -28,27 +27,14 @@ const (
 	DefaultMaxDelay    = 2 * time.Second
 )
 
-type classifiedError struct {
-	kind ErrorKind
-	err  error
-}
-
-func (value *classifiedError) Error() string {
-	return fmt.Sprintf("%s error: %v", value.kind, value.err)
-}
-
-func (value *classifiedError) Unwrap() error {
-	return value.err
-}
-
 // IsRetryable reports whether a classified API error is safe to retry for a
 // read-only request. Authentication, validation, not-found and permanent
 // failures are explicitly non-retryable.
 func IsRetryable(err error) bool {
-	if err == nil {
-		return false
-	}
-	kind := Classify(err)
+	return retryableKind(Classify(err))
+}
+
+func retryableKind(kind ErrorKind) bool {
 	return kind == ErrorKindTransient || kind == ErrorKindRateLimited
 }
 
@@ -57,12 +43,7 @@ func Classify(err error) ErrorKind {
 	if err == nil {
 		return ErrorKindPermanent
 	}
-	var classified *classifiedError
-	if errors.As(err, &classified) {
-		return classified.kind
-	}
-	message := strings.ToLower(err.Error())
-	return classifyMessage(message)
+	return classifyMessage(strings.ToLower(err.Error()))
 }
 
 var (
@@ -90,49 +71,62 @@ var (
 )
 
 func classifyMessage(message string) ErrorKind {
-	for _, marker := range rateLimitPatterns {
-		if strings.Contains(message, marker) {
-			return ErrorKindRateLimited
-		}
+	if containsAny(message, rateLimitPatterns) {
+		return ErrorKindRateLimited
 	}
-	if status := statusPattern.FindStringSubmatch(message); status != nil {
-		code := status[1]
-		switch {
-		case code == "401":
-			return ErrorKindAuth
-		case code == "403":
-			return ErrorKindAuth
-		case code == "404":
-			return ErrorKindNotFound
-		case code == "429":
-			return ErrorKindRateLimited
-		case code == "400" || code == "422":
-			return ErrorKindValidation
-		case strings.HasPrefix(code, "5"):
-			return ErrorKindTransient
-		}
+	if kind := classifyStatus(message); kind != "" {
+		return kind
 	}
-	for _, marker := range authPatterns {
-		if strings.Contains(message, marker) {
-			return ErrorKindAuth
-		}
-	}
-	for _, marker := range validationPatterns {
-		if strings.Contains(message, marker) {
-			return ErrorKindValidation
-		}
-	}
-	for _, marker := range notFoundPatterns {
-		if strings.Contains(message, marker) {
-			return ErrorKindNotFound
-		}
-	}
-	for _, marker := range transientPatterns {
-		if strings.Contains(message, marker) {
-			return ErrorKindTransient
+	for _, group := range markerGroups() {
+		if containsAny(message, group.markers) {
+			return group.kind
 		}
 	}
 	return ErrorKindPermanent
+}
+
+func classifyStatus(message string) ErrorKind {
+	match := statusPattern.FindStringSubmatch(message)
+	if match == nil {
+		return ""
+	}
+	switch match[1] {
+	case "401", "403":
+		return ErrorKindAuth
+	case "404":
+		return ErrorKindNotFound
+	case "429":
+		return ErrorKindRateLimited
+	case "400", "422":
+		return ErrorKindValidation
+	}
+	if strings.HasPrefix(match[1], "5") {
+		return ErrorKindTransient
+	}
+	return ""
+}
+
+type markerGroup struct {
+	kind    ErrorKind
+	markers []string
+}
+
+func markerGroups() []markerGroup {
+	return []markerGroup{
+		{kind: ErrorKindAuth, markers: authPatterns},
+		{kind: ErrorKindValidation, markers: validationPatterns},
+		{kind: ErrorKindNotFound, markers: notFoundPatterns},
+		{kind: ErrorKindTransient, markers: transientPatterns},
+	}
+}
+
+func containsAny(message string, markers []string) bool {
+	for _, marker := range markers {
+		if strings.Contains(message, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 // RetryOptions configures bounded read-only retries.
@@ -153,18 +147,16 @@ func RetryCall(
 	args ...string,
 ) ([]byte, error) {
 	options := normalizeRetryOptions(opts)
-	var lastErr error
-	for attempt := 1; attempt <= options.MaxAttempts; attempt++ {
+	for attempt := 1; ; attempt++ {
 		output, err := runner(ctx, args...)
 		if err == nil {
 			return output, nil
 		}
-		lastErr = err
 		kind := Classify(err)
-		if kind != ErrorKindTransient && kind != ErrorKindRateLimited {
+		if !retryableKind(kind) {
 			return nil, fmt.Errorf("non-retryable %s: %w", kind, err)
 		}
-		if attempt == options.MaxAttempts {
+		if attempt >= options.MaxAttempts {
 			return nil, fmt.Errorf("retryable %s failed after %d attempts: %w", kind, options.MaxAttempts, err)
 		}
 		if options.Log != nil {
@@ -175,7 +167,6 @@ func RetryCall(
 			return nil, fmt.Errorf("waiting to retry GitHub API request: %w", sleepErr)
 		}
 	}
-	return nil, lastErr
 }
 
 func normalizeRetryOptions(opts RetryOptions) RetryOptions {
