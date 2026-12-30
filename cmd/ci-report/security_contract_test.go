@@ -377,6 +377,149 @@ test ! -e "$2/too-big.bin"
 		}
 	})
 
+	countEntriesUnder := func(t *testing.T, root string) int {
+		t.Helper()
+		if _, err := os.Stat(root); os.IsNotExist(err) {
+			return 0
+		}
+		count := 0
+		err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if path != root {
+				count++
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+
+	t.Run("zip implicit parent directories count toward filesystem entry limit", func(t *testing.T) {
+		dir := t.TempDir()
+		archive := filepath.Join(dir, "nested.zip")
+		var nested bytes.Buffer
+		writer := zip.NewWriter(&nested)
+		entry, err := writer.Create("deep/nested/file.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write([]byte("content")); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(archive, nested.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		dest := filepath.Join(dir, "out")
+		cmd := exec.Command("bash", library, "extract-zip", archive, dest, "fixture")
+		cmd.Env = append(os.Environ(), "ARCHIVE_MAX_ENTRIES=2")
+		output, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(output), "filesystem entries") {
+			t.Fatalf("nested zip over filesystem entry limit accepted: err=%v output=%s", err, output)
+		}
+		if entries := countEntriesUnder(t, dest); entries > 2 {
+			t.Fatalf("failed extraction exceeded filesystem entry limit: got %d entries, limit 2", entries)
+		}
+		boundaryDest := filepath.Join(dir, "boundary")
+		cmd = exec.Command("bash", library, "extract-zip", archive, boundaryDest, "fixture")
+		cmd.Env = append(os.Environ(), "ARCHIVE_MAX_ENTRIES=3")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("zip at exact filesystem entry boundary failed: %v\n%s", err, output)
+		}
+		if entries := countEntriesUnder(t, boundaryDest); entries != 3 {
+			t.Fatalf("zip boundary entry count = %d, want 3", entries)
+		}
+	})
+
+	t.Run("tar implicit parent directories count toward filesystem entry limit", func(t *testing.T) {
+		dir := t.TempDir()
+		archive := filepath.Join(dir, "nested.tar.gz")
+		writeTarGzFixture(t, archive, []unsafeTarEntry{{name: "deep/nested/file.txt", content: "content"}})
+		dest := filepath.Join(dir, "out")
+		cmd := exec.Command("bash", library, "extract-tar-gz", archive, dest, "fixture")
+		cmd.Env = append(os.Environ(), "ARCHIVE_MAX_ENTRIES=2")
+		output, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(output), "filesystem entries") {
+			t.Fatalf("nested tar over filesystem entry limit accepted: err=%v output=%s", err, output)
+		}
+		if entries := countEntriesUnder(t, dest); entries > 2 {
+			t.Fatalf("failed tar extraction exceeded filesystem entry limit: got %d entries, limit 2", entries)
+		}
+		boundaryDest := filepath.Join(dir, "boundary")
+		cmd = exec.Command("bash", library, "extract-tar-gz", archive, boundaryDest, "fixture")
+		cmd.Env = append(os.Environ(), "ARCHIVE_MAX_ENTRIES=3")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("tar at exact filesystem entry boundary failed: %v\n%s", err, output)
+		}
+		if entries := countEntriesUnder(t, boundaryDest); entries != 3 {
+			t.Fatalf("tar boundary entry count = %d, want 3", entries)
+		}
+	})
+
+	t.Run("tar failed extraction never exceeds filesystem entry limit", func(t *testing.T) {
+		dir := t.TempDir()
+		archive := filepath.Join(dir, "conflict.tar.gz")
+		writeTarGzFixture(t, archive, []unsafeTarEntry{
+			{name: "a", content: "file"},
+			{name: "a/b", content: "nested"},
+		})
+		dest := filepath.Join(dir, "out")
+		cmd := exec.Command("bash", library, "extract-tar-gz", archive, dest, "fixture")
+		cmd.Env = append(os.Environ(), "ARCHIVE_MAX_ENTRIES=2")
+		output, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Fatalf("conflicting tar extraction unexpectedly succeeded:\n%s", output)
+		}
+		if entries := countEntriesUnder(t, dest); entries > 2 {
+			t.Fatalf("failed tar extraction exceeded filesystem entry limit: got %d entries, limit 2", entries)
+		}
+	})
+
+	t.Run("zip failed extraction never exceeds filesystem entry limit", func(t *testing.T) {
+		dir := t.TempDir()
+		archive := filepath.Join(dir, "corrupt.zip")
+		var payload bytes.Buffer
+		writer := zip.NewWriter(&payload)
+		for _, entry := range []struct{ name, content string }{{"ok.txt", "ok"}, {"bad.txt", "broken"}} {
+			header := &zip.FileHeader{Name: entry.name, Method: zip.Store}
+			file, err := writer.CreateHeader(header)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := file.Write([]byte(entry.content)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		corrupt := payload.Bytes()
+		index := bytes.Index(corrupt, []byte("broken"))
+		if index < 0 {
+			t.Fatal("could not locate corruptible zip payload")
+		}
+		corrupt[index] ^= 0xff
+		if err := os.WriteFile(archive, corrupt, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		dest := filepath.Join(dir, "out")
+		cmd := exec.Command("bash", library, "extract-zip", archive, dest, "fixture")
+		cmd.Env = append(os.Environ(), "ARCHIVE_MAX_ENTRIES=2")
+		output, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Fatalf("corrupt zip extraction unexpectedly succeeded:\n%s", output)
+		}
+		if entries := countEntriesUnder(t, dest); entries > 2 {
+			t.Fatalf("failed extraction exceeded filesystem entry limit: got %d entries, limit 2", entries)
+		}
+	})
+
 	t.Run("gzip decompression bomb rejected before extraction", func(t *testing.T) {
 		dir := t.TempDir()
 		archive := filepath.Join(dir, "bomb.tar.gz")

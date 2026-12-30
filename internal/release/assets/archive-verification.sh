@@ -245,9 +245,9 @@ validate_extracted_tree() {
     echo "${label} archive contains non-regular files" >&2
     return 1
   fi
-  entries="$(find "$directory" | wc -l | tr -d ' ')"
+  entries="$(find "$directory" -mindepth 1 | wc -l | tr -d ' ')"
   if (( entries > ARCHIVE_MAX_ENTRIES )); then
-    echo "${label} archive exceeds ${ARCHIVE_MAX_ENTRIES} entries" >&2
+    echo "${label} archive exceeds ${ARCHIVE_MAX_ENTRIES} filesystem entries" >&2
     return 1
   fi
   total="$(find "$directory" -type f -printf '%s\n' | awk '{ total += $1 } END { print total + 0 }')"
@@ -319,7 +319,7 @@ extract_tar_gz() {
   (
     local decompressed="" error_file="" names_file="" verbose_file="" state=""
     local statuses=() producer_status limiter_status decompressed_size
-    local count=0 normalized_name list="" duplicates name
+    local count=0 normalized_name list="" duplicates name filesystem_entries
     trap 'rm -f "$decompressed" "$error_file" "$names_file" "$verbose_file" "$state"' EXIT
     decompressed="$(mktemp)"
     error_file="$(mktemp)"
@@ -372,6 +372,22 @@ extract_tar_gz() {
     duplicates="$(printf '%s' "$list" | sed '/^$/d' | sort | uniq -d | head -n 1)"
     if [[ -n "$duplicates" ]]; then
       echo "${label} archive contains duplicate archive entry: ${duplicates}" >&2
+      return 1
+    fi
+    filesystem_entries="$(printf '%s' "$list" | awk '
+      $0 == "" || $0 == "." { next }
+      {
+        n = split($0, parts, "/")
+        path = ""
+        for (i = 1; i <= n; i++) {
+          path = (i == 1 ? parts[i] : path "/" parts[i])
+          if (!(path in seen)) { seen[path] = 1; count++ }
+        }
+      }
+      END { print count + 0 }
+    ')"
+    if (( filesystem_entries > ARCHIVE_MAX_ENTRIES )); then
+      echo "${label} archive exceeds ${ARCHIVE_MAX_ENTRIES} filesystem entries (including implicit parent directories)" >&2
       return 1
     fi
     set +e
@@ -487,8 +503,8 @@ extract_zip() {
       return 1
     fi
     local names=() meta_lines=() i raw normalized perms size type
-    local total=0 count=0 expected_total=0
-    declare -A seen_paths=()
+    local total=0 count=0 expected_total=0 filesystem_count=0
+    declare -A seen_paths=() filesystem_paths=()
     mapfile -t names < "$names_file"
     mapfile -t meta_lines < <(unzip -Z -l "$archive" 2>/dev/null | awk '$1 ~ /^[-dlbcps?]/ { print }' | head -n $((ARCHIVE_MAX_ENTRIES + 1)))
     if [[ "${#names[@]}" -ne "${#meta_lines[@]}" ]]; then
@@ -507,6 +523,20 @@ extract_zip() {
         return 1
       fi
       seen_paths["$normalized"]=1
+      local prefix="" segment
+      local -a path_segments=()
+      IFS='/' read -r -a path_segments <<< "$normalized"
+      for segment in "${path_segments[@]}"; do
+        if [[ -z "$prefix" ]]; then prefix="$segment"; else prefix="${prefix}/${segment}"; fi
+        if [[ -z "${filesystem_paths[$prefix]+x}" ]]; then
+          filesystem_paths["$prefix"]=1
+          filesystem_count=$((filesystem_count + 1))
+          if (( filesystem_count > ARCHIVE_MAX_ENTRIES )); then
+            echo "${label} archive exceeds ${ARCHIVE_MAX_ENTRIES} filesystem entries (including implicit parent directories)" >&2
+            return 1
+          fi
+        fi
+      done
       read -r perms _ _ size _ <<< "${meta_lines[$i]}"
       type="${perms:0:1}"
       if [[ "$type" != "-" && "$type" != "d" ]]; then

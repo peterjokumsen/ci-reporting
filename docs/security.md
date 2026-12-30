@@ -45,7 +45,10 @@ screenshots or production secrets.
   (128 MiB), total decompressed (256 MiB), entry-count, duplicate, traversal and
   symlink/regular-file restrictions before and during extraction, plus a
   bounded decompressed stream limit (320 MiB default) that is enforced while
-  reading rather than after full expansion. Consumer workflows fetch that helper from
+  reading rather than after full expansion. Filesystem entry limits count all
+  extracted files and directories, including implicit parent directories, and
+  are enforced before/during extraction so failed extractions cannot exceed the
+  configured limit. Consumer workflows fetch that helper from
   the exact resolved workflow-ref commit bound to the executing workflow's
   immutable `job.workflow_sha` and revalidate the ref/tag did not move, without
   checking out consumer code.
