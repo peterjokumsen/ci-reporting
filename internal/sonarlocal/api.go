@@ -48,19 +48,41 @@ type HTTPClient struct {
 
 // NewHTTPClient validates options and builds a bounded GET-only client.
 func NewHTTPClient(options HTTPOptions) (*HTTPClient, error) {
-	parsed, err := url.Parse(strings.TrimSpace(options.BaseURL))
+	parsed, err := parseAPIBaseURL(options.BaseURL)
+	if err != nil {
+		return nil, err
+	}
+	approvedOrigin := &url.URL{Scheme: parsed.Scheme, Host: parsed.Host}
+	return &HTTPClient{
+		baseURL:        strings.TrimRight(parsed.String(), "/"),
+		approvedOrigin: approvedOrigin,
+		token:          strings.TrimSpace(options.Token),
+		client:         newBoundedRedirectClient(options.Client, approvedOrigin),
+		maxAttempts:    boundedAttempts(options.MaxAttempts),
+		baseDelay:      durationOrDefault(options.BaseDelay, 150*time.Millisecond),
+		maxDelay:       durationOrDefault(options.MaxDelay, 2*time.Second),
+		requestTimeout: durationOrDefault(options.RequestTimeout, 15*time.Second),
+		maxPages:       boundedPages(options.MaxPages),
+		pageSize:       boundedPageSize(options.PageSize),
+		sleep:          requestSleep(options.Sleep),
+	}, nil
+}
+
+func parseAPIBaseURL(raw string) (*url.URL, error) {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
 		return nil, fmt.Errorf("invalid Sonar API base URL")
 	}
-	client := options.Client
-	if client == nil {
-		client = &http.Client{}
-	} else {
-		copied := *client
+	return parsed, nil
+}
+
+func newBoundedRedirectClient(base *http.Client, approvedOrigin *url.URL) *http.Client {
+	client := &http.Client{}
+	if base != nil {
+		copied := *base
 		client = &copied
 	}
 	previousRedirect := client.CheckRedirect
-	approvedOrigin := &url.URL{Scheme: parsed.Scheme, Host: parsed.Host}
 	client.CheckRedirect = func(request *http.Request, via []*http.Request) error {
 		if len(via) >= 10 {
 			return errors.New("too many Sonar API redirects")
@@ -73,56 +95,51 @@ func NewHTTPClient(options HTTPOptions) (*HTTPClient, error) {
 		}
 		return nil
 	}
-	maxAttempts := options.MaxAttempts
-	if maxAttempts <= 0 {
-		maxAttempts = 3
-	}
-	if maxAttempts > 5 {
-		maxAttempts = 5
-	}
-	baseDelay := options.BaseDelay
-	if baseDelay <= 0 {
-		baseDelay = 150 * time.Millisecond
-	}
-	maxDelay := options.MaxDelay
-	if maxDelay <= 0 {
-		maxDelay = 2 * time.Second
-	}
-	requestTimeout := options.RequestTimeout
-	if requestTimeout <= 0 {
-		requestTimeout = 15 * time.Second
-	}
-	maxPages := options.MaxPages
-	if maxPages <= 0 {
-		maxPages = 20
-	}
-	pageSize := options.PageSize
-	if pageSize <= 0 {
-		pageSize = 100
-	}
-	if pageSize > 500 {
-		pageSize = 500
-	}
-	sleep := options.Sleep
-	if sleep == nil {
-		sleep = sleepContext
-	}
-	return &HTTPClient{
-		baseURL:        strings.TrimRight(parsed.String(), "/"),
-		approvedOrigin: approvedOrigin,
-		token:          strings.TrimSpace(options.Token),
-		client:         client,
-		maxAttempts:    maxAttempts,
-		baseDelay:      baseDelay,
-		maxDelay:       maxDelay,
-		requestTimeout: requestTimeout,
-		maxPages:       maxPages,
-		pageSize:       pageSize,
-		sleep:          sleep,
-	}, nil
+	return client
 }
 
-func sameAPIOrigin(approved *url.URL, candidate *url.URL) bool {
+func requestSleep(sleep func(context.Context, time.Duration) error) func(context.Context, time.Duration) error {
+	if sleep == nil {
+		return sleepContext
+	}
+	return sleep
+}
+
+func boundedAttempts(value int) int {
+	if value <= 0 {
+		return 3
+	}
+	if value > 5 {
+		return 5
+	}
+	return value
+}
+
+func durationOrDefault(value, fallback time.Duration) time.Duration {
+	if value <= 0 {
+		return fallback
+	}
+	return value
+}
+
+func boundedPages(value int) int {
+	if value <= 0 {
+		return 20
+	}
+	return value
+}
+
+func boundedPageSize(value int) int {
+	if value <= 0 {
+		return 100
+	}
+	if value > 500 {
+		return 500
+	}
+	return value
+}
+
+func sameAPIOrigin(approved, candidate *url.URL) bool {
 	if approved == nil || candidate == nil {
 		return false
 	}
