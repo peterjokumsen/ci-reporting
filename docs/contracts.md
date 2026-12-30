@@ -14,13 +14,13 @@ fields with `x-stability` (`stable`, `optional`, `extension`, or
 | Contract | Schema | Fixtures / validation |
 |---|---|---|
 | Report manifest (`manifest.json`) | [`schemas/v1/manifest.schema.json`](../schemas/v1/manifest.schema.json) | `manifest-v0.5-legacy`, `manifest-missing-optional`, `manifest-v1-not-compared`, future-schema and malformed negative fixtures |
-| Dashboard report (`dashboard.json`) | [`schemas/dashboard.schema.json`](../schemas/v1/dashboard.schema.json) | `dashboard-valid`, `dashboard-missing-optional`, `dashboard-future-schema` |
-| Report configuration (`report_config` / config artifact) | [`schemas/report-config.schema.json`](../schemas/v1/report-config.schema.json) | `report-config-valid`, `report-config-invalid` (strict unknown-field rejection) |
-| Baseline selection (`baseline.json`) | [`schemas/baseline-selection.schema.json`](../schemas/v1/baseline-selection.schema.json) | `baseline-selection-valid` |
-| Visual evidence / report metadata (`visual-evidence.json`, `--metadata`) | [`schemas/visual-evidence.schema.json`](../schemas/v1/visual-evidence.schema.json) | `visual-evidence-valid` |
-| Expected coverage (`expected-coverage.json`) | [`schemas/expected-coverage.schema.json`](../schemas/v1/expected-coverage.schema.json) | `expected-coverage-valid` |
-| Assembly metadata (`meta.json` and root-index projections) | [`schemas/assembly-meta.schema.json`](../schemas/v1/assembly-meta.schema.json) | `assembly-meta-valid` |
-| Viewer release metadata (`version.json`) | [`schemas/version.schema.json`](../schemas/v1/version.schema.json) | `version-valid`, `version-future-schema` |
+| Dashboard report (`dashboard.json`) | [`schemas/v1/dashboard.schema.json`](../schemas/v1/dashboard.schema.json) | `dashboard-valid`, `dashboard-missing-optional`, `dashboard-not-compared`, `dashboard-future-schema` and negative type/status/count/link/gate fixtures |
+| Report configuration (`report_config` / config artifact) | [`schemas/v1/report-config.schema.json`](../schemas/v1/report-config.schema.json) | `report-config-valid`, `report-config-invalid` (strict unknown-field rejection), `report-config-missing-visual-artifact` |
+| Baseline selection (`baseline.json`) | [`schemas/v1/baseline-selection.schema.json`](../schemas/v1/baseline-selection.schema.json) | `baseline-selection-valid`, `baseline-selection-invalid-status` |
+| Visual evidence / report metadata (`visual-evidence.json`, `--metadata`) | [`schemas/v1/visual-evidence.schema.json`](../schemas/v1/visual-evidence.schema.json) | `visual-evidence-valid` |
+| Expected coverage (`expected-coverage.json`) | [`schemas/v1/expected-coverage.schema.json`](../schemas/v1/expected-coverage.schema.json) | `expected-coverage-valid`, `expected-coverage-invalid` |
+| Assembly metadata (`meta.json` and root-index projections) | [`schemas/v1/assembly-meta.schema.json`](../schemas/v1/assembly-meta.schema.json) | `assembly-meta-valid`, `assembly-meta-missing-summary` |
+| Viewer release metadata (`version.json`) | [`schemas/v1/version.schema.json`](../schemas/v1/version.schema.json) | `version-valid`, `version-invalid-format`, `version-unknown-extension`, `version-future-schema` |
 
 `contracts/fixtures/compatibility.json` lists every positive/negative fixture
 case, including conditional `not-compared` entry requirements (comparison
@@ -51,9 +51,10 @@ projections above are frozen.
   them and older reports without them remain valid. Missing optional evidence
   never becomes success, zero counts or a guessed status.
 - **Extension:** consumer-defined dashboard top-level fields supplied via
-  report config `extension` (non-reserved keys only); unknown manifest fields
-  are ignored by the viewer. Report configuration and viewer `version.json`
-  reject unknown fields.
+  report config `extension` (non-reserved keys only); unknown manifest and
+  viewer `version.json` metadata fields are ignored. Report configuration
+  rejects unknown fields (strict fail-closed); `version.json` still requires a
+  valid semantic `version` tag and supported `manifestSchemaVersion`.
 - **Per-status evolution:** `not-compared` is an additive manifest entry status
   paired with `comparisonStatus`/`comparisonReason` and optional
   `summary.notCompared`. It distinguishes unavailable/awaiting comparisons from
