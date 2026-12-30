@@ -315,8 +315,13 @@ func (s *runState) prepareCoverage(ctx context.Context) (Result, bool) {
 	}
 	s.result.Scope.Reports = evidence.Reports
 	s.result.Scope.Coverage = ComputeCoverageStatus(evidence.Reports)
+	if coverageErr == nil {
+		if scopeErr := ValidateCoverageEvidenceConfig(s.request.Config, evidence.Reports); scopeErr != nil {
+			coverageErr = scopeErr
+		}
+	}
 	if coverageErr != nil || s.result.Scope.Coverage != CoverageFull {
-		message := "Fresh full-scope Go and Angular coverage reports are required; partial or affected-only coverage is not full parity."
+		message := "Fresh full-scope coverage reports for every configured command are required; partial or affected-only coverage is not full parity."
 		if coverageErr != nil {
 			message += " " + s.sanitize(coverageErr.Error())
 		}
@@ -466,6 +471,9 @@ func (s *runState) verifyAnalysisAndGate(ctx context.Context) (Result, bool) {
 			return s.fail(StatusBlocked, diagnosticAuthRejected, s.sanitize(analysisErr.Error())), true
 		}
 		return s.fail(StatusUnavailable, "analysis-attribution", s.sanitize(analysisErr.Error())), true
+	}
+	if s.result.Task != nil {
+		s.result.Task.Revision = s.result.Candidate.CommitSHA
 	}
 	gate, err := s.runner.Server.GetGate(ctx, s.request.Config.Organization, s.request.Config.ProjectKey, s.result.Task.AnalysisID)
 	if err != nil {

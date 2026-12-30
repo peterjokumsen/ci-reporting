@@ -178,8 +178,8 @@ func cleanCandidate() GitCandidate {
 
 func validCoverageEvidence() CoverageEvidence {
 	return CoverageEvidence{Reports: []CoverageReport{
-		{Language: "go", Path: "coverage/go/coverage.out", Status: CoverageStatusAvailable, Bytes: 10, SHA256: strings.Repeat("a", 64)},
-		{Language: "javascript", Path: "coverage/web/coverage-web.info", Status: CoverageStatusAvailable, Bytes: 10, SHA256: strings.Repeat("b", 64)},
+		{Language: LanguageGo, Format: FormatGoCoverprofile, Path: "coverage/go/coverage.out", Status: CoverageStatusAvailable, Bytes: 10, SHA256: strings.Repeat("a", 64)},
+		{Language: LanguageJavaScript, Format: FormatLCOV, Path: "coverage/web/coverage-web.info", Status: CoverageStatusAvailable, Bytes: 10, SHA256: strings.Repeat("b", 64)},
 	}}
 }
 
@@ -361,9 +361,9 @@ func TestRunnerPartialAndMissingCoverageFailClosed(t *testing.T) {
 		err      error
 	}{
 		{name: "partial reports", evidence: CoverageEvidence{Reports: []CoverageReport{
-			{Language: "go", Path: "coverage/go/coverage.out", Status: CoverageStatusAvailable, Bytes: 10, SHA256: strings.Repeat("a", 64)},
-			{Language: "javascript", Path: "coverage/web/coverage-web.info", Status: CoverageStatusMissing},
-		}}, err: errors.New("angular report missing")},
+			{Language: LanguageGo, Format: FormatGoCoverprofile, Path: "coverage/go/coverage.out", Status: CoverageStatusAvailable, Bytes: 10, SHA256: strings.Repeat("a", 64)},
+			{Language: LanguageJavaScript, Format: FormatLCOV, Path: "coverage/web/coverage-web.info", Status: CoverageStatusMissing},
+		}}, err: errors.New("web report missing")},
 		{name: "missing all", evidence: CoverageEvidence{}, err: errors.New("both scripts failed")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

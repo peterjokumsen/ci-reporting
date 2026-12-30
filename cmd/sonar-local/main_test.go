@@ -50,7 +50,7 @@ func preflightRepo(t *testing.T) (string, string) {
 	sourceRoot := repoRoot(t)
 	repo := t.TempDir()
 	for _, relative := range []string{
-		".gitignore", "config/sonar-scanner.json", "sonar-project.properties",
+		".gitignore", "sonar-local.json", "sonar-project.properties",
 		"scripts/prepare-go-coverage.sh", "scripts/prepare-web-coverage.sh",
 	} {
 		data, err := os.ReadFile(filepath.Join(sourceRoot, filepath.FromSlash(relative)))
@@ -77,9 +77,14 @@ func preflightRepo(t *testing.T) (string, string) {
 	writeFile(t, filepath.Join(bin, "go"), `#!/usr/bin/env bash
 set -euo pipefail
 profile=""
+json=0
 for arg in "$@"; do
-  case "$arg" in -coverprofile=*) profile="${arg#-coverprofile=}" ;; esac
+  case "$arg" in
+    -coverprofile=*) profile="${arg#-coverprofile=}" ;;
+    -json) json=1 ;;
+  esac
 done
+if [[ "$json" == "1" ]]; then echo '{"Action":"pass"}'; fi
 printf 'mode: atomic\nexample.com/pkg/file.go:1.1,2.2 1 1\n' > "$profile"
 `, 0o755)
 	writeFile(t, filepath.Join(bin, "pnpm"), `#!/usr/bin/env bash
@@ -222,4 +227,45 @@ func TestRunCLIResultWriteRenameFailure(t *testing.T) {
 	if !strings.Contains(stderr.String(), "write result file") {
 		t.Fatalf("missing write failure diagnostic: %s", stderr.String())
 	}
+}
+
+func TestRunCLIVersionAndExplicitConfigSelection(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := runCLI([]string{"--version"}, &stdout, &stderr, func(string) string { return "" }); code != sonarlocal.ExitSuccess {
+		t.Fatalf("version exit = %d stderr=%s", code, stderr.String())
+	}
+	if !strings.HasPrefix(strings.TrimSpace(stdout.String()), "sonar-local v") {
+		t.Fatalf("unexpected version output: %q", stdout.String())
+	}
+	repo, _ := preflightRepo(t)
+	writeFile(t, filepath.Join(repo, "custom-sonar.json"), readMainTestFile(t, filepath.Join(repo, "sonar-local.json")), 0o644)
+	gitRun(t, repo, "add", "sonar-local.json", "custom-sonar.json")
+	gitRun(t, repo, "commit", "-q", "-m", "add explicit config")
+	stdout.Reset()
+	stderr.Reset()
+	code := runCLI([]string{"--repo-root", repo, "--config", "custom-sonar.json", "--result", "explicit.json"}, &stdout, &stderr, func(string) string { return "" })
+	if code != sonarlocal.ExitSuccess {
+		t.Fatalf("explicit config preflight exit = %d stderr=%s stdout=%s", code, stderr.String(), stdout.String())
+	}
+	var result sonarlocal.Result
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if err := result.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := runCLI([]string{"--repo-root", repo, "--config", "../outside.json", "--result", "bad.json"}, &stdout, &stderr, func(string) string { return "" }); code != sonarlocal.ExitInvalid {
+		t.Fatalf("unsafe config path exit = %d stderr=%s", code, stderr.String())
+	}
+}
+
+func readMainTestFile(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
 }
