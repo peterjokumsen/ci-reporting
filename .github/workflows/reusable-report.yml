@@ -69,10 +69,35 @@ on:
         type: string
         default: ''
       existing_site_run_id:
-        description: Explicit trusted workflow run ID containing existing_site_artifact_name (required for restore).
+        description: Explicit trusted workflow run ID containing existing_site_artifact_name (required for restore unless discover_existing_site is true).
         required: false
         type: string
         default: ''
+      discover_existing_site:
+        description: Opt-in discovery of the latest trusted successful caller-workflow site snapshot on trusted_branch for nightly retention.
+        required: false
+        type: string
+        default: 'false'
+      retain_visual_evidence:
+        description: Retain latest valid visual evidence per project when assembling nightly reports from a restored trusted snapshot.
+        required: false
+        type: string
+        default: 'true'
+      retire_visual_projects:
+        description: Comma-separated project/app identities to retire explicitly from retained nightly visual evidence.
+        required: false
+        type: string
+        default: ''
+      max_retained_projects:
+        description: Maximum retained/displayed visual projects in nightly reports (1-1000).
+        required: false
+        type: string
+        default: '50'
+      max_retained_age_days:
+        description: Maximum age in days of retained visual evidence (1-3650).
+        required: false
+        type: string
+        default: '30'
     outputs:
       run_id:
         description: Resolved source workflow run ID.
@@ -119,6 +144,9 @@ on:
       baseline_status:
         description: Baseline selection status when visual reporting is enabled.
         value: ${{ jobs.report.outputs.baseline_status }}
+      retention_status:
+        description: Visual evidence retention status when nightly retention is enabled (applied, none, unavailable, or not-applicable).
+        value: ${{ jobs.report.outputs.retention_status }}
       report_artifact_name:
         description: Uploaded report artifact name.
         value: ${{ jobs.report.outputs.report_artifact_name }}
@@ -162,6 +190,7 @@ jobs:
       gate_status: ${{ steps.build.outputs.gate_status }}
       visual_status: ${{ steps.build.outputs.visual_status }}
       baseline_status: ${{ steps.visual.outputs.baseline_status }}
+      retention_status: ${{ steps.assemble.outputs.retention_status }}
       report_artifact_name: ${{ inputs.report_artifact_name }}
       report_artifact_id: ${{ steps.upload-report.outputs['artifact-id'] }}
       report_artifact_url: ${{ steps.upload-report.outputs['artifact-url'] }}
@@ -187,6 +216,11 @@ jobs:
           SITE_ARTIFACT_NAME: ${{ inputs.site_artifact_name }}
           EXISTING_SITE_ARTIFACT_NAME: ${{ inputs.existing_site_artifact_name }}
           EXISTING_SITE_RUN_ID: ${{ inputs.existing_site_run_id }}
+          DISCOVER_EXISTING_SITE: ${{ inputs.discover_existing_site }}
+          RETAIN_VISUAL_EVIDENCE: ${{ inputs.retain_visual_evidence }}
+          RETIRE_VISUAL_PROJECTS: ${{ inputs.retire_visual_projects }}
+          MAX_RETAINED_PROJECTS: ${{ inputs.max_retained_projects }}
+          MAX_RETAINED_AGE_DAYS: ${{ inputs.max_retained_age_days }}
           JOB_WORKFLOW_REF: ${{ job.workflow_ref }}
           WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
         run: |
@@ -229,15 +263,53 @@ jobs:
             echo "existing_site_run_id must be a positive integer when provided." >&2
             exit 1
           fi
+          discover_site="${DISCOVER_EXISTING_SITE:-false}"
+          if [[ "$discover_site" != "true" && "$discover_site" != "false" ]]; then
+            echo "discover_existing_site must be true or false." >&2
+            exit 1
+          fi
+          retain_visual="${RETAIN_VISUAL_EVIDENCE:-true}"
+          if [[ "$retain_visual" != "true" && "$retain_visual" != "false" ]]; then
+            echo "retain_visual_evidence must be true or false." >&2
+            exit 1
+          fi
+          max_retained_projects="${MAX_RETAINED_PROJECTS:-50}"
+          if [[ ! "$max_retained_projects" =~ ^[1-9][0-9]*$ ]] || (( max_retained_projects > 1000 )); then
+            echo "max_retained_projects must be an integer between 1 and 1000." >&2
+            exit 1
+          fi
+          max_retained_age_days="${MAX_RETAINED_AGE_DAYS:-30}"
+          if [[ ! "$max_retained_age_days" =~ ^[1-9][0-9]*$ ]] || (( max_retained_age_days > 3650 )); then
+            echo "max_retained_age_days must be an integer between 1 and 3650." >&2
+            exit 1
+          fi
+          if [[ -n "${RETIRE_VISUAL_PROJECTS:-}" ]]; then
+            IFS=',' read -ra retired_projects <<< "$RETIRE_VISUAL_PROJECTS"
+            for project in "${retired_projects[@]}"; do
+              project="$(printf '%s' "$project" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+              if [[ ! "$project" =~ ^[A-Za-z0-9._@-]+$ || "$project" == "." || "$project" == ".." ]]; then
+                echo "retire_visual_projects contains an invalid project identity: ${project@Q}." >&2
+                exit 1
+              fi
+            done
+          fi
           if [[ -n "$EXISTING_SITE_ARTIFACT_NAME" ]]; then
             if [[ ! "$EXISTING_SITE_ARTIFACT_NAME" =~ $artifact ]]; then
               echo "existing_site_artifact_name must match [A-Za-z0-9._-]+." >&2
               exit 1
             fi
-            if [[ -z "$EXISTING_SITE_RUN_ID" ]]; then
+            if [[ "$discover_site" == "true" ]]; then
+              if [[ -n "$EXISTING_SITE_RUN_ID" ]]; then
+                echo "discover_existing_site cannot be combined with existing_site_run_id." >&2
+                exit 1
+              fi
+            elif [[ -z "$EXISTING_SITE_RUN_ID" ]]; then
               echo "existing_site_run_id is required when restoring existing_site_artifact_name." >&2
               exit 1
             fi
+          elif [[ "$discover_site" == "true" ]]; then
+            echo "existing_site_artifact_name is required when discover_existing_site is true." >&2
+            exit 1
           fi
           if [[ -n "$REPORT_CONFIG_ARTIFACT_NAME" ]]; then
             if [[ ! "$REPORT_CONFIG_ARTIFACT_NAME" =~ $artifact ]]; then
@@ -670,6 +742,7 @@ jobs:
           head_ref="$(jq -r '.head_branch // empty' evidence/run.json)"
           conclusion="$(jq -r '.conclusion // empty' evidence/run.json)"
           run_url="$(jq -r '.html_url // empty' evidence/run.json)"
+          run_created_at="$(jq -r '.created_at // empty' evidence/run.json)"
           base_ref="$(jq -r '.baseRef // empty' evidence/context.json)"
           base_sha="$(jq -r '.baseSha // empty' evidence/context.json)"
           pr_number="$(jq -r '.pullRequest // empty' evidence/context.json)"
@@ -679,6 +752,15 @@ jobs:
           fi
           if [[ ! "$head_sha" =~ ^[0-9a-f]{40}$ ]]; then
             echo "Collected run metadata is missing a valid head commit." >&2
+            exit 1
+          fi
+          if [[ ! "$run_created_at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+            echo "Collected run metadata is missing a valid creation timestamp." >&2
+            exit 1
+          fi
+          normalized_created_at="$(date -u -d "$run_created_at" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || true)"
+          if [[ "$normalized_created_at" != "$run_created_at" ]]; then
+            echo "Collected run metadata has a malformed creation timestamp: ${run_created_at}." >&2
             exit 1
           fi
           kind="nightly"
@@ -703,6 +785,7 @@ jobs:
             echo "pr_number=${pr_number}"
             echo "conclusion=${conclusion}"
             echo "run_url=${run_url}"
+            echo "run_created_at=${run_created_at}"
             echo "kind=${kind}"
             echo "trusted_branch=${TRUSTED_BRANCH}"
             echo "lane=${lane}"
@@ -714,7 +797,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          RUN_ID: ${{ steps.collect.outputs.run_id }}
+          SOURCE_RUN_ID: ${{ steps.collect.outputs.run_id }}
+          SOURCE_CREATED_AT: ${{ steps.collect.outputs.run_created_at }}
           TRUSTED_BRANCH: ${{ steps.prepare.outputs.trusted_branch }}
         run: |
           set -euo pipefail
@@ -727,6 +811,20 @@ jobs:
           if [[ -f dist/report-config.json ]] && jq -e '.visual != null' dist/report-config.json >/dev/null; then
             visual_enabled="true"
             visual_status="unavailable"
+            if [[ ! "${SOURCE_RUN_ID:-}" =~ ^[1-9][0-9]*$ ]]; then
+              echo "Source run provenance is missing a valid run id for baseline selection." >&2
+              exit 1
+            fi
+            source_created_at="${SOURCE_CREATED_AT:-}"
+            if [[ ! "$source_created_at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+              echo "Source run provenance is missing or malformed creation timestamp." >&2
+              exit 1
+            fi
+            normalized_created_at="$(date -u -d "$source_created_at" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || true)"
+            if [[ "$normalized_created_at" != "$source_created_at" ]]; then
+              echo "Source run provenance creation timestamp is invalid: ${source_created_at}." >&2
+              exit 1
+            fi
             artifact_name="$(jq -r '.visual.artifactName // empty' dist/report-config.json)"
             screenshots_path="$(jq -r '.visual.screenshotsPath // .visual.artifactName // empty' dist/report-config.json)"
             expected_coverage_path="$(jq -r '.visual.expectedCoveragePath // empty' dist/report-config.json)"
@@ -739,17 +837,72 @@ jobs:
             branch="$TRUSTED_BRANCH"
             max_runs="$(jq -r '.visual.maxRuns // 30' dist/report-config.json)"
             capture_job="$(jq -r '.visual.job // "e2e"' dist/report-config.json)"
+            visual_scope="$(jq -r '.visual.scope // "full"' dist/report-config.json)"
+            baseline_help="$("$cli" baseline --help 2>&1 || true)"
+            compare_help="$("$cli" compare --help 2>&1 || true)"
+            visual_help="$("$cli" visual --help 2>&1 || true)"
+            has_flag() {
+              local help="$1" name="$2"
+              grep -Eq -- "(^|[[:space:]])--?${name}([[:space:]]|$)" <<<"$help"
+            }
+            baseline_supports_current=false
+            baseline_supports_source_run=false
+            baseline_supports_source_created=false
+            baseline_supports_expected=false
+            compare_supports_baseline_projects=false
+            compare_supports_expected=false
+            visual_supports_scope=false
+            visual_supports_expected=false
+            if has_flag "$baseline_help" "current"; then baseline_supports_current=true; fi
+            if has_flag "$baseline_help" "source-run-id"; then baseline_supports_source_run=true; fi
+            if has_flag "$baseline_help" "source-created-at"; then baseline_supports_source_created=true; fi
+            if has_flag "$baseline_help" "expected-coverage"; then baseline_supports_expected=true; fi
+            if has_flag "$compare_help" "baseline-projects"; then compare_supports_baseline_projects=true; fi
+            if has_flag "$compare_help" "expected-coverage"; then compare_supports_expected=true; fi
+            if has_flag "$visual_help" "scope"; then visual_supports_scope=true; fi
+            if has_flag "$visual_help" "expected-coverage"; then visual_supports_expected=true; fi
+            if [[ "$baseline_supports_current" != "true" || "$baseline_supports_source_run" != "true" || "$baseline_supports_source_created" != "true" ]]; then
+              echo "::warning::ci-report baseline CLI lacks scoped/source-window safeguards; using explicit legacy-compatible baseline invocation."
+            fi
+            if [[ "$baseline_supports_expected" != "true" ]]; then
+              echo "::warning::ci-report baseline CLI lacks expected-coverage validation; historical baseline completeness cannot be verified."
+            fi
+            if [[ "$compare_supports_baseline_projects" != "true" || "$compare_supports_expected" != "true" ]]; then
+              echo "::warning::ci-report compare CLI lacks mixed-baseline or incomplete-capture safeguards; using explicit legacy-compatible comparison invocation."
+            fi
+            if [[ "$visual_scope" != "full" && "$visual_supports_scope" != "true" ]]; then
+              echo "ci-report visual CLI lacks --scope support required for configured scope ${visual_scope}." >&2
+              exit 1
+            fi
+            expected_coverage_file=""
+            if [[ -n "$expected_coverage_path" && -f "evidence/${expected_coverage_path}" ]]; then
+              expected_coverage_file="evidence/${expected_coverage_path}"
+            fi
             baseline_dir="evidence/baseline-screenshots"
             baseline_json="evidence/baseline.json"
-            if "$cli" baseline \
-              --workflows "$workflows" \
-              --repository "$GITHUB_REPOSITORY" \
-              --branch "$branch" \
-              --artifact-name "$artifact_name" \
-              --destination "$baseline_dir" \
-              --exclude-run-id "$RUN_ID" \
-              --max-runs "$max_runs" \
-              --output "$baseline_json"; then
+            baseline_args=(baseline
+              --workflows "$workflows"
+              --repository "$GITHUB_REPOSITORY"
+              --branch "$branch"
+              --artifact-name "$artifact_name"
+              --destination "$baseline_dir"
+              --exclude-run-id "$SOURCE_RUN_ID"
+              --max-runs "$max_runs"
+              --output "$baseline_json"
+            )
+            if [[ "$baseline_supports_current" == "true" ]]; then
+              baseline_args+=(--current "evidence/${screenshots_path}")
+            fi
+            if [[ "$baseline_supports_source_run" == "true" ]]; then
+              baseline_args+=(--source-run-id "$SOURCE_RUN_ID")
+            fi
+            if [[ "$baseline_supports_source_created" == "true" ]]; then
+              baseline_args+=(--source-created-at "$source_created_at")
+            fi
+            if [[ "$baseline_supports_expected" == "true" && -n "$expected_coverage_file" ]]; then
+              baseline_args+=(--expected-coverage "$expected_coverage_file")
+            fi
+            if "$cli" "${baseline_args[@]}"; then
               baseline_status="$(jq -r '.status // "unknown"' "$baseline_json")"
             else
               echo "::warning::Baseline selection failed; recording unavailable baseline status."
@@ -757,24 +910,39 @@ jobs:
               baseline_status="unavailable"
             fi
             baseline_label="$(jq -r '.label // "none (no baseline found)"' "$baseline_json")"
+            baseline_projects=""
+            if [[ "$compare_supports_baseline_projects" == "true" && -f "$baseline_json" ]] && jq -e '.projects | type == "array"' "$baseline_json" >/dev/null 2>&1; then
+              baseline_projects="$(jq -r '[.projects[]? | select(.status == "available") | .app // empty] | map(select(length > 0)) | unique | join(",")' "$baseline_json")"
+            fi
             compare_baseline="$baseline_dir"
             if [[ "$baseline_status" != "available" ]]; then
               compare_baseline="evidence/missing-baseline"
             fi
             compare_result="failure"
-            if "$cli" compare \
-              --current "evidence/${screenshots_path}" \
-              --baseline "$compare_baseline" \
-              --output evidence/visual-diff \
-              --results evidence/visual-results.json \
-              --baseline-label "$baseline_label"; then
+            compare_args=(compare
+              --current "evidence/${screenshots_path}"
+              --baseline "$compare_baseline"
+              --output evidence/visual-diff
+              --results evidence/visual-results.json
+              --baseline-label "$baseline_label"
+            )
+            if [[ "$compare_supports_baseline_projects" == "true" && -n "$baseline_projects" ]]; then
+              compare_args+=(--baseline-projects "$baseline_projects")
+            fi
+            if [[ "$compare_supports_expected" == "true" && -n "$expected_coverage_file" ]]; then
+              compare_args+=(--expected-coverage "$expected_coverage_file")
+            fi
+            if "$cli" "${compare_args[@]}"; then
               compare_result="success"
             else
               echo "::warning::Visual comparison failed; recording failure."
             fi
             visual_args=(visual)
-            if [[ -n "$expected_coverage_path" && -f "evidence/${expected_coverage_path}" ]]; then
-              visual_args+=(--expected-coverage "evidence/${expected_coverage_path}")
+            if [[ "$visual_supports_expected" == "true" && -n "$expected_coverage_file" ]]; then
+              visual_args+=(--expected-coverage "$expected_coverage_file")
+            fi
+            if [[ "$visual_supports_scope" == "true" ]]; then
+              visual_args+=(--scope "$visual_scope")
             fi
             visual_args+=(
               --baseline-selection "$baseline_json"
@@ -846,14 +1014,76 @@ jobs:
             echo "visual_status=${visual_status}"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Discover trusted existing site snapshot
+        id: discover
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          DISCOVER_EXISTING_SITE: ${{ inputs.discover_existing_site }}
+          EXISTING_SITE_ARTIFACT_NAME: ${{ inputs.existing_site_artifact_name }}
+          TRUSTED_BRANCH: ${{ steps.prepare.outputs.trusted_branch }}
+          CALLER_WORKFLOW_REF: ${{ github.workflow_ref }}
+          CURRENT_WORKFLOW_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          discover="${DISCOVER_EXISTING_SITE:-false}"
+          if [[ "$discover" != "true" ]]; then
+            {
+              echo "snapshot_status=disabled"
+              echo "snapshot_reason=discovery-disabled"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "${CALLER_WORKFLOW_REF:-}" != *"@"* ]]; then
+            echo "Unable to determine caller workflow path for snapshot discovery." >&2
+            exit 1
+          fi
+          caller_path="${CALLER_WORKFLOW_REF%@*}"
+          caller_path="${caller_path#*/}"
+          caller_path="${caller_path#*/}"
+          if [[ "$caller_path" != .github/workflows/* ]]; then
+            echo "Caller workflow path is invalid: ${caller_path}." >&2
+            exit 1
+          fi
+          cli="$PWD/dist/tooling/cli/ci-report"
+          mkdir -p dist
+          "$cli" snapshot \
+            --repository "$GITHUB_REPOSITORY" \
+            --current-run-id "$CURRENT_WORKFLOW_RUN_ID" \
+            --artifact-name "$EXISTING_SITE_ARTIFACT_NAME" \
+            --workflow-path "$caller_path" \
+            --branch "$TRUSTED_BRANCH" \
+            --publication-job report \
+            --max-pages 5 \
+            --output dist/snapshot-discovery.json
+          {
+            echo "snapshot_status=$(jq -r '.status // "none"' dist/snapshot-discovery.json)"
+            echo "snapshot_reason=$(jq -r '.reason // "no-snapshot"' dist/snapshot-discovery.json)"
+            echo "snapshot_run_id=$(jq -r '.runId // empty' dist/snapshot-discovery.json)"
+            echo "snapshot_attempt=$(jq -r '.attempt // empty' dist/snapshot-discovery.json)"
+            echo "snapshot_head_sha=$(jq -r '.headSha // empty' dist/snapshot-discovery.json)"
+            echo "snapshot_artifact_id=$(jq -r '.artifactId // empty' dist/snapshot-discovery.json)"
+            echo "snapshot_artifact_name=$(jq -r '.artifactName // empty' dist/snapshot-discovery.json)"
+            echo "snapshot_created_at=$(jq -r '.createdAt // empty' dist/snapshot-discovery.json)"
+            echo "snapshot_publication_job=$(jq -r '.publicationJob // empty' dist/snapshot-discovery.json)"
+            echo "snapshot_publication_job_id=$(jq -r '.publicationJobId // empty' dist/snapshot-discovery.json)"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Validate optional site snapshot restore scope
         id: restore
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          CURRENT_WORKFLOW_RUN_ID: ${{ github.run_id }}
           EXISTING_SITE_ARTIFACT_NAME: ${{ inputs.existing_site_artifact_name }}
           EXISTING_SITE_RUN_ID: ${{ inputs.existing_site_run_id }}
+          DISCOVER_EXISTING_SITE: ${{ inputs.discover_existing_site }}
+          DISCOVERED_SITE_STATUS: ${{ steps.discover.outputs.snapshot_status }}
+          DISCOVERED_SITE_RUN_ID: ${{ steps.discover.outputs.snapshot_run_id }}
+          DISCOVERED_SITE_HEAD_SHA: ${{ steps.discover.outputs.snapshot_head_sha }}
+          DISCOVERED_SITE_REASON: ${{ steps.discover.outputs.snapshot_reason }}
           KIND: ${{ steps.collect.outputs.kind }}
           SOURCE_EVENT: ${{ steps.collect.outputs.event }}
           TRUSTED_BRANCH: ${{ steps.prepare.outputs.trusted_branch }}
@@ -861,13 +1091,61 @@ jobs:
         run: |
           set -euo pipefail
           restore_site="false"
-          if [[ -n "$EXISTING_SITE_ARTIFACT_NAME" ]]; then
+          effective_run_id="${EXISTING_SITE_RUN_ID:-}"
+          snapshot_unavailable_reason=""
+          snapshot_artifact_id=""
+          snapshot_attempt=""
+          snapshot_head_sha=""
+          discover="${DISCOVER_EXISTING_SITE:-false}"
+          verify_prior="false"
+          should_restore=false
+          if [[ "$discover" == "true" ]]; then
+            if [[ "$KIND" != "nightly" ]]; then
+              echo "Site snapshot discovery is only supported for nightly reports, not PR reports." >&2
+              exit 1
+            fi
+            if [[ "$SOURCE_EVENT" == "pull_request" || "$SOURCE_EVENT" == "pull_request_target" ]]; then
+              echo "Site snapshot discovery is not allowed for pull request source runs." >&2
+              exit 1
+            fi
+            case "${DISCOVERED_SITE_STATUS:-}" in
+              found)
+                if [[ ! "${DISCOVERED_SITE_RUN_ID:-}" =~ ^[1-9][0-9]*$ ]]; then
+                  echo "Discovered snapshot run ID is invalid: ${DISCOVERED_SITE_RUN_ID:-}." >&2
+                  exit 1
+                fi
+                effective_run_id="$DISCOVERED_SITE_RUN_ID"
+                verify_prior="true"
+                should_restore=true
+                ;;
+              none)
+                if [[ "${DISCOVERED_SITE_REASON:-}" == "expired-snapshot" ]]; then
+                  snapshot_unavailable_reason="expired-snapshot"
+                fi
+                ;;
+              *)
+                echo "Snapshot discovery did not produce a usable status (${DISCOVERED_SITE_STATUS:-unknown})." >&2
+                exit 1
+                ;;
+            esac
+          elif [[ -n "$EXISTING_SITE_ARTIFACT_NAME" ]]; then
+            should_restore=true
+          fi
+          if [[ "$should_restore" == "true" ]]; then
             if [[ "$KIND" != "nightly" ]]; then
               echo "Site snapshot restore is only supported for nightly reports, not PR reports." >&2
               exit 1
             fi
             if [[ "$SOURCE_EVENT" == "pull_request" || "$SOURCE_EVENT" == "pull_request_target" ]]; then
               echo "Site snapshot restore is not allowed for pull request source runs." >&2
+              exit 1
+            fi
+            if [[ ! "$effective_run_id" =~ ^[1-9][0-9]*$ ]]; then
+              echo "An effective trusted snapshot run ID is required for restore." >&2
+              exit 1
+            fi
+            if [[ ! "${CURRENT_WORKFLOW_RUN_ID:-}" =~ ^[1-9][0-9]*$ ]]; then
+              echo "Current workflow run ID is required for snapshot provenance validation." >&2
               exit 1
             fi
             if [[ "${CALLER_WORKFLOW_REF:-}" != *"@"* ]]; then
@@ -881,30 +1159,83 @@ jobs:
               echo "Caller workflow path is invalid: ${caller_path}." >&2
               exit 1
             fi
-            existing_run="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${EXISTING_SITE_RUN_ID}")"
-            if ! jq -e --arg repo "$GITHUB_REPOSITORY" --arg branch "$TRUSTED_BRANCH" --arg path "$caller_path" '
-              .repository.full_name == $repo
-              and .head_repository.full_name == $repo
-              and .path == $path
-              and .head_branch == $branch
-              and .status == "completed"
-              and .conclusion == "success"
-              and (.event | IN("push", "schedule", "workflow_dispatch", "workflow_run"))
-            ' <<<"$existing_run" >/dev/null; then
-              echo "Refusing to restore site snapshot: run ${EXISTING_SITE_RUN_ID} is not trusted successful provenance for ${caller_path} on ${TRUSTED_BRANCH}." >&2
+            cli="$PWD/dist/tooling/cli/ci-report"
+            if [[ ! -x "$cli" ]]; then
+              echo "Verified ci-report CLI is required for snapshot provenance validation." >&2
               exit 1
             fi
+            common_args=(
+              snapshot
+              --repository "$GITHUB_REPOSITORY"
+              --current-run-id "$CURRENT_WORKFLOW_RUN_ID"
+              --artifact-name "$EXISTING_SITE_ARTIFACT_NAME"
+              --workflow-path "$caller_path"
+              --branch "$TRUSTED_BRANCH"
+              --publication-job report
+            )
+            if [[ "$verify_prior" == "true" ]]; then
+              if [[ ! -f dist/snapshot-discovery.json ]]; then
+                echo "Discovered snapshot selection metadata is missing." >&2
+                exit 1
+              fi
+              "$cli" "${common_args[@]}" \
+                --verify-selection dist/snapshot-discovery.json \
+                --output dist/snapshot-restore.json
+            else
+              "$cli" "${common_args[@]}" \
+                --run-id "$effective_run_id" \
+                --output dist/snapshot-restore.json
+            fi
+            if ! jq -e --arg artifact "$EXISTING_SITE_ARTIFACT_NAME" --arg path "$caller_path" --arg branch "$TRUSTED_BRANCH" '
+              .status == "found"
+              and .reason == "trusted-snapshot-found"
+              and (.runId | type == "number") and .runId > 0
+              and (.attempt | type == "number") and .attempt > 0
+              and (.artifactId | type == "number") and .artifactId > 0
+              and (.headSha | type == "string") and (.headSha | test("^[0-9a-fA-F]{40}$"))
+              and .artifactName == $artifact
+              and .workflowPath == $path
+              and .branch == $branch
+              and (.createdAt | type == "string" and length > 0)
+              and (.publicationJob | type == "string" and length > 0)
+              and (.publicationJobId | type == "number") and .publicationJobId > 0
+              and (.publicationStartedAt | type == "string" and length > 0)
+              and (.publicationCompletedAt | type == "string" and length > 0)
+            ' dist/snapshot-restore.json >/dev/null; then
+              echo "Verified snapshot selection metadata is invalid or incomplete." >&2
+              exit 1
+            fi
+            resolved_run_id="$(jq -r '.runId' dist/snapshot-restore.json)"
+            resolved_head_sha="$(jq -r '.headSha' dist/snapshot-restore.json)"
+            if [[ "$resolved_run_id" != "$effective_run_id" ]]; then
+              echo "Verified snapshot run ${resolved_run_id} does not match requested run ${effective_run_id}." >&2
+              exit 1
+            fi
+            if [[ "$verify_prior" == "true" && -n "${DISCOVERED_SITE_HEAD_SHA:-}" && "${resolved_head_sha,,}" != "${DISCOVERED_SITE_HEAD_SHA,,}" ]]; then
+              echo "Verified snapshot commit ${resolved_head_sha} does not match discovered commit ${DISCOVERED_SITE_HEAD_SHA}." >&2
+              exit 1
+            fi
+            snapshot_artifact_id="$(jq -r '.artifactId' dist/snapshot-restore.json)"
+            snapshot_attempt="$(jq -r '.attempt' dist/snapshot-restore.json)"
+            snapshot_head_sha="$(jq -r '.headSha' dist/snapshot-restore.json)"
             restore_site="true"
           fi
-          echo "restore_site=${restore_site}" >> "$GITHUB_OUTPUT"
+          {
+            echo "restore_site=${restore_site}"
+            echo "effective_existing_site_run_id=${effective_run_id}"
+            echo "snapshot_unavailable_reason=${snapshot_unavailable_reason}"
+            echo "snapshot_artifact_id=${snapshot_artifact_id}"
+            echo "snapshot_attempt=${snapshot_attempt}"
+            echo "snapshot_head_sha=${snapshot_head_sha}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Download existing site snapshot
         if: ${{ steps.restore.outputs.restore_site == 'true' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ inputs.existing_site_artifact_name }}
+          artifact-ids: ${{ steps.restore.outputs.snapshot_artifact_id }}
           path: dist/existing-site
-          run-id: ${{ inputs.existing_site_run_id }}
+          run-id: ${{ steps.restore.outputs.effective_existing_site_run_id }}
           github-token: ${{ github.token }}
 
       - name: Validate restored site snapshot
@@ -962,19 +1293,48 @@ jobs:
           MAX_PRS: ${{ inputs.max_prs }}
           RUN_URL: ${{ steps.collect.outputs.run_url }}
           RESTORE_SITE: ${{ steps.restore.outputs.restore_site }}
+          SNAPSHOT_UNAVAILABLE_REASON: ${{ steps.restore.outputs.snapshot_unavailable_reason }}
+          RETAIN_VISUAL: ${{ inputs.retain_visual_evidence }}
+          RETIRE_PROJECTS: ${{ inputs.retire_visual_projects }}
+          MAX_RETAINED_PROJECTS: ${{ inputs.max_retained_projects }}
+          MAX_RETAINED_AGE_DAYS: ${{ inputs.max_retained_age_days }}
         run: |
           set -euo pipefail
           cli="$PWD/dist/tooling/cli/ci-report"
           args=(assemble --report dist/report --output dist/site --max-prs "$MAX_PRS" --run-url "$RUN_URL")
+          retention_status="not-applicable"
           if [[ "$KIND" == "pr" ]]; then
             args+=(--kind pr --pr-number "$PR_NUMBER")
           else
             args+=(--kind nightly)
+            if [[ "${RETAIN_VISUAL:-true}" == "true" ]]; then
+              args+=(
+                --retain-visual
+                --max-retained-projects "${MAX_RETAINED_PROJECTS:-50}"
+                --max-retained-age-days "${MAX_RETAINED_AGE_DAYS:-30}"
+              )
+              if [[ -n "${SNAPSHOT_UNAVAILABLE_REASON:-}" ]]; then
+                args+=(--snapshot-unavailable-reason "$SNAPSHOT_UNAVAILABLE_REASON")
+              fi
+              if [[ -n "${RETIRE_PROJECTS:-}" ]]; then
+                IFS=',' read -ra retired_projects <<< "$RETIRE_PROJECTS"
+                for project in "${retired_projects[@]}"; do
+                  project="$(printf '%s' "$project" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+                  if [[ -n "$project" ]]; then
+                    args+=(--retire-project "$project")
+                  fi
+                done
+              fi
+            fi
           fi
           if [[ "$RESTORE_SITE" == "true" ]]; then
             args+=(--site dist/existing-site)
           fi
           "$cli" "${args[@]}"
+          if [[ "$KIND" == "nightly" && -f dist/site/nightly/manifest.json ]]; then
+            retention_status="$(jq -r '.retention.status // "unknown"' dist/site/nightly/manifest.json)"
+          fi
+          echo "retention_status=${retention_status}" >> "$GITHUB_OUTPUT"
           if [[ "$KIND" == "pr" ]]; then
             test -f "dist/site/pr/${PR_NUMBER}/index.html"
           else
@@ -1027,6 +1387,9 @@ jobs:
           GATE_STATUS: ${{ steps.build.outputs.gate_status }}
           VISUAL_STATUS: ${{ steps.build.outputs.visual_status }}
           BASELINE_STATUS: ${{ steps.visual.outputs.baseline_status }}
+          RETENTION_STATUS: ${{ steps.assemble.outputs.retention_status }}
+          SNAPSHOT_STATUS: ${{ steps.discover.outputs.snapshot_status }}
+          SNAPSHOT_REASON: ${{ steps.discover.outputs.snapshot_reason }}
           REPORT_ARTIFACT_NAME: ${{ inputs.report_artifact_name }}
           REPORT_ARTIFACT_URL: ${{ steps.upload-report.outputs['artifact-url'] }}
           SITE_ARTIFACT_NAME: ${{ inputs.site_artifact_name }}
@@ -1063,6 +1426,7 @@ jobs:
               echo "- Tooling: \`${tooling_source}\` pre-release candidate tooling (not a released consumer smoke test)"
             fi
             echo "- Report state: \`${REPORT_STATE:-not-run}\`; dashboard \`${DASHBOARD_STATUS:-unavailable}\`, gate \`${GATE_STATUS:-unknown}\`, visual \`${VISUAL_STATUS:-unknown}\`, baseline \`${BASELINE_STATUS:-not-applicable}\`"
+            echo "- Nightly visual retention: \`${RETENTION_STATUS:-not-applicable}\`; trusted snapshot discovery \`${SNAPSHOT_STATUS:-disabled}\` (\`${SNAPSHOT_REASON:-n/a}\`)"
             if [[ -n "${REPORT_ARTIFACT_URL:-}" ]]; then
               echo "- Report artifact: \`${REPORT_ARTIFACT_NAME}\` — [download](${REPORT_ARTIFACT_URL})"
               echo "- Site artifact: \`${SITE_ARTIFACT_NAME}\` — [download](${SITE_ARTIFACT_URL})"

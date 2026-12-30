@@ -15,19 +15,20 @@ import (
 
 // AssembleOptions configures publishing one report into the Pages site tree.
 type AssembleOptions struct {
-	Site                string
-	Report              string
-	Output              string
-	Kind                string
-	PRNumber            int
-	MaxPRs              int
-	UpdatedAt           time.Time
-	RunURL              string
-	RetainVisual        bool
-	RetireProjects      []string
-	MaxRetainedProjects int
-	MaxRetainedAgeDays  int
-	Out                 io.Writer
+	Site                      string
+	Report                    string
+	Output                    string
+	Kind                      string
+	PRNumber                  int
+	MaxPRs                    int
+	UpdatedAt                 time.Time
+	RunURL                    string
+	RetainVisual              bool
+	RetireProjects            []string
+	MaxRetainedProjects       int
+	MaxRetainedAgeDays        int
+	SnapshotUnavailableReason string
+	Out                       io.Writer
 }
 
 type prReport struct {

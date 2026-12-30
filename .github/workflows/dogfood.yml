@@ -154,21 +154,80 @@ jobs:
           baseline_status="not-run"
           baseline_reason="baseline selection was not run"
           capture_result="unknown"
+          if [[ ! -f evidence/run.json ]]; then
+            echo "Source run metadata evidence/run.json is missing." >&2
+            exit 1
+          fi
+          source_created_at="$(jq -r '.created_at // empty' evidence/run.json)"
+          if [[ ! "$source_created_at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+            echo "Source run metadata is missing or has a malformed creation timestamp." >&2
+            exit 1
+          fi
+          normalized_created_at="$(date -u -d "$source_created_at" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || true)"
+          if [[ "$normalized_created_at" != "$source_created_at" ]]; then
+            echo "Source run creation timestamp is invalid: ${source_created_at}." >&2
+            exit 1
+          fi
           if [[ -f evidence/jobs.json ]]; then
             capture_result="$(jq -r --arg name e2e '(.jobs // [])[] | select(.name == $name) | (.conclusion // .status // "unknown")' evidence/jobs.json 2>/dev/null | head -n1 || true)"
             capture_result="${capture_result:-unknown}"
           fi
           if [[ -x "$candidate_cli" ]]; then
+            baseline_help="$("$candidate_cli" baseline --help 2>&1 || true)"
+            compare_help="$("$candidate_cli" compare --help 2>&1 || true)"
+            has_flag() {
+              local help="$1" name="$2"
+              grep -Eq -- "(^|[[:space:]])--?${name}([[:space:]]|$)" <<<"$help"
+            }
+            baseline_supports_current=false
+            baseline_supports_source_run=false
+            baseline_supports_source_created=false
+            baseline_supports_expected=false
+            compare_supports_baseline_projects=false
+            compare_supports_expected=false
+            if has_flag "$baseline_help" "current"; then baseline_supports_current=true; fi
+            if has_flag "$baseline_help" "source-run-id"; then baseline_supports_source_run=true; fi
+            if has_flag "$baseline_help" "source-created-at"; then baseline_supports_source_created=true; fi
+            if has_flag "$baseline_help" "expected-coverage"; then baseline_supports_expected=true; fi
+            if has_flag "$compare_help" "baseline-projects"; then compare_supports_baseline_projects=true; fi
+            if has_flag "$compare_help" "expected-coverage"; then compare_supports_expected=true; fi
+            if [[ "$baseline_supports_current" != "true" || "$baseline_supports_source_run" != "true" || "$baseline_supports_source_created" != "true" ]]; then
+              echo "::warning::ci-report baseline CLI lacks scoped/source-window safeguards; using explicit legacy-compatible baseline invocation."
+            fi
+            if [[ "$baseline_supports_expected" != "true" ]]; then
+              echo "::warning::ci-report baseline CLI lacks expected-coverage validation; historical baseline completeness cannot be verified."
+            fi
+            if [[ "$compare_supports_baseline_projects" != "true" || "$compare_supports_expected" != "true" ]]; then
+              echo "::warning::ci-report compare CLI lacks mixed-baseline or incomplete-capture safeguards; using explicit legacy-compatible comparison invocation."
+            fi
+            expected_coverage_file=""
+            if [[ -f evidence/expected-coverage.json ]]; then
+              expected_coverage_file="evidence/expected-coverage.json"
+            fi
             if [[ -d evidence/viewer-screenshots ]]; then
-              if "$candidate_cli" baseline \
-                --workflows ci.yml \
-                --repository "$REPO" \
-                --branch main \
-                --artifact-name viewer-screenshots \
-                --destination evidence/baseline-screenshots \
-                --exclude-run-id "$RUN_ID" \
-                --max-runs 30 \
-                --output evidence/baseline.json; then
+              baseline_args=(baseline
+                --workflows ci.yml
+                --repository "$REPO"
+                --branch main
+                --artifact-name viewer-screenshots
+                --destination evidence/baseline-screenshots
+                --exclude-run-id "$RUN_ID"
+                --max-runs 30
+                --output evidence/baseline.json
+              )
+              if [[ "$baseline_supports_current" == "true" ]]; then
+                baseline_args+=(--current evidence/viewer-screenshots)
+              fi
+              if [[ "$baseline_supports_source_run" == "true" ]]; then
+                baseline_args+=(--source-run-id "$RUN_ID")
+              fi
+              if [[ "$baseline_supports_source_created" == "true" ]]; then
+                baseline_args+=(--source-created-at "$source_created_at")
+              fi
+              if [[ "$baseline_supports_expected" == "true" && -n "$expected_coverage_file" ]]; then
+                baseline_args+=(--expected-coverage "$expected_coverage_file")
+              fi
+              if "$candidate_cli" "${baseline_args[@]}"; then
                 baseline_status="$(jq -r '.status // "unknown"' evidence/baseline.json)"
                 baseline_reason="$(jq -r '.reason // ""' evidence/baseline.json)"
               else
@@ -180,34 +239,48 @@ jobs:
             if [[ -d evidence/viewer-screenshots ]]; then
               baseline_label="none (no baseline found)"
               baseline_dir="evidence/missing-baseline"
+              baseline_projects=""
               if [[ -f evidence/baseline.json ]]; then
                 baseline_label="$(jq -r '.label // "none (no baseline found)"' evidence/baseline.json)"
+                if [[ "$compare_supports_baseline_projects" == "true" ]] && jq -e '.projects | type == "array"' evidence/baseline.json >/dev/null 2>&1; then
+                  baseline_projects="$(jq -r '[.projects[]? | select(.status == "available") | .app // empty] | map(select(length > 0)) | unique | join(",")' evidence/baseline.json)"
+                fi
               fi
               if [[ "$baseline_status" == "available" ]]; then
                 baseline_dir="evidence/baseline-screenshots"
               fi
-              if "$candidate_cli" compare \
-                --current evidence/viewer-screenshots \
-                --baseline "$baseline_dir" \
-                --output evidence/visual-diff \
-                --results evidence/visual-results.json \
-                --baseline-label "$baseline_label"; then
+              compare_args=(compare
+                --current evidence/viewer-screenshots
+                --baseline "$baseline_dir"
+                --output evidence/visual-diff
+                --results evidence/visual-results.json
+                --baseline-label "$baseline_label"
+              )
+              if [[ "$compare_supports_baseline_projects" == "true" && -n "$baseline_projects" ]]; then
+                compare_args+=(--baseline-projects "$baseline_projects")
+              fi
+              if [[ "$compare_supports_expected" == "true" && -n "$expected_coverage_file" ]]; then
+                compare_args+=(--expected-coverage "$expected_coverage_file")
+              fi
+              if "$candidate_cli" "${compare_args[@]}"; then
                 compare_result="success"
               else
                 compare_result="failure"
                 echo "::warning::Visual comparison failed."
               fi
             fi
-            "$dogfood" visual \
-              --baseline-selection evidence/baseline.json \
-              --expected-coverage evidence/expected-coverage.json \
-              --screenshots evidence/viewer-screenshots \
-              --context evidence/context.json \
-              --jobs evidence/jobs.json \
-              --capture-result "$capture_result" \
-              --compare-result "$compare_result" \
-              --metadata-output evidence/visual-metadata.json \
+            visual_args=(visual
+              --baseline-selection evidence/baseline.json
+              --expected-coverage evidence/expected-coverage.json
+              --screenshots evidence/viewer-screenshots
+              --context evidence/context.json
+              --jobs evidence/jobs.json
+              --capture-result "$capture_result"
+              --compare-result "$compare_result"
+              --metadata-output evidence/visual-metadata.json
               --evidence-output evidence/visual-evidence.json
+            )
+            "$dogfood" "${visual_args[@]}"
           fi
           if [[ -x "$candidate_cli" && -f "$candidate_viewer/index.html" ]]; then
             args=(build --current evidence/viewer-screenshots --app-dir "$candidate_viewer" --output dist/report)
@@ -441,12 +514,23 @@ jobs:
         shell: bash
         env:
           SNAPSHOT_STATUS: ${{ steps.snapshot.outputs.snapshot_status }}
+          SNAPSHOT_REASON: ${{ steps.snapshot.outputs.snapshot_reason }}
           RUN_URL: ${{ needs.resolve.outputs.run_url }}
         run: |
           set -euo pipefail
           args=(assemble --report dist/report --output dist/site --kind nightly --max-prs 5 --run-url "$RUN_URL")
           if [[ "$SNAPSHOT_STATUS" == "found" ]]; then
             args+=(--site dist/existing-site)
+          fi
+          supports_retention=false
+          if dist/candidate/ci-report assemble --help 2>&1 | grep -q -- '--retain-visual'; then
+            supports_retention=true
+            args+=(--retain-visual --max-retained-projects 50 --max-retained-age-days 30)
+            if [[ "$SNAPSHOT_STATUS" != "found" && "$SNAPSHOT_REASON" == "expired-snapshot" ]]; then
+              args+=(--snapshot-unavailable-reason expired-snapshot)
+            fi
+          else
+            echo "::warning::Candidate CLI predates per-project visual retention; publishing latest dashboard without retained evidence."
           fi
           dist/candidate/ci-report "${args[@]}"
           test -f dist/site/nightly/index.html
@@ -503,7 +587,7 @@ jobs:
               echo "- Pages deployment did not produce a page URL (deployment step did not complete)."
             fi
             echo "- Provenance: \`nightly\` site snapshot from trusted main CI event \`${EVENT}\` conclusion \`${CONCLUSION}\` (CI run #${RUN_ID} attempt ${RUN_ATTEMPT}, [source run](${RUN_URL})); report workflow trigger \`${TRIGGER_EVENT}\`."
-            echo "- Existing trusted snapshot: \`${SNAPSHOT_STATUS:-unknown}\` (\`${SNAPSHOT_REASON:-unavailable}\`, run \`${SNAPSHOT_RUN_ID:-none}\`); bounded snapshot retention is 14 days and PR retention remains 5."
+            echo "- Existing trusted snapshot: \`${SNAPSHOT_STATUS:-unknown}\` (\`${SNAPSHOT_REASON:-unavailable}\`, run \`${SNAPSHOT_RUN_ID:-none}\`); bounded snapshot retention is 14 days and PR retention remains 5. Per-project visual evidence is retained (max 50 projects / 30 days); expired snapshots fail closed for retained evidence and surface retention diagnostics."
             echo "- PR reports remain artifact-only and were not restored into or hosted on Pages."
             echo "- Workflow artifacts: [run artifacts](${ARTIFACT_URL})"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -702,20 +786,79 @@ jobs:
           baseline_reason="baseline selection was not run"
           compare_result="skipped"
           capture_result="unknown"
+          if [[ ! -f evidence/run.json ]]; then
+            echo "Source run metadata evidence/run.json is missing." >&2
+            exit 1
+          fi
+          source_created_at="$(jq -r '.created_at // empty' evidence/run.json)"
+          if [[ ! "$source_created_at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+            echo "Source run metadata is missing or has a malformed creation timestamp." >&2
+            exit 1
+          fi
+          normalized_created_at="$(date -u -d "$source_created_at" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || true)"
+          if [[ "$normalized_created_at" != "$source_created_at" ]]; then
+            echo "Source run creation timestamp is invalid: ${source_created_at}." >&2
+            exit 1
+          fi
           if [[ -f evidence/jobs.json ]]; then
             capture_result="$(jq -r --arg name e2e '(.jobs // [])[] | select(.name == $name) | (.conclusion // .status // "unknown")' evidence/jobs.json 2>/dev/null | head -n1 || true)"
             capture_result="${capture_result:-unknown}"
           fi
+          baseline_help="$("$cli" baseline --help 2>&1 || true)"
+          compare_help="$("$cli" compare --help 2>&1 || true)"
+          has_flag() {
+            local help="$1" name="$2"
+            grep -Eq -- "(^|[[:space:]])--?${name}([[:space:]]|$)" <<<"$help"
+          }
+          baseline_supports_current=false
+          baseline_supports_source_run=false
+          baseline_supports_source_created=false
+          baseline_supports_expected=false
+          compare_supports_baseline_projects=false
+          compare_supports_expected=false
+          if has_flag "$baseline_help" "current"; then baseline_supports_current=true; fi
+          if has_flag "$baseline_help" "source-run-id"; then baseline_supports_source_run=true; fi
+          if has_flag "$baseline_help" "source-created-at"; then baseline_supports_source_created=true; fi
+          if has_flag "$baseline_help" "expected-coverage"; then baseline_supports_expected=true; fi
+          if has_flag "$compare_help" "baseline-projects"; then compare_supports_baseline_projects=true; fi
+          if has_flag "$compare_help" "expected-coverage"; then compare_supports_expected=true; fi
+          if [[ "$baseline_supports_current" != "true" || "$baseline_supports_source_run" != "true" || "$baseline_supports_source_created" != "true" ]]; then
+            echo "::warning::ci-report baseline CLI lacks scoped/source-window safeguards; using explicit legacy-compatible baseline invocation."
+          fi
+          if [[ "$baseline_supports_expected" != "true" ]]; then
+            echo "::warning::ci-report baseline CLI lacks expected-coverage validation; historical baseline completeness cannot be verified."
+          fi
+          if [[ "$compare_supports_baseline_projects" != "true" || "$compare_supports_expected" != "true" ]]; then
+            echo "::warning::ci-report compare CLI lacks mixed-baseline or incomplete-capture safeguards; using explicit legacy-compatible comparison invocation."
+          fi
+          expected_coverage_file=""
+          if [[ -f evidence/expected-coverage.json ]]; then
+            expected_coverage_file="evidence/expected-coverage.json"
+          fi
           if [[ -d evidence/viewer-screenshots ]]; then
-            if "$cli" baseline \
-              --workflows ci.yml \
-              --repository "$REPO" \
-              --branch main \
-              --artifact-name viewer-screenshots \
-              --destination evidence/baseline-screenshots \
-              --exclude-run-id "$RUN_ID" \
-              --max-runs 30 \
-              --output evidence/baseline.json; then
+            baseline_args=(baseline
+              --workflows ci.yml
+              --repository "$REPO"
+              --branch main
+              --artifact-name viewer-screenshots
+              --destination evidence/baseline-screenshots
+              --exclude-run-id "$RUN_ID"
+              --max-runs 30
+              --output evidence/baseline.json
+            )
+            if [[ "$baseline_supports_current" == "true" ]]; then
+              baseline_args+=(--current evidence/viewer-screenshots)
+            fi
+            if [[ "$baseline_supports_source_run" == "true" ]]; then
+              baseline_args+=(--source-run-id "$RUN_ID")
+            fi
+            if [[ "$baseline_supports_source_created" == "true" ]]; then
+              baseline_args+=(--source-created-at "$source_created_at")
+            fi
+            if [[ "$baseline_supports_expected" == "true" && -n "$expected_coverage_file" ]]; then
+              baseline_args+=(--expected-coverage "$expected_coverage_file")
+            fi
+            if "$cli" "${baseline_args[@]}"; then
               baseline_status="$(jq -r '.status // "unknown"' evidence/baseline.json)"
               baseline_reason="$(jq -r '.reason // ""' evidence/baseline.json)"
             else
@@ -725,34 +868,48 @@ jobs:
             fi
             baseline_label="none (no baseline found)"
             baseline_dir="evidence/missing-baseline"
+            baseline_projects=""
             if [[ -f evidence/baseline.json ]]; then
               baseline_label="$(jq -r '.label // "none (no baseline found)"' evidence/baseline.json)"
+              if [[ "$compare_supports_baseline_projects" == "true" ]] && jq -e '.projects | type == "array"' evidence/baseline.json >/dev/null 2>&1; then
+                baseline_projects="$(jq -r '[.projects[]? | select(.status == "available") | .app // empty] | map(select(length > 0)) | unique | join(",")' evidence/baseline.json)"
+              fi
             fi
             if [[ "$baseline_status" == "available" ]]; then
               baseline_dir="evidence/baseline-screenshots"
             fi
-            if "$dogfood" compare \
-              --current evidence/viewer-screenshots \
-              --baseline "$baseline_dir" \
-              --output evidence/visual-diff \
-              --results evidence/visual-results.json \
-              --baseline-label "$baseline_label"; then
+            compare_args=(compare
+              --current evidence/viewer-screenshots
+              --baseline "$baseline_dir"
+              --output evidence/visual-diff
+              --results evidence/visual-results.json
+              --baseline-label "$baseline_label"
+            )
+            if [[ "$compare_supports_baseline_projects" == "true" && -n "$baseline_projects" ]]; then
+              compare_args+=(--baseline-projects "$baseline_projects")
+            fi
+            if [[ "$compare_supports_expected" == "true" && -n "$expected_coverage_file" ]]; then
+              compare_args+=(--expected-coverage "$expected_coverage_file")
+            fi
+            if "$cli" "${compare_args[@]}"; then
               compare_result="success"
             else
               compare_result="failure"
               echo "::warning::Visual comparison failed."
             fi
           fi
-          "$dogfood" visual \
-            --baseline-selection evidence/baseline.json \
-            --expected-coverage evidence/expected-coverage.json \
-            --screenshots evidence/viewer-screenshots \
-            --context evidence/context.json \
-            --jobs evidence/jobs.json \
-            --capture-result "$capture_result" \
-            --compare-result "$compare_result" \
-            --metadata-output evidence/visual-metadata.json \
+          visual_args=(visual
+            --baseline-selection evidence/baseline.json
+            --expected-coverage evidence/expected-coverage.json
+            --screenshots evidence/viewer-screenshots
+            --context evidence/context.json
+            --jobs evidence/jobs.json
+            --capture-result "$capture_result"
+            --compare-result "$compare_result"
+            --metadata-output evidence/visual-metadata.json
             --evidence-output evidence/visual-evidence.json
+          )
+          "$dogfood" "${visual_args[@]}"
           args=(build --current evidence/viewer-screenshots --app-dir "$viewer" --output dist/report)
           if [[ -f evidence/expected-coverage.json ]]; then
             args+=(--expected-coverage evidence/expected-coverage.json)
@@ -778,7 +935,7 @@ jobs:
           test -f dist/report/dashboard.json
           jq -e --arg tag "$tag" '.version == $tag and .manifestSchemaVersion == 1' \
             dist/report/version.json >/dev/null
-          echo "Released report built with verified CLI and viewer ${tag} (baseline=${baseline_status}, compare=${compare_result})."
+          echo "Released report built with verified CLI and viewer ${tag} (baseline=${baseline_status}, reason=${baseline_reason}, compare=${compare_result})."
       - name: Upload released report artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -12,6 +12,7 @@ import (
 
 	"github.com/peterjokumsen/ci-reporting/internal/reporting"
 	"github.com/peterjokumsen/ci-reporting/internal/screenshotreport"
+	"github.com/peterjokumsen/ci-reporting/internal/snapshot"
 	"github.com/peterjokumsen/ci-reporting/internal/version"
 	"github.com/peterjokumsen/ci-reporting/internal/visualdiff"
 )
@@ -50,6 +51,8 @@ func main() {
 		runCollect(os.Args[2:])
 	case "dashboard":
 		runDashboard(os.Args[2:])
+	case "snapshot":
+		runSnapshot(os.Args[2:])
 	case "visual":
 		runVisual(os.Args[2:])
 	case "version", "--version", "-version":
@@ -61,7 +64,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "Usage: ci-report build|assemble|baseline|compare|collect|dashboard|visual|version [options]")
+	fmt.Fprintln(os.Stderr, "Usage: ci-report build|assemble|baseline|compare|collect|dashboard|snapshot|visual|version [options]")
 }
 
 func runVersion(out io.Writer) {
@@ -129,6 +132,7 @@ func runAssemble(args []string) {
 	fs.Var(&retireProjects, "retire-project", "project/app identity to retire explicitly (repeatable)")
 	maxRetainedProjects := fs.Int("max-retained-projects", screenshotreport.DefaultMaxProjects, "maximum retained visual projects in nightly reports (1-1000)")
 	maxRetainedAgeDays := fs.Int("max-retained-age-days", screenshotreport.DefaultMaxAgeDays, "maximum age in days of retained visual evidence (1-3650)")
+	snapshotUnavailableReason := fs.String("snapshot-unavailable-reason", "", "diagnostic reason when the trusted snapshot could not be restored")
 	fs.Parse(args)
 	var updated time.Time
 	if *updatedAt != "" {
@@ -140,19 +144,20 @@ func runAssemble(args []string) {
 		updated = parsed
 	}
 	err := screenshotreport.AssembleSite(screenshotreport.AssembleOptions{
-		Site:                *site,
-		Report:              *report,
-		Output:              *output,
-		Kind:                *kind,
-		PRNumber:            *prNumber,
-		MaxPRs:              *maxPRs,
-		UpdatedAt:           updated,
-		RunURL:              *runURL,
-		RetainVisual:        *retainVisual,
-		RetireProjects:      []string(retireProjects),
-		MaxRetainedProjects: *maxRetainedProjects,
-		MaxRetainedAgeDays:  *maxRetainedAgeDays,
-		Out:                 os.Stdout,
+		Site:                      *site,
+		Report:                    *report,
+		Output:                    *output,
+		Kind:                      *kind,
+		PRNumber:                  *prNumber,
+		MaxPRs:                    *maxPRs,
+		UpdatedAt:                 updated,
+		RunURL:                    *runURL,
+		RetainVisual:              *retainVisual,
+		RetireProjects:            []string(retireProjects),
+		MaxRetainedProjects:       *maxRetainedProjects,
+		MaxRetainedAgeDays:        *maxRetainedAgeDays,
+		SnapshotUnavailableReason: *snapshotUnavailableReason,
+		Out:                       os.Stdout,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -289,6 +294,76 @@ func runBaseline(args []string) {
 		}
 	}
 	fmt.Printf("baseline: %s (%s)\n", sel.Status, sel.Label)
+}
+
+func runSnapshot(args []string) {
+	fs := flag.NewFlagSet("snapshot", flag.ExitOnError)
+	repository := fs.String("repository", "", repositoryFlagUsage)
+	currentRunID := fs.Int64("current-run-id", 0, "current report workflow run id to exclude")
+	runID := fs.Int64("run-id", 0, "explicit trusted snapshot run id (skip bounded discovery)")
+	artifactName := fs.String("artifact-name", "", "trusted snapshot artifact name")
+	workflowPath := fs.String("workflow-path", "", "caller workflow path (.github/workflows/...)")
+	branch := fs.String("branch", "main", "trusted branch")
+	publicationJob := fs.String("publication-job", snapshot.DefaultPublicationJob, "publication job name (exact or reusable-workflow suffix)")
+	maxPages := fs.Int("max-pages", snapshot.DefaultMaxLookback, "maximum workflow run pages to inspect")
+	verifySelection := fs.String("verify-selection", "", "revalidate an exact previously verified selection JSON before download")
+	output := fs.String("output", "", "write selection JSON to path")
+	fs.Parse(args)
+	if *repository == "" || *artifactName == "" || *workflowPath == "" {
+		fmt.Fprintln(os.Stderr, "snapshot requires --repository, --artifact-name and --workflow-path")
+		os.Exit(2)
+	}
+	options := snapshot.Options{
+		Repository:     *repository,
+		CurrentRunID:   *currentRunID,
+		RunID:          *runID,
+		ArtifactName:   *artifactName,
+		WorkflowPath:   *workflowPath,
+		Branch:         *branch,
+		PublicationJob: *publicationJob,
+		MaxPages:       *maxPages,
+	}
+	var selection snapshot.Selection
+	var err error
+	if strings.TrimSpace(*verifySelection) != "" {
+		if *runID > 0 {
+			fmt.Fprintln(os.Stderr, "snapshot --verify-selection cannot be combined with --run-id")
+			os.Exit(2)
+		}
+		data, readErr := os.ReadFile(*verifySelection)
+		if readErr != nil {
+			fmt.Fprintln(os.Stderr, readErr)
+			os.Exit(1)
+		}
+		var expected snapshot.Selection
+		if err = json.Unmarshal(data, &expected); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		selection, err = snapshot.Verify(context.Background(), options, expected)
+	} else {
+		selection, err = snapshot.Resolve(context.Background(), options)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if *output != "" {
+		data, err := json.MarshalIndent(selection, "", "  ")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		data = append(data, '\n')
+		if err := os.WriteFile(*output, data, 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	} else {
+		data, _ := json.Marshal(selection)
+		fmt.Println(string(data))
+	}
+	fmt.Printf("snapshot: %s (%s)\n", selection.Status, selection.Reason)
 }
 
 func loadReportConfig(path string) *reporting.Config {

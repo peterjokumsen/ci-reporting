@@ -100,11 +100,35 @@ func retentionOptions(opts AssembleOptions) (int, int, []string, error) {
 	if err != nil {
 		return 0, 0, nil, err
 	}
+	if err := validateSnapshotUnavailableReason(opts.SnapshotUnavailableReason); err != nil {
+		return 0, 0, nil, err
+	}
 	retire, err := normalizeRetiredProjects(opts.RetireProjects)
 	if err != nil {
 		return 0, 0, nil, err
 	}
 	return maxProjects, maxAgeDays, retire, nil
+}
+
+func validateSnapshotUnavailableReason(value string) error {
+	reason := strings.TrimSpace(value)
+	if reason == "" {
+		return nil
+	}
+	if len(reason) > 128 {
+		return errors.New("snapshot unavailable reason must be at most 128 characters")
+	}
+	for _, char := range reason {
+		if !validSnapshotReasonChar(char) {
+			return fmt.Errorf("snapshot unavailable reason contains unsupported character %q", char)
+		}
+	}
+	return nil
+}
+
+func validSnapshotReasonChar(char rune) bool {
+	return (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') ||
+		(char >= '0' && char <= '9') || char == '.' || char == '_' || char == '-' || char == ':'
 }
 
 func retentionBound(value, fallback, minimum, maximum int, message string) (int, error) {
@@ -192,12 +216,16 @@ func applyVisualRetention(
 	if err != nil {
 		return Manifest{}, false, err
 	}
-	if run.stateInvalid {
+	if run.stateInvalid || (strings.TrimSpace(opts.SnapshotUnavailableReason) != "" && !run.previousFound) {
 		if manifest.Retention == nil {
 			manifest.Retention = &RetentionInfo{MaxProjects: run.maxProjects, MaxAgeDays: run.maxAgeDays}
 		}
 		manifest.Retention.Status = RetentionStatusUnavailable
-		manifest.Retention.Reason = RetentionReasonInvalidState
+		if run.stateInvalid {
+			manifest.Retention.Reason = RetentionReasonInvalidState
+		} else {
+			manifest.Retention.Reason = strings.TrimSpace(opts.SnapshotUnavailableReason)
+		}
 	}
 	if err := cleanupUnreferencedImages(stagingDir, manifest); err != nil {
 		return Manifest{}, false, err
