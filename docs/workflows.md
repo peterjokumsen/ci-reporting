@@ -48,9 +48,10 @@ jobs:
 `v0.5.0` is published with all four matching CLI/viewer assets and contains this
 workflow. Use an exact semantic release tag. The workflow derives the release
 tag from GitHub's `job.workflow_ref` (`...reusable-report.yml@refs/tags/vX.Y.Z`),
-rejects floating branch refs, and rejects an `ci_report_version` input that does
-not match. Draft/missing releases, checksum/version mismatches and source or
-floating fallbacks fail closed.
+binds helper retrieval to the executing workflow's immutable `job.workflow_sha`
+commit, rejects floating/moved branch or tag refs, and rejects an
+`ci_report_version` input that does not match. Draft/missing releases,
+checksum/version mismatches and source or floating fallbacks fail closed.
 
 ### Inputs
 

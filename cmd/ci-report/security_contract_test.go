@@ -93,6 +93,8 @@ func TestSecurityDocumentationAndWorkflowBoundaries(t *testing.T) {
 		"scripts/archive-verification.sh",
 		"bounded writers",
 		"exact resolved workflow-ref commit",
+		"job.workflow_sha",
+		"decompressed stream",
 		"signed asset redirect",
 		"credential-free environments",
 	)
@@ -295,9 +297,10 @@ test ! -e "$2/too-big.bin"
 		env  string
 		want string
 	}{
-		"entry count": {env: "ARCHIVE_MAX_ENTRIES=1", want: "exceeds"},
-		"entry size":  {env: "ARCHIVE_MAX_ENTRY_BYTES=2", want: "exceeds"},
-		"total size":  {env: "ARCHIVE_MAX_TOTAL_BYTES=5", want: "exceeds"},
+		"entry count":  {env: "ARCHIVE_MAX_ENTRIES=1", want: "exceeds"},
+		"entry size":   {env: "ARCHIVE_MAX_ENTRY_BYTES=2", want: "exceeds"},
+		"total size":   {env: "ARCHIVE_MAX_TOTAL_BYTES=5", want: "exceeds"},
+		"decompressed": {env: "ARCHIVE_MAX_DECOMPRESSED_BYTES=5", want: "decompressed size limit"},
 	} {
 		t.Run("zip "+name, func(t *testing.T) {
 			dest := filepath.Join(t.TempDir(), "out")
@@ -316,10 +319,11 @@ test ! -e "$2/too-big.bin"
 		env  string
 		want string
 	}{
-		"entry count": {env: "ARCHIVE_MAX_ENTRIES=1", want: "exceeds"},
-		"entry size":  {env: "ARCHIVE_MAX_ENTRY_BYTES=2", want: "exceeds"},
-		"total size":  {env: "ARCHIVE_MAX_TOTAL_BYTES=5", want: "exceeds"},
-		"compressed":  {env: "ARCHIVE_MAX_COMPRESSED_BYTES=5", want: "compressed size limit"},
+		"entry count":  {env: "ARCHIVE_MAX_ENTRIES=1", want: "exceeds"},
+		"entry size":   {env: "ARCHIVE_MAX_ENTRY_BYTES=2", want: "exceeds"},
+		"total size":   {env: "ARCHIVE_MAX_TOTAL_BYTES=5", want: "exceeds"},
+		"compressed":   {env: "ARCHIVE_MAX_COMPRESSED_BYTES=5", want: "compressed size limit"},
+		"decompressed": {env: "ARCHIVE_MAX_DECOMPRESSED_BYTES=1024", want: "decompressed size limit"},
 	} {
 		t.Run("tar "+name, func(t *testing.T) {
 			dest := filepath.Join(t.TempDir(), "out")
@@ -331,6 +335,78 @@ test ! -e "$2/too-big.bin"
 			}
 		})
 	}
+
+	t.Run("zip duplicate normalized paths rejected", func(t *testing.T) {
+		dir := t.TempDir()
+		archive := filepath.Join(dir, "duplicate.zip")
+		var buffer bytes.Buffer
+		writer := zip.NewWriter(&buffer)
+		for _, name := range []string{"a.txt", "./a.txt"} {
+			entry, err := writer.Create(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := entry.Write([]byte("x")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(archive, buffer.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("bash", library, "extract-zip", archive, filepath.Join(dir, "out"), "fixture")
+		output, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(output), "duplicate archive entry") {
+			t.Fatalf("duplicate normalized zip accepted: err=%v output=%s", err, output)
+		}
+	})
+
+	t.Run("tar duplicate normalized paths rejected", func(t *testing.T) {
+		dir := t.TempDir()
+		archive := filepath.Join(dir, "duplicate.tar.gz")
+		writeTarGzFixture(t, archive, []unsafeTarEntry{
+			{name: "a.txt", content: "one"},
+			{name: "./a.txt", content: "two"},
+		})
+		cmd := exec.Command("bash", library, "extract-tar-gz", archive, filepath.Join(dir, "out"), "fixture")
+		output, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(output), "duplicate archive entry") {
+			t.Fatalf("duplicate normalized tar accepted: err=%v output=%s", err, output)
+		}
+	})
+
+	t.Run("gzip decompression bomb rejected before extraction", func(t *testing.T) {
+		dir := t.TempDir()
+		archive := filepath.Join(dir, "bomb.tar.gz")
+		// A tiny compressed stream that expands far beyond the configured
+		// decompressed-stream limit; metadata validation must never see it.
+		var buffer bytes.Buffer
+		gzipWriter := gzip.NewWriter(&buffer)
+		if _, err := gzipWriter.Write(bytes.Repeat([]byte{0}, 1024*1024)); err != nil {
+			t.Fatal(err)
+		}
+		if err := gzipWriter.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(archive, buffer.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if int64(buffer.Len()) >= 64*1024 {
+			t.Fatalf("fixture is not a compression bomb: %d bytes", buffer.Len())
+		}
+		dest := filepath.Join(dir, "out")
+		cmd := exec.Command("bash", library, "extract-tar-gz", archive, dest, "fixture")
+		cmd.Env = append(os.Environ(), "ARCHIVE_MAX_DECOMPRESSED_BYTES=65536")
+		output, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(output), "decompressed size limit") {
+			t.Fatalf("decompression bomb accepted: err=%v output=%s", err, output)
+		}
+		if entries, statErr := os.ReadDir(dest); statErr == nil && len(entries) > 0 {
+			t.Fatalf("decompression bomb must fail before extraction: %v", entries)
+		}
+	})
 }
 
 func TestReleaseLifecycleDocumentationContracts(t *testing.T) {

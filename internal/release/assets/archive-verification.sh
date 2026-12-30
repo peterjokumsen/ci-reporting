@@ -7,6 +7,7 @@ set -euo pipefail
 : "${ARCHIVE_MAX_ENTRY_BYTES:=134217728}"
 : "${ARCHIVE_MAX_TOTAL_BYTES:=268435456}"
 : "${ARCHIVE_MAX_COMPRESSED_BYTES:=314572800}"
+: "${ARCHIVE_MAX_DECOMPRESSED_BYTES:=335544320}"
 
 redact_sensitive_text() {
   sed -E \
@@ -305,7 +306,7 @@ tar_entry_command() {
 
 extract_tar_gz() {
   local archive="$1" destination="$2" label="$3"
-  local compressed_size state verbose names duplicates
+  local compressed_size self="${BASH_SOURCE[0]}"
   if [[ ! -f "$archive" ]]; then
     echo "Missing ${label} archive: $archive" >&2
     return 1
@@ -315,81 +316,123 @@ extract_tar_gz() {
     echo "${label} archive exceeds compressed size limit" >&2
     return 1
   fi
-  if ! names="$(tar -tzf "$archive" 2>/dev/null)"; then
-    echo "${label} archive is not a readable tar.gz archive (opening gzip stream failed)" >&2
-    return 1
-  fi
-  local count=0 normalized_name list=""
-  while IFS= read -r name; do
-    [[ -z "$name" ]] && continue
-    count=$((count + 1))
-    if (( count > ARCHIVE_MAX_ENTRIES )); then
+  (
+    local decompressed="" error_file="" names_file="" verbose_file="" state=""
+    local statuses=() producer_status limiter_status decompressed_size
+    local count=0 normalized_name list="" duplicates name
+    trap 'rm -f "$decompressed" "$error_file" "$names_file" "$verbose_file" "$state"' EXIT
+    decompressed="$(mktemp)"
+    error_file="$(mktemp)"
+    set +e
+    gzip -dc "$archive" 2>"$error_file" | head -c $((ARCHIVE_MAX_DECOMPRESSED_BYTES + 1)) > "$decompressed"
+    statuses=("${PIPESTATUS[@]}")
+    set -e
+    producer_status="${statuses[0]:-1}"
+    limiter_status="${statuses[1]:-1}"
+    decompressed_size="$(wc -c < "$decompressed" | tr -d ' ')"
+    if (( decompressed_size > ARCHIVE_MAX_DECOMPRESSED_BYTES )); then
+      echo "${label} archive exceeds the ${ARCHIVE_MAX_DECOMPRESSED_BYTES} byte decompressed size limit" >&2
+      return 1
+    fi
+    if (( producer_status != 0 )); then
+      redact_sensitive_file "$error_file"
+      echo "${label} archive is not a readable tar.gz archive (opening gzip stream failed)" >&2
+      return 1
+    fi
+    if (( limiter_status != 0 )); then
+      echo "${label} archive decompression failed" >&2
+      return 1
+    fi
+    names_file="$(mktemp)"
+    verbose_file="$(mktemp)"
+    set +e
+    tar -tf "$decompressed" 2>/dev/null | head -n $((ARCHIVE_MAX_ENTRIES + 1)) > "$names_file"
+    statuses=("${PIPESTATUS[@]}")
+    set -e
+    if (( $(wc -l < "$names_file") > ARCHIVE_MAX_ENTRIES )); then
       echo "${label} archive exceeds ${ARCHIVE_MAX_ENTRIES} entries" >&2
       return 1
     fi
-    if ! normalized_name="$(normalize_archive_path "$name")"; then
+    if (( statuses[0] != 0 )); then
+      echo "${label} archive is not a readable tar.gz archive (opening gzip stream failed)" >&2
       return 1
     fi
-    list="${list}${normalized_name}"$'\n'
-  done <<< "$names"
-  duplicates="$(printf '%s' "$list" | sed '/^$/d' | sort | uniq -d | head -n 1)"
-  if [[ -n "$duplicates" ]]; then
-    echo "${label} archive contains duplicate archive entry: ${duplicates}" >&2
-    return 1
-  fi
-  if ! verbose="$(tar -tvzf "$archive" --numeric-owner 2>/dev/null)"; then
-    echo "${label} archive listing failed" >&2
-    return 1
-  fi
-  if ! printf '%s\n' "$verbose" | awk -v max_entry="$ARCHIVE_MAX_ENTRY_BYTES" -v max_total="$ARCHIVE_MAX_TOTAL_BYTES" -v max_entries="$ARCHIVE_MAX_ENTRIES" '
-    BEGIN { count = 0; total = 0 }
-    {
-      type = substr($1, 1, 1)
-      if (type != "-" && type != "d") {
-        printf "archive contains non-regular entry type in %s\n", $1 > "/dev/stderr"
-        exit 2
+    while IFS= read -r name; do
+      [[ -z "$name" ]] && continue
+      count=$((count + 1))
+      if (( count > ARCHIVE_MAX_ENTRIES )); then
+        echo "${label} archive exceeds ${ARCHIVE_MAX_ENTRIES} entries" >&2
+        return 1
+      fi
+      if ! normalized_name="$(normalize_archive_path "$name")"; then
+        return 1
+      fi
+      list="${list}${normalized_name}"$'\n'
+    done < "$names_file"
+    duplicates="$(printf '%s' "$list" | sed '/^$/d' | sort | uniq -d | head -n 1)"
+    if [[ -n "$duplicates" ]]; then
+      echo "${label} archive contains duplicate archive entry: ${duplicates}" >&2
+      return 1
+    fi
+    set +e
+    tar -tvf "$decompressed" --numeric-owner 2>/dev/null | head -n $((ARCHIVE_MAX_ENTRIES + 1)) > "$verbose_file"
+    statuses=("${PIPESTATUS[@]}")
+    set -e
+    if (( $(wc -l < "$verbose_file") > ARCHIVE_MAX_ENTRIES )); then
+      echo "${label} archive exceeds ${ARCHIVE_MAX_ENTRIES} entries" >&2
+      return 1
+    fi
+    if (( statuses[0] != 0 )); then
+      echo "${label} archive listing failed" >&2
+      return 1
+    fi
+    if ! awk -v max_entry="$ARCHIVE_MAX_ENTRY_BYTES" -v max_total="$ARCHIVE_MAX_TOTAL_BYTES" -v max_entries="$ARCHIVE_MAX_ENTRIES" '
+      BEGIN { count = 0; total = 0 }
+      {
+        type = substr($1, 1, 1)
+        if (type != "-" && type != "d") {
+          printf "archive contains non-regular entry type in %s\n", $1 > "/dev/stderr"
+          exit 2
+        }
+        size = $3
+        if (size !~ /^[0-9]+$/ || length(size) > 18) {
+          printf "invalid tar entry size %s\n", size > "/dev/stderr"
+          exit 3
+        }
+        count++
+        total += size
+        if (count > max_entries) {
+          printf "tar archive exceeds %d entries\n", max_entries > "/dev/stderr"
+          exit 4
+        }
+        if (size + 0 > max_entry) {
+          printf "tar archive entry exceeds %d bytes\n", max_entry > "/dev/stderr"
+          exit 5
+        }
+        if (total > max_total) {
+          printf "tar archive exceeds %d bytes total\n", max_total > "/dev/stderr"
+          exit 6
+        }
       }
-      size = $3
-      if (size !~ /^[0-9]+$/ || length(size) > 18) {
-        printf "invalid tar entry size %s\n", size > "/dev/stderr"
-        exit 3
-      }
-      count++
-      total += size
-      if (count > max_entries) {
-        printf "tar archive exceeds %d entries\n", max_entries > "/dev/stderr"
-        exit 4
-      }
-      if (size + 0 > max_entry) {
-        printf "tar archive entry exceeds %d bytes\n", max_entry > "/dev/stderr"
-        exit 5
-      }
-      if (total > max_total) {
-        printf "tar archive exceeds %d bytes total\n", max_total > "/dev/stderr"
-        exit 6
-      }
-    }
-  '; then
-    echo "${label} archive failed metadata validation" >&2
-    return 1
-  fi
-  if [[ -e "$destination" && -n "$(ls -A "$destination" 2>/dev/null || true)" ]]; then
-    echo "${label} extraction destination must be empty: $destination" >&2
-    return 1
-  fi
-  mkdir -p "$destination"
-  state="$(mktemp)"
-  printf '0 0\n' > "$state"
-  local self="${BASH_SOURCE[0]}"
-  if ! ARCHIVE_EXTRACT_DESTINATION="$destination" ARCHIVE_EXTRACT_STATE="$state" \
-    tar --no-same-owner --no-same-permissions -xzf "$archive" -C "$destination" \
-      --to-command="bash '$self' _tar-entry"; then
-    rm -f "$state"
-    echo "${label} archive extraction failed" >&2
-    return 1
-  fi
-  rm -f "$state"
-  validate_extracted_tree "$destination" "$label"
+    ' "$verbose_file"; then
+      echo "${label} archive failed metadata validation" >&2
+      return 1
+    fi
+    if [[ -e "$destination" && -n "$(ls -A "$destination" 2>/dev/null || true)" ]]; then
+      echo "${label} extraction destination must be empty: $destination" >&2
+      return 1
+    fi
+    mkdir -p "$destination"
+    state="$(mktemp)"
+    printf '0 0\n' > "$state"
+    if ! ARCHIVE_EXTRACT_DESTINATION="$destination" ARCHIVE_EXTRACT_STATE="$state" \
+      tar --no-same-owner --no-same-permissions -xf "$decompressed" -C "$destination" \
+        --to-command="bash '$self' _tar-entry"; then
+      echo "${label} archive extraction failed" >&2
+      return 1
+    fi
+    validate_extracted_tree "$destination" "$label"
+  )
 }
 
 escape_unzip_pattern() {
@@ -404,9 +447,7 @@ escape_unzip_pattern() {
 
 extract_zip() {
   local archive="$1" destination="$2" label="$3"
-  local compressed_size names=() meta_lines=() i raw normalized perms size type
-  local total=0 count=0 expected_total=0
-  declare -A seen_paths=()
+  local compressed_size
   if [[ ! -f "$archive" ]]; then
     echo "Missing ${label} archive: $archive" >&2
     return 1
@@ -416,113 +457,154 @@ extract_zip() {
     echo "${label} archive exceeds compressed size limit" >&2
     return 1
   fi
-  if ! unzip -Z -t "$archive" >/dev/null 2>&1; then
-    echo "${label} archive is not a readable zip archive" >&2
-    return 1
-  fi
-  if unzip -Z -v "$archive" 2>/dev/null | grep -q 'file security status:[[:space:]]*encrypted'; then
-    echo "${label} archive contains encrypted entries" >&2
-    return 1
-  fi
-  mapfile -t names < <(unzip -Z1 "$archive")
-  mapfile -t meta_lines < <(unzip -Z -l "$archive" | awk '$1 ~ /^[-dlbcps?]/ { print }')
-  if [[ "${#names[@]}" -eq 0 || "${#names[@]}" -gt "$ARCHIVE_MAX_ENTRIES" ]]; then
-    echo "${label} archive exceeds ${ARCHIVE_MAX_ENTRIES} entries (found ${#names[@]})" >&2
-    return 1
-  fi
-  if [[ "${#names[@]}" -ne "${#meta_lines[@]}" ]]; then
-    echo "${label} archive metadata entry count does not match its name list" >&2
-    return 1
-  fi
-  for ((i = 0; i < ${#names[@]}; i++)); do
-    raw="${names[$i]}"
-    normalized="$(normalize_archive_path "$raw")" || return 1
-    if [[ "$normalized" == "." ]]; then
-      echo "${label} archive contains an unexpected root entry" >&2
-      return 1
-    fi
-    if [[ -n "${seen_paths[$normalized]+x}" ]]; then
-      echo "${label} archive contains duplicate archive entry: ${normalized}" >&2
-      return 1
-    fi
-    seen_paths["$normalized"]=1
-    read -r perms _ _ size _ <<< "${meta_lines[$i]}"
-    type="${perms:0:1}"
-    if [[ "$type" != "-" && "$type" != "d" ]]; then
-      echo "${label} archive contains unsupported entry type ${type} for ${raw}" >&2
-      return 1
-    fi
-    if [[ ! "$size" =~ ^[0-9]+$ || ${#size} -gt 18 ]]; then
-      echo "${label} archive entry ${raw} has invalid size" >&2
-      return 1
-    fi
-    if (( 10#$size > ARCHIVE_MAX_ENTRY_BYTES )); then
-      echo "${label} archive entry ${raw} exceeds ${ARCHIVE_MAX_ENTRY_BYTES} bytes" >&2
-      return 1
-    fi
-    expected_total=$((expected_total + 10#$size))
-    if (( expected_total > ARCHIVE_MAX_TOTAL_BYTES )); then
-      echo "${label} archive exceeds the ${ARCHIVE_MAX_TOTAL_BYTES} byte extracted size limit" >&2
-      return 1
-    fi
-    count=$((count + 1))
-    if (( count > ARCHIVE_MAX_ENTRIES )); then
+  (
+    local names_file="" meta_file="" error_file="" entry_error_file="" statuses=()
+    local name_count
+    trap 'rm -f "$names_file" "$meta_file" "$error_file" "$entry_error_file"' EXIT
+    names_file="$(mktemp)"
+    meta_file="$(mktemp)"
+    error_file="$(mktemp)"
+    set +e
+    unzip -Z1 "$archive" 2>"$error_file" | head -n $((ARCHIVE_MAX_ENTRIES + 1)) > "$names_file"
+    statuses=("${PIPESTATUS[@]}")
+    set -e
+    name_count="$(wc -l < "$names_file" | tr -d ' ')"
+    if (( name_count > ARCHIVE_MAX_ENTRIES )); then
       echo "${label} archive exceeds ${ARCHIVE_MAX_ENTRIES} entries" >&2
       return 1
     fi
-  done
-  if [[ -e "$destination" && -n "$(ls -A "$destination" 2>/dev/null || true)" ]]; then
-    echo "${label} extraction destination must be empty: $destination" >&2
-    return 1
-  fi
-  mkdir -p "$destination"
-  local -a statuses=()
-  for ((i = 0; i < ${#names[@]}; i++)); do
-    raw="${names[$i]}"
-    normalized="$(normalize_archive_path "$raw")" || return 1
-    read -r perms _ _ size _ <<< "${meta_lines[$i]}"
-    type="${perms:0:1}"
-    target="${destination}/${normalized}"
-    if [[ "$type" == "d" || "$raw" == */ ]]; then
-      mkdir -p "$target"
-      continue
-    fi
-    mkdir -p "$(dirname "$target")"
-    local escaped
-    escaped="$(escape_unzip_pattern "$raw")"
-    local error_file="${archive}.entry.err"
-    set +e
-    unzip -p "$archive" "$escaped" 2>"$error_file" | head -c $((ARCHIVE_MAX_ENTRY_BYTES + 1)) > "$target"
-    statuses=("${PIPESTATUS[@]}")
-    set -e
     if (( statuses[0] != 0 )); then
       redact_sensitive_file "$error_file"
-      rm -f "$error_file"
-      echo "${label} archive entry ${raw} failed extraction" >&2
+      echo "${label} archive is not a readable zip archive" >&2
       return 1
     fi
-    rm -f "$error_file"
-    if (( statuses[1] != 0 )); then
-      echo "${label} archive entry ${raw} bounded extraction failed" >&2
+    if (( name_count == 0 )); then
+      echo "${label} archive exceeds ${ARCHIVE_MAX_ENTRIES} entries (found 0)" >&2
       return 1
     fi
-    local written
-    written="$(wc -c < "$target" | tr -d ' ')"
-    if (( written > ARCHIVE_MAX_ENTRY_BYTES )); then
-      echo "${label} archive entry ${raw} exceeds ${ARCHIVE_MAX_ENTRY_BYTES} bytes" >&2
+    if unzip -Z -v "$archive" 2>/dev/null | grep -q 'file security status:[[:space:]]*encrypted'; then
+      echo "${label} archive contains encrypted entries" >&2
       return 1
     fi
-    if (( written != 10#$size )); then
-      echo "${label} archive entry ${raw} size does not match archive metadata" >&2
+    local names=() meta_lines=() i raw normalized perms size type
+    local total=0 count=0 expected_total=0
+    declare -A seen_paths=()
+    mapfile -t names < "$names_file"
+    mapfile -t meta_lines < <(unzip -Z -l "$archive" 2>/dev/null | awk '$1 ~ /^[-dlbcps?]/ { print }' | head -n $((ARCHIVE_MAX_ENTRIES + 1)))
+    if [[ "${#names[@]}" -ne "${#meta_lines[@]}" ]]; then
+      echo "${label} archive metadata entry count does not match its name list" >&2
       return 1
     fi
-    total=$((total + written))
-    if (( total > ARCHIVE_MAX_TOTAL_BYTES )); then
-      echo "${label} archive exceeds the ${ARCHIVE_MAX_TOTAL_BYTES} byte extracted size limit" >&2
+    for ((i = 0; i < ${#names[@]}; i++)); do
+      raw="${names[$i]}"
+      normalized="$(normalize_archive_path "$raw")" || return 1
+      if [[ "$normalized" == "." ]]; then
+        echo "${label} archive contains an unexpected root entry" >&2
+        return 1
+      fi
+      if [[ -n "${seen_paths[$normalized]+x}" ]]; then
+        echo "${label} archive contains duplicate archive entry: ${normalized}" >&2
+        return 1
+      fi
+      seen_paths["$normalized"]=1
+      read -r perms _ _ size _ <<< "${meta_lines[$i]}"
+      type="${perms:0:1}"
+      if [[ "$type" != "-" && "$type" != "d" ]]; then
+        echo "${label} archive contains unsupported entry type ${type} for ${raw}" >&2
+        return 1
+      fi
+      if [[ ! "$size" =~ ^[0-9]+$ || ${#size} -gt 18 ]]; then
+        echo "${label} archive entry ${raw} has invalid size" >&2
+        return 1
+      fi
+      if (( 10#$size > ARCHIVE_MAX_ENTRY_BYTES )); then
+        echo "${label} archive entry ${raw} exceeds ${ARCHIVE_MAX_ENTRY_BYTES} bytes" >&2
+        return 1
+      fi
+      expected_total=$((expected_total + 10#$size))
+      if (( expected_total > ARCHIVE_MAX_TOTAL_BYTES )); then
+        echo "${label} archive exceeds the ${ARCHIVE_MAX_TOTAL_BYTES} byte extracted size limit" >&2
+        return 1
+      fi
+      if (( expected_total > ARCHIVE_MAX_DECOMPRESSED_BYTES )); then
+        echo "${label} archive exceeds the ${ARCHIVE_MAX_DECOMPRESSED_BYTES} byte decompressed size limit" >&2
+        return 1
+      fi
+      count=$((count + 1))
+      if (( count > ARCHIVE_MAX_ENTRIES )); then
+        echo "${label} archive exceeds ${ARCHIVE_MAX_ENTRIES} entries" >&2
+        return 1
+      fi
+    done
+    if [[ -e "$destination" && -n "$(ls -A "$destination" 2>/dev/null || true)" ]]; then
+      echo "${label} extraction destination must be empty: $destination" >&2
       return 1
     fi
-  done
-  validate_extracted_tree "$destination" "$label"
+    mkdir -p "$destination"
+    local -a extract_statuses=()
+    for ((i = 0; i < ${#names[@]}; i++)); do
+      raw="${names[$i]}"
+      normalized="$(normalize_archive_path "$raw")" || return 1
+      read -r perms _ _ size _ <<< "${meta_lines[$i]}"
+      type="${perms:0:1}"
+      target="${destination}/${normalized}"
+      if [[ "$type" == "d" || "$raw" == */ ]]; then
+        mkdir -p "$target"
+        continue
+      fi
+      mkdir -p "$(dirname "$target")"
+      local escaped max_write="${ARCHIVE_MAX_ENTRY_BYTES}" remaining
+      remaining=$((ARCHIVE_MAX_DECOMPRESSED_BYTES - total))
+      if (( remaining < max_write )); then
+        max_write="$remaining"
+      fi
+      if (( max_write < 0 )); then
+        echo "${label} archive exceeds the ${ARCHIVE_MAX_DECOMPRESSED_BYTES} byte decompressed size limit" >&2
+        return 1
+      fi
+      escaped="$(escape_unzip_pattern "$raw")"
+      entry_error_file="${archive}.entry.err"
+      set +e
+      unzip -p "$archive" "$escaped" 2>"$entry_error_file" | head -c $((max_write + 1)) > "$target"
+      extract_statuses=("${PIPESTATUS[@]}")
+      set -e
+      if (( extract_statuses[0] != 0 )); then
+        redact_sensitive_file "$entry_error_file"
+        rm -f "$entry_error_file"
+        echo "${label} archive entry ${raw} failed extraction" >&2
+        return 1
+      fi
+      rm -f "$entry_error_file"
+      if (( extract_statuses[1] != 0 )); then
+        echo "${label} archive entry ${raw} bounded extraction failed" >&2
+        return 1
+      fi
+      local written
+      written="$(wc -c < "$target" | tr -d ' ')"
+      if (( written > max_write )); then
+        if (( total + written > ARCHIVE_MAX_DECOMPRESSED_BYTES )); then
+          echo "${label} archive exceeds the ${ARCHIVE_MAX_DECOMPRESSED_BYTES} byte decompressed size limit" >&2
+        else
+          echo "${label} archive entry ${raw} exceeds ${ARCHIVE_MAX_ENTRY_BYTES} bytes" >&2
+        fi
+        return 1
+      fi
+      if (( written != 10#$size )); then
+        echo "${label} archive entry ${raw} size does not match archive metadata" >&2
+        return 1
+      fi
+      total=$((total + written))
+      if (( total > ARCHIVE_MAX_TOTAL_BYTES )); then
+        echo "${label} archive exceeds the ${ARCHIVE_MAX_TOTAL_BYTES} byte extracted size limit" >&2
+        return 1
+      fi
+      if (( total > ARCHIVE_MAX_DECOMPRESSED_BYTES )); then
+        echo "${label} archive exceeds the ${ARCHIVE_MAX_DECOMPRESSED_BYTES} byte decompressed size limit" >&2
+        return 1
+      fi
+    done
+    validate_extracted_tree "$destination" "$label"
+  )
 }
 
 verify_release_directory() {

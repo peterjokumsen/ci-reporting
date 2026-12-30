@@ -81,6 +81,7 @@ func prepareEnv() map[string]string {
 		"EXISTING_SITE_ARTIFACT_NAME":     "",
 		"EXISTING_SITE_RUN_ID":            "",
 		"JOB_WORKFLOW_REF":                "peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@refs/tags/v0.3.0",
+		"JOB_WORKFLOW_SHA":                strings.Repeat("a", 40),
 		"WORKFLOW_REPOSITORY":             "peterjokumsen/ci-reporting",
 		"GITHUB_REPOSITORY":               "acme/widgets",
 	}
@@ -421,11 +422,14 @@ if [[ "$1" == "api" ]]; then
   done
   output() { if [[ -n "$jq_expr" ]]; then jq -r "$jq_expr"; else cat; fi; }
   if [[ "$url" =~ /contents/internal/release/assets/archive-verification\.sh\?ref=([0-9a-f]{40})$ ]]; then
+    printf '%s\n' "$url" >> "$FIXTURE_DIR/calls.log"
     base64 -w0 "$FIXTURE_DIR/archive-verification.sh" | { if [[ -n "$jq_expr" ]]; then cat; else printf '{"content":"%s"}' "$(cat)"; fi; }
     exit 0
   fi
   if [[ "$url" =~ /git/ref/tags/(v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
-    printf '{"ref":"refs/tags/%s","object":{"type":"commit","sha":"%s"}}\n' "${BASH_REMATCH[1]}" "$(printf 'a%.0s' {1..40})" | output
+    tag_sha="$(printf 'a%.0s' {1..40})"
+    if [[ -f "$FIXTURE_DIR/tag-ref-sha" ]]; then tag_sha="$(cat "$FIXTURE_DIR/tag-ref-sha")"; fi
+    printf '{"ref":"refs/tags/%s","object":{"type":"commit","sha":"%s"}}\n' "${BASH_REMATCH[1]}" "$tag_sha" | output
     exit 0
   fi
   if [[ "$url" =~ /git/ref/heads/main$ ]]; then
@@ -571,6 +575,7 @@ func TestReusableReportToolingStepBehavior(t *testing.T) {
 			"SOURCE_RUN_ATTEMPT":              "",
 			"WORKFLOW_REPOSITORY":             "peterjokumsen/ci-reporting",
 			"JOB_WORKFLOW_REF":                "peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@refs/tags/v9.9.9",
+			"JOB_WORKFLOW_SHA":                strings.Repeat("a", 40),
 			"CONFIG_ARTIFACT_NAME":            "",
 			"PRE_RELEASE_TOOLING_RUN_ID":      "",
 			"PRE_RELEASE_TOOLING_RUN_ATTEMPT": "",
@@ -605,6 +610,35 @@ func TestReusableReportToolingStepBehavior(t *testing.T) {
 		}
 	}
 
+	calls, err := os.ReadFile(filepath.Join(workspace, "fixture", "calls.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(calls), "?ref="+strings.Repeat("a", 40)) {
+		t.Fatalf("helper was not fetched at executing workflow commit: %s", calls)
+	}
+
+	for name, mutate := range map[string]func(*testing.T, string, map[string]string){
+		"missing workflow sha": func(t *testing.T, dir string, env map[string]string) { env["JOB_WORKFLOW_SHA"] = "" },
+		"invalid workflow sha": func(t *testing.T, dir string, env map[string]string) { env["JOB_WORKFLOW_SHA"] = "not-a-sha" },
+		"moved workflow ref": func(t *testing.T, dir string, env map[string]string) {
+			if err := os.WriteFile(filepath.Join(dir, "tag-ref-sha"), []byte(strings.Repeat("b", 40)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run("helper binding "+name, func(t *testing.T) {
+			root := t.TempDir()
+			fixtureDir := filepath.Join(root, "fixture")
+			createReleaseFixture(t, filepath.Join(fixtureDir, "release"), releaseFixtureOptions{tag: "v9.9.9"})
+			writeFakeToolingGitHub(t, root, fixtureDir)
+			env := releaseEnv(root, fixtureDir, nil)
+			mutate(t, fixtureDir, env)
+			if _, output, err := runWorkflowStep(t, script, root, env); err == nil {
+				t.Fatalf("expected helper binding failure:\n%s", output)
+			}
+		})
+	}
 	for name, testCase := range map[string]struct {
 		options releaseFixtureOptions
 		env     map[string]string
@@ -731,6 +765,7 @@ func TestReusableReportToolingStepBehavior(t *testing.T) {
 		env := releaseEnv(root, fixtureDir, map[string]string{
 			"MODE": "candidate", "VERSION": "", "PRE_RELEASE_TOOLING_RUN_ID": "555", "PRE_RELEASE_TOOLING_RUN_ATTEMPT": "",
 			"JOB_WORKFLOW_REF": "peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@refs/heads/main",
+			"JOB_WORKFLOW_SHA": strings.Repeat("a", 40),
 		})
 		for key, value := range extraEnv {
 			env[key] = value
@@ -787,6 +822,7 @@ func TestReusableReportToolingStepBehavior(t *testing.T) {
 		env := releaseEnv(root, fixtureDir, map[string]string{
 			"MODE": "candidate", "VERSION": "", "PRE_RELEASE_TOOLING_RUN_ID": "auto", "PRE_RELEASE_TOOLING_RUN_ATTEMPT": "",
 			"JOB_WORKFLOW_REF": "peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@refs/heads/main",
+			"JOB_WORKFLOW_SHA": strings.Repeat("a", 40),
 		})
 		outputs, output, err := runWorkflowStep(t, script, root, env)
 		if err != nil || outputs["tooling_source"] != "pre-release-candidate" {
@@ -1502,6 +1538,7 @@ func TestReusablePublishToolingStepBehavior(t *testing.T) {
 			"GH_TOKEN":            "token-value",
 			"WORKFLOW_REPOSITORY": "peterjokumsen/ci-reporting",
 			"JOB_WORKFLOW_REF":    "peterjokumsen/ci-reporting/.github/workflows/reusable-publish.yml@refs/tags/" + tag,
+			"JOB_WORKFLOW_SHA":    strings.Repeat("a", 40),
 			"FIXTURE_DIR":         fixtureDir,
 			"GITHUB_PATH":         githubPath,
 			"PATH":                filepath.Join(root, "fake-bin") + string(os.PathListSeparator) + os.Getenv("PATH"),
@@ -1516,6 +1553,42 @@ func TestReusablePublishToolingStepBehavior(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "dist", "ci-report", "cli", "ci-report")); err != nil {
 		t.Fatalf("extracted CLI missing: %v", err)
+	}
+	calls, err := os.ReadFile(filepath.Join(root, "fixture", "calls.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(calls), "?ref="+strings.Repeat("a", 40)) {
+		t.Fatalf("helper was not fetched at executing workflow commit: %s", calls)
+	}
+	for name, mutate := range map[string]func(*testing.T, string, map[string]string){
+		"missing workflow sha": func(_ *testing.T, _ string, env map[string]string) { env["JOB_WORKFLOW_SHA"] = "" },
+		"moved workflow ref": func(t *testing.T, fixtureDir string, _ map[string]string) {
+			if err := os.WriteFile(filepath.Join(fixtureDir, "tag-ref-sha"), []byte(strings.Repeat("b", 40)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run("helper binding "+name, func(t *testing.T) {
+			root := t.TempDir()
+			fixtureDir := filepath.Join(root, "fixture")
+			createReleaseFixture(t, filepath.Join(fixtureDir, "release"), releaseFixtureOptions{tag: "v9.9.9"})
+			writeFakeToolingGitHub(t, root, fixtureDir)
+			env := map[string]string{
+				"CI_REPORT_VERSION":   "v9.9.9",
+				"GH_TOKEN":            "token-value",
+				"WORKFLOW_REPOSITORY": "peterjokumsen/ci-reporting",
+				"JOB_WORKFLOW_REF":    "peterjokumsen/ci-reporting/.github/workflows/reusable-publish.yml@refs/tags/v9.9.9",
+				"JOB_WORKFLOW_SHA":    strings.Repeat("a", 40),
+				"FIXTURE_DIR":         fixtureDir,
+				"GITHUB_PATH":         filepath.Join(root, "github-path.txt"),
+				"PATH":                filepath.Join(root, "fake-bin") + string(os.PathListSeparator) + os.Getenv("PATH"),
+			}
+			mutate(t, fixtureDir, env)
+			if _, output, err := runWorkflowStep(t, script, root, env); err == nil {
+				t.Fatalf("expected helper binding failure:\n%s", output)
+			}
+		})
 	}
 
 	if _, output, err := run(t, "v9.9.9-rc.1", nil); err != nil {
@@ -1638,6 +1711,7 @@ func TestReusableReportToolingRejectsUnsafeZipAndTarArchives(t *testing.T) {
 		"FIXTURE_DIR":                     fixtureDir,
 		"WORKFLOW_REPOSITORY":             "peterjokumsen/ci-reporting",
 		"JOB_WORKFLOW_REF":                "peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@refs/tags/v9.9.9",
+		"JOB_WORKFLOW_SHA":                strings.Repeat("a", 40),
 		"GITHUB_PATH":                     filepath.Join(root, "github-path.txt"),
 		"PATH":                            filepath.Join(root, "fake-bin") + string(os.PathListSeparator) + os.Getenv("PATH"),
 	}
