@@ -32,6 +32,7 @@ type fakeDownload struct {
 	oversized    bool
 	symlink      bool
 	rawArchive   []byte
+	files        map[string][]byte
 	err          error
 }
 
@@ -270,6 +271,22 @@ func (fake *fakeGh) downloadZip(artifactID string) ([]byte, error) {
 	}
 	var buffer bytes.Buffer
 	writer := zip.NewWriter(&buffer)
+	if download.files != nil {
+		for path, data := range download.files {
+			header := &zip.FileHeader{Name: filepath.ToSlash(path), Method: zip.Deflate}
+			entry, err := writer.CreateHeader(header)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := entry.Write(data); err != nil {
+				return nil, err
+			}
+		}
+		if err := writer.Close(); err != nil {
+			return nil, err
+		}
+		return buffer.Bytes(), nil
+	}
 	for index := range download.pngs {
 		path := filepath.Join("consumer-dashboard", "desktop-chrome", fmt.Sprintf("state-%d.png", index))
 		if download.topLevelOnly {

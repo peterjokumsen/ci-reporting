@@ -32,12 +32,23 @@ const (
 
 // CompareOptions configures a screenshot comparison run.
 type CompareOptions struct {
-	Current       string
-	Baseline      string
-	Output        string
-	Results       string
-	BaselineLabel string
-	Out           io.Writer
+	Current          string
+	Baseline         string
+	Output           string
+	Results          string
+	BaselineLabel    string
+	BaselineProjects []string
+	ExpectedCoverage []ExpectedScenario
+	Out              io.Writer
+}
+
+// ExpectedScenario is the comparison-scope projection of expected screenshot coverage.
+type ExpectedScenario struct {
+	Platform string `json:"platform"`
+	App      string `json:"app"`
+	Device   string `json:"device"`
+	State    string `json:"state"`
+	Outcome  string `json:"outcome,omitempty"`
 }
 
 // SummaryOptions configures rendering a summary from an existing results file.
@@ -202,10 +213,16 @@ func Compare(opts CompareOptions) error {
 	if err != nil {
 		return err
 	}
+	scoped := normalizeScopeProjects(opts.BaselineProjects)
+	if len(scoped) > 0 {
+		currentFiles = filterScreenshotsByApp(currentFiles, scoped)
+		baselineFiles = filterScreenshotsByApp(baselineFiles, scoped)
+	}
+	incompleteApps := incompleteCurrentApps(currentFiles, opts.ExpectedCoverage)
 	if err := os.MkdirAll(outputDir, 0o755); err != nil {
 		return err
 	}
-	collection, err := collectComparison(currentFiles, baselineFiles, outputDir)
+	collection, err := collectComparison(currentFiles, baselineFiles, outputDir, incompleteApps)
 	if err != nil {
 		return err
 	}
@@ -358,9 +375,97 @@ func collectPng(root, fullPath, name string, files map[string]screenshotFile) er
 	return nil
 }
 
+func normalizeScopeProjects(projects []string) map[string]bool {
+	scoped := map[string]bool{}
+	for _, project := range projects {
+		project = strings.TrimSpace(project)
+		if project != "" {
+			scoped[project] = true
+		}
+	}
+	return scoped
+}
+
+func filterScreenshotsByApp(
+	files map[string]screenshotFile,
+	apps map[string]bool,
+) map[string]screenshotFile {
+	filtered := make(map[string]screenshotFile, len(files))
+	for key, file := range files {
+		if apps[file.app] {
+			filtered[key] = file
+		}
+	}
+	return filtered
+}
+
+func incompleteCurrentApps(
+	currentFiles map[string]screenshotFile,
+	expected []ExpectedScenario,
+) map[string]bool {
+	requiredByApp := expectedRequirementsByApp(expected)
+	actualByApp := currentScreenshotsByApp(currentFiles)
+	incomplete := map[string]bool{}
+	for app, required := range requiredByApp {
+		actual := actualByApp[app]
+		if len(actual) > 0 && missingExpectedScenario(required, actual) {
+			incomplete[app] = true
+		}
+	}
+	return incomplete
+}
+
+func expectedRequirementsByApp(expected []ExpectedScenario) map[string]map[string]bool {
+	requiredByApp := map[string]map[string]bool{}
+	for _, scenario := range expected {
+		if !scenarioRequiresCapture(scenario) {
+			continue
+		}
+		if requiredByApp[scenario.App] == nil {
+			requiredByApp[scenario.App] = map[string]bool{}
+		}
+		requiredByApp[scenario.App][scenarioKey(scenario)] = true
+	}
+	return requiredByApp
+}
+
+func scenarioRequiresCapture(scenario ExpectedScenario) bool {
+	switch scenario.Outcome {
+	case "not-applicable", "unsupported", "not-run", "unknown":
+		return false
+	default:
+		return true
+	}
+}
+
+func scenarioKey(scenario ExpectedScenario) string {
+	return scenario.App + "/" + scenario.Device + "/" + scenario.State
+}
+
+func currentScreenshotsByApp(currentFiles map[string]screenshotFile) map[string]map[string]bool {
+	actualByApp := map[string]map[string]bool{}
+	for key, file := range currentFiles {
+		if actualByApp[file.app] == nil {
+			actualByApp[file.app] = map[string]bool{}
+		}
+		actualByApp[file.app][key] = true
+	}
+	return actualByApp
+}
+
+func missingExpectedScenario(required, actual map[string]bool) bool {
+	for key := range required {
+		if !actual[key] {
+			return true
+		}
+	}
+	return false
+}
+
 func collectComparison(
 	currentFiles, baselineFiles map[string]screenshotFile,
 	outputDir string,
+	incompleteApps map[string]bool,
 ) (comparisonCollection, error) {
 	currentApps := map[string]bool{}
 	for _, file := range currentFiles {
@@ -384,7 +489,7 @@ func collectComparison(
 		removed:        make([]ScreenshotEntry, 0),
 	}
 	for _, key := range keys {
-		result, err := compareEntry(key, currentFiles, baselineFiles, currentApps, outputDir)
+		result, err := compareEntry(key, currentFiles, baselineFiles, currentApps, incompleteApps, outputDir)
 		if err != nil {
 			return comparisonCollection{}, err
 		}
@@ -412,7 +517,7 @@ func applyComparisonResult(collection *comparisonCollection, result *comparisonE
 func compareEntry(
 	key string,
 	currentFiles, baselineFiles map[string]screenshotFile,
-	currentApps map[string]bool,
+	currentApps, incompleteApps map[string]bool,
 	outputDir string,
 ) (*comparisonEntry, error) {
 	current, hasCurrent := currentFiles[key]
@@ -425,7 +530,7 @@ func compareEntry(
 		return &comparisonEntry{kind: "new", screenshot: &entry}, nil
 	}
 	if !hasCurrent && hasPrevious {
-		if !currentApps[previous.app] {
+		if !currentApps[previous.app] || incompleteApps[previous.app] {
 			return nil, nil
 		}
 		entry, err := recordRemovedScreenshot(previous, key, outputDir)
