@@ -30,6 +30,12 @@ const (
 
 	statusNotRun = "not-run"
 
+	comparisonStatusCompared         = "compared"
+	comparisonStatusAwaitingBaseline = "awaiting-baseline"
+	comparisonStatusUnavailable      = "unavailable"
+	comparisonStatusFailed           = "failed"
+	comparisonStatusUnknown          = "unknown"
+
 	CaptureStatusSucceeded   = "succeeded"
 	CaptureStatusFailed      = "failed"
 	CaptureStatusPartial     = "partial"
@@ -616,7 +622,11 @@ func validStatus(status string) bool {
 }
 
 var notComparedStatuses = map[string]bool{
-	"awaiting-baseline": true, "unavailable": true, "not-run": true, "failed": true, "unknown": true,
+	comparisonStatusAwaitingBaseline: true,
+	comparisonStatusUnavailable:      true,
+	statusNotRun:                     true,
+	comparisonStatusFailed:           true,
+	comparisonStatusUnknown:          true,
 }
 
 func validateEntryComparison(prefix string, entry Entry, add func(string, ...any)) {
@@ -638,31 +648,37 @@ func validateEntryComparison(prefix string, entry Entry, add func(string, ...any
 }
 
 func validateImages(prefix string, entry Entry, add func(string, ...any)) {
-	requireCurrent := entry.Status == StatusNew || entry.Status == StatusUnchanged || entry.Status == StatusNotCompared
-	requirePrevious := entry.Status == StatusRemoved
-	requireDiff := entry.Status == StatusChanged
-	requireCurrent = requireCurrent || entry.Status == StatusChanged
-	if requireCurrent && entry.Images.Current == "" {
-		add("%s.images.current is required for %s entries", prefix, entry.Status)
-	}
-	if entry.Status == StatusNotCompared {
-		if entry.Images.Previous != "" || entry.Images.Diff != "" {
+	validateRequiredImages(prefix, entry, add)
+	validateImagePaths(prefix, entry.Images, add)
+}
+
+func validateRequiredImages(prefix string, entry Entry, add func(string, ...any)) {
+	switch entry.Status {
+	case StatusRemoved:
+		requireImageField(prefix, "previous", entry.Images.Previous, entry.Status, add)
+	case StatusNew, StatusUnchanged, StatusNotCompared:
+		requireImageField(prefix, "current", entry.Images.Current, entry.Status, add)
+		if entry.Status == StatusNotCompared && (entry.Images.Previous != "" || entry.Images.Diff != "") {
 			add("%s.images.previous/diff must be absent for not-compared entries", prefix)
 		}
+	case StatusChanged:
+		requireImageField(prefix, "current", entry.Images.Current, entry.Status, add)
+		requireImageField(prefix, "diff", entry.Images.Diff, entry.Status, add)
+		requireImageField(prefix, "previous", entry.Images.Previous, entry.Status, add)
 	}
-	if requirePrevious && entry.Images.Previous == "" {
-		add("%s.images.previous is required for %s entries", prefix, entry.Status)
+}
+
+func requireImageField(prefix, field, value, status string, add func(string, ...any)) {
+	if value == "" {
+		add("%s.images.%s is required for %s entries", prefix, field, status)
 	}
-	if requireDiff && entry.Images.Diff == "" {
-		add("%s.images.diff is required for %s entries", prefix, entry.Status)
-	}
-	if entry.Status == StatusChanged && entry.Images.Previous == "" {
-		add("%s.images.previous is required for changed entries", prefix)
-	}
+}
+
+func validateImagePaths(prefix string, images Images, add func(string, ...any)) {
 	for field, value := range map[string]string{
-		"current":  entry.Images.Current,
-		"previous": entry.Images.Previous,
-		"diff":     entry.Images.Diff,
+		"current":  images.Current,
+		"previous": images.Previous,
+		"diff":     images.Diff,
 	} {
 		if value != "" && !safeRelativePath(value) {
 			add("%s.images.%s must be a relative path inside the report", prefix, field)

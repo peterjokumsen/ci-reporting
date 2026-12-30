@@ -28,6 +28,16 @@ const (
 	indexFileName     = "index.html"
 	defaultReportURL  = indexFileName
 	colorThreshold    = 30
+
+	statusAwaitingBaseline     = "awaiting-baseline"
+	statusUnavailable          = "unavailable"
+	statusNotRun               = "not-run"
+	statusFailed               = "failed"
+	statusUnknown              = "unknown"
+	reasonNoCompatibleBaseline = "no-compatible-baseline"
+	reasonNoBaselineAvailable  = "no-baseline-available"
+	reasonBaselineFilesMissing = "baseline-files-missing"
+	htmlDivClose               = "    </div>\n"
 )
 
 // BaselineProjectState describes baseline availability for one project.
@@ -416,7 +426,7 @@ func buildComparisonOutcome(opts CompareOptions, projects []ProjectComparison) *
 		}
 	}
 	if len(projects) == 0 {
-		if opts.BaselineStatus == "awaiting-baseline" || opts.BaselineStatus == "unavailable" {
+		if opts.BaselineStatus == statusAwaitingBaseline || opts.BaselineStatus == statusUnavailable {
 			outcome.Status = opts.BaselineStatus
 			outcome.Reason = opts.BaselineReason
 		}
@@ -439,15 +449,15 @@ func buildComparisonOutcome(opts CompareOptions, projects []ProjectComparison) *
 }
 
 func overallNotComparedStatus(opts CompareOptions, projects []ProjectComparison) string {
-	if opts.BaselineStatus == "awaiting-baseline" || opts.BaselineStatus == "unavailable" {
+	if opts.BaselineStatus == statusAwaitingBaseline || opts.BaselineStatus == statusUnavailable {
 		return opts.BaselineStatus
 	}
 	for _, project := range projects {
-		if project.Status == "unavailable" {
-			return "unavailable"
+		if project.Status == statusUnavailable {
+			return statusUnavailable
 		}
 	}
-	return "awaiting-baseline"
+	return statusAwaitingBaseline
 }
 
 func nonEmpty(value, fallback string) string {
@@ -593,54 +603,79 @@ func appsWithFiles(files map[string]screenshotFile) map[string]bool {
 func resolveAppComparisonState(
 	app string,
 	projectStates map[string]BaselineProjectState,
-	scoped map[string]bool,
-	baselineApps map[string]bool,
+	scoped, baselineApps map[string]bool,
 	anyBaseline bool,
 	opts CompareOptions,
 ) appComparisonState {
 	hasAppBaseline := baselineApps[app]
 	if project, ok := projectStates[app]; ok {
-		if strings.EqualFold(strings.TrimSpace(project.Status), "available") {
-			if !hasAppBaseline {
-				return appComparisonState{status: "unavailable", reason: "baseline-files-missing"}
-			}
-			return appComparisonState{compared: true}
-		}
-		status := normalizeNotComparedStatus(project.Status)
-		return appComparisonState{
-			status: status,
-			reason: nonEmpty(project.Reason, opts.BaselineReason),
-		}
+		return resolveProjectComparisonState(project, hasAppBaseline, opts.BaselineReason)
 	}
 	if len(scoped) > 0 {
-		if !scoped[app] {
-			return appComparisonState{status: "awaiting-baseline", reason: nonEmpty(opts.BaselineReason, "no-compatible-baseline")}
-		}
+		return resolveScopedComparisonState(app, scoped, baselineApps, anyBaseline, opts.BaselineReason)
+	}
+	if len(projectStates) > 0 {
+		return resolveProjectStatesFallback(opts)
+	}
+	return resolveDefaultComparisonState(hasAppBaseline, anyBaseline, opts)
+}
+
+func resolveProjectComparisonState(project BaselineProjectState, hasAppBaseline bool, baselineReason string) appComparisonState {
+	if strings.EqualFold(strings.TrimSpace(project.Status), "available") {
 		if !hasAppBaseline {
-			if !anyBaseline {
-				return appComparisonState{status: "awaiting-baseline", reason: "no-baseline-available"}
-			}
-			return appComparisonState{status: "unavailable", reason: "baseline-files-missing"}
+			return appComparisonState{status: statusUnavailable, reason: reasonBaselineFilesMissing}
 		}
 		return appComparisonState{compared: true}
 	}
-	if len(projectStates) > 0 {
-		status := opts.BaselineStatus
-		if status != "awaiting-baseline" && status != "unavailable" {
-			status = "awaiting-baseline"
-		}
-		return appComparisonState{status: status, reason: nonEmpty(opts.BaselineReason, "no-compatible-baseline")}
+	return appComparisonState{
+		status: normalizeNotComparedStatus(project.Status),
+		reason: nonEmpty(project.Reason, baselineReason),
 	}
+}
+
+func resolveScopedComparisonState(
+	app string,
+	scoped, baselineApps map[string]bool,
+	anyBaseline bool,
+	baselineReason string,
+) appComparisonState {
+	if !scoped[app] {
+		return appComparisonState{
+			status: statusAwaitingBaseline,
+			reason: nonEmpty(baselineReason, reasonNoCompatibleBaseline),
+		}
+	}
+	if !baselineApps[app] {
+		if !anyBaseline {
+			return appComparisonState{status: statusAwaitingBaseline, reason: reasonNoBaselineAvailable}
+		}
+		return appComparisonState{status: statusUnavailable, reason: reasonBaselineFilesMissing}
+	}
+	return appComparisonState{compared: true}
+}
+
+func resolveProjectStatesFallback(opts CompareOptions) appComparisonState {
+	status := opts.BaselineStatus
+	if status != statusAwaitingBaseline && status != statusUnavailable {
+		status = statusAwaitingBaseline
+	}
+	return appComparisonState{
+		status: status,
+		reason: nonEmpty(opts.BaselineReason, reasonNoCompatibleBaseline),
+	}
+}
+
+func resolveDefaultComparisonState(hasAppBaseline, anyBaseline bool, opts CompareOptions) appComparisonState {
 	switch opts.BaselineStatus {
 	case "", "available":
 		if hasAppBaseline {
 			return appComparisonState{compared: true}
 		}
 		if !anyBaseline {
-			return appComparisonState{status: "awaiting-baseline", reason: "no-baseline-available"}
+			return appComparisonState{status: statusAwaitingBaseline, reason: reasonNoBaselineAvailable}
 		}
-		return appComparisonState{status: "awaiting-baseline", reason: "no-compatible-baseline"}
-	case "awaiting-baseline", "unavailable":
+		return appComparisonState{status: statusAwaitingBaseline, reason: reasonNoCompatibleBaseline}
+	case statusAwaitingBaseline, statusUnavailable:
 		return appComparisonState{
 			status: opts.BaselineStatus,
 			reason: nonEmpty(opts.BaselineReason, defaultNotComparedReason(opts.BaselineStatus)),
@@ -657,22 +692,22 @@ func resolveAppComparisonState(
 func normalizeNotComparedStatus(value string) string {
 	status := strings.ToLower(strings.TrimSpace(value))
 	switch status {
-	case "awaiting-baseline", "unavailable", "not-run", "failed", "unknown":
+	case statusAwaitingBaseline, statusUnavailable, statusNotRun, statusFailed, statusUnknown:
 		return status
 	default:
-		return "unavailable"
+		return statusUnavailable
 	}
 }
 
 func defaultNotComparedReason(status string) string {
 	switch status {
-	case "awaiting-baseline":
+	case statusAwaitingBaseline:
 		return "no-prior-baseline"
-	case "not-run":
+	case statusNotRun:
 		return "comparison-not-run"
-	case "failed":
+	case statusFailed:
 		return "comparison-failed"
-	case "unknown":
+	case statusUnknown:
 		return "comparison-status-unknown"
 	default:
 		return "baseline-unavailable"
@@ -724,7 +759,7 @@ func expectedRequirementsByApp(expected []ExpectedScenario) map[string]map[strin
 
 func scenarioRequiresCapture(scenario ExpectedScenario) bool {
 	switch scenario.Outcome {
-	case "not-applicable", "unsupported", "not-run", "unknown":
+	case "not-applicable", "unsupported", statusNotRun, "unknown":
 		return false
 	default:
 		return true
@@ -758,14 +793,27 @@ func missingExpectedScenario(required, actual map[string]bool) bool {
 func collectComparison(
 	currentFiles, baselineFiles map[string]screenshotFile,
 	outputDir string,
-	incompleteApps map[string]bool,
-	comparedApps map[string]bool,
+	incompleteApps, comparedApps map[string]bool,
 	appStates map[string]appComparisonState,
 ) (comparisonCollection, error) {
-	currentApps := map[string]bool{}
-	for _, file := range currentFiles {
-		currentApps[file.app] = true
+	collection := newComparisonCollection(currentFiles)
+	for _, key := range comparisonKeys(currentFiles, baselineFiles) {
+		current, hasCurrent := currentFiles[key]
+		if hasCurrent && !comparedApps[current.app] {
+			recordNotComparedEntry(&collection, key, current, appStates[current.app])
+			continue
+		}
+		result, err := compareEntry(key, currentFiles, baselineFiles, collection.currentApps, incompleteApps, outputDir)
+		if err != nil {
+			return comparisonCollection{}, err
+		}
+		applyComparisonResult(&collection, result)
 	}
+	finalizeProjectOutcomes(&collection, currentFiles, comparedApps)
+	return collection, nil
+}
+
+func comparisonKeys(currentFiles, baselineFiles map[string]screenshotFile) []string {
 	keys := make([]string, 0, len(currentFiles)+len(baselineFiles))
 	for key := range currentFiles {
 		keys = append(keys, key)
@@ -776,8 +824,15 @@ func collectComparison(
 		}
 	}
 	sort.Strings(keys)
+	return keys
+}
 
-	collection := comparisonCollection{
+func newComparisonCollection(currentFiles map[string]screenshotFile) comparisonCollection {
+	currentApps := map[string]bool{}
+	for _, file := range currentFiles {
+		currentApps[file.app] = true
+	}
+	return comparisonCollection{
 		currentApps:     currentApps,
 		changed:         make([]ChangedEntry, 0),
 		newScreenshots:  make([]ScreenshotEntry, 0),
@@ -786,29 +841,31 @@ func collectComparison(
 		notCompared:     make([]NotComparedEntry, 0),
 		projectOutcomes: map[string]comparisonProjectCounter{},
 	}
-	for _, key := range keys {
-		current, hasCurrent := currentFiles[key]
-		if hasCurrent && !comparedApps[current.app] {
-			state := appStates[current.app]
-			entry := NotComparedEntry{
-				App: current.app, Device: current.device, State: current.state, Key: key,
-				Status: state.status, Reason: state.reason,
-			}
-			collection.notCompared = append(collection.notCompared, entry)
-			counter := collection.projectOutcomes[current.app]
-			counter.status = state.status
-			counter.reason = state.reason
-			counter.notCompared++
-			collection.projectOutcomes[current.app] = counter
-			continue
-		}
-		result, err := compareEntry(key, currentFiles, baselineFiles, currentApps, incompleteApps, outputDir)
-		if err != nil {
-			return comparisonCollection{}, err
-		}
-		applyComparisonResult(&collection, result)
-	}
-	for app := range currentApps {
+}
+
+func recordNotComparedEntry(
+	collection *comparisonCollection,
+	key string,
+	current screenshotFile,
+	state appComparisonState,
+) {
+	collection.notCompared = append(collection.notCompared, NotComparedEntry{
+		App: current.app, Device: current.device, State: current.state, Key: key,
+		Status: state.status, Reason: state.reason,
+	})
+	counter := collection.projectOutcomes[current.app]
+	counter.status = state.status
+	counter.reason = state.reason
+	counter.notCompared++
+	collection.projectOutcomes[current.app] = counter
+}
+
+func finalizeProjectOutcomes(
+	collection *comparisonCollection,
+	currentFiles map[string]screenshotFile,
+	comparedApps map[string]bool,
+) {
+	for app := range collection.currentApps {
 		counter := collection.projectOutcomes[app]
 		if comparedApps[app] {
 			counter.status = "compared"
@@ -821,7 +878,6 @@ func collectComparison(
 		}
 		collection.projectOutcomes[app] = counter
 	}
-	return collection, nil
 }
 
 func applyComparisonResult(collection *comparisonCollection, result *comparisonEntry) {
@@ -1127,14 +1183,14 @@ func renderReportSections(builder *strings.Builder, results Results) {
 		for _, entry := range results.NewScreenshots {
 			renderTile(builder, entry, "new")
 		}
-		builder.WriteString("    </div>\n")
+		builder.WriteString(htmlDivClose)
 	}
 	if len(results.Removed) > 0 {
 		builder.WriteString("    <h2>Removed screenshots</h2>\n    <div class=\"tiles\">\n")
 		for _, entry := range results.Removed {
 			renderTile(builder, entry, "removed")
 		}
-		builder.WriteString("    </div>\n")
+		builder.WriteString(htmlDivClose)
 	}
 	if len(results.NotCompared) > 0 {
 		builder.WriteString("    <h2>Not compared screenshots</h2>\n    <div class=\"tiles\">\n")
@@ -1147,7 +1203,7 @@ func renderReportSections(builder *strings.Builder, results Results) {
 				html.EscapeString(entry.Reason),
 			)
 		}
-		builder.WriteString("    </div>\n")
+		builder.WriteString(htmlDivClose)
 	}
 }
 
@@ -1243,7 +1299,7 @@ func renderSummary(results Results, reportURL, galleryURL string) string {
 		lines = append(lines, fmt.Sprintf("- [Browse screenshot gallery](%s)", galleryURL))
 	}
 	lines = append(lines, "")
-	if len(results.Changed) == 0 && len(results.NewScreenshots) == 0 && len(results.Removed) == 0 {
+	if noComparedChanges(results) {
 		if len(results.NotCompared) > 0 {
 			lines = append(lines, "No compared screenshot changes detected; some screenshots were not compared.", "")
 		} else {
@@ -1251,46 +1307,53 @@ func renderSummary(results Results, reportURL, galleryURL string) string {
 		}
 		return strings.Join(lines, "\n") + "\n"
 	}
+	lines = appendComparisonSections(lines, results, reportURL)
+	return strings.Join(lines, "\n") + "\n"
+}
+
+func noComparedChanges(results Results) bool {
+	return len(results.Changed) == 0 && len(results.NewScreenshots) == 0 && len(results.Removed) == 0
+}
+
+func appendComparisonSections(lines []string, results Results, reportURL string) []string {
 	if len(results.Changed) > 0 {
 		lines = appendChangedSummary(lines, results.Changed, reportURL)
 	}
-	if len(results.NewScreenshots) > 0 {
-		lines = append(lines,
-			"#### New screenshots",
-			"",
-			"| App | Device | State | Details |",
-			"| --- | --- | --- | --- |",
-		)
-		for _, entry := range results.NewScreenshots {
-			lines = append(lines, fmt.Sprintf("| %s | %s | %s | [screenshot](%s) |", entry.App, entry.Device, entry.State, reportURL))
-		}
-		lines = append(lines, "")
+	lines = appendScreenshotSummary(lines, results.NewScreenshots, "New screenshots", "screenshot", reportURL)
+	lines = appendScreenshotSummary(lines, results.Removed, "Removed screenshots", "previous screenshot", reportURL)
+	return appendNotComparedSummary(lines, results.NotCompared)
+}
+
+func appendScreenshotSummary(lines []string, entries []ScreenshotEntry, heading, linkLabel, reportURL string) []string {
+	if len(entries) == 0 {
+		return lines
 	}
-	if len(results.Removed) > 0 {
-		lines = append(lines,
-			"#### Removed screenshots",
-			"",
-			"| App | Device | State | Details |",
-			"| --- | --- | --- | --- |",
-		)
-		for _, entry := range results.Removed {
-			lines = append(lines, fmt.Sprintf("| %s | %s | %s | [previous screenshot](%s) |", entry.App, entry.Device, entry.State, reportURL))
-		}
-		lines = append(lines, "")
+	lines = append(lines,
+		"#### "+heading,
+		"",
+		"| App | Device | State | Details |",
+		"| --- | --- | --- | --- |",
+	)
+	for _, entry := range entries {
+		lines = append(lines, fmt.Sprintf("| %s | %s | %s | [%s](%s) |", entry.App, entry.Device, entry.State, linkLabel, reportURL))
 	}
-	if len(results.NotCompared) > 0 {
-		lines = append(lines,
-			"#### Not compared screenshots",
-			"",
-			"| App | Device | State | Status | Reason |",
-			"| --- | --- | --- | --- | --- |",
-		)
-		for _, entry := range results.NotCompared {
-			lines = append(lines, fmt.Sprintf("| %s | %s | %s | %s | %s |", entry.App, entry.Device, entry.State, entry.Status, entry.Reason))
-		}
-		lines = append(lines, "")
+	return append(lines, "")
+}
+
+func appendNotComparedSummary(lines []string, entries []NotComparedEntry) []string {
+	if len(entries) == 0 {
+		return lines
 	}
-	return strings.Join(lines, "\n") + "\n"
+	lines = append(lines,
+		"#### Not compared screenshots",
+		"",
+		"| App | Device | State | Status | Reason |",
+		"| --- | --- | --- | --- | --- |",
+	)
+	for _, entry := range entries {
+		lines = append(lines, fmt.Sprintf("| %s | %s | %s | %s | %s |", entry.App, entry.Device, entry.State, entry.Status, entry.Reason))
+	}
+	return append(lines, "")
 }
 
 func appendChangedSummary(lines []string, entries []ChangedEntry, reportURL string) []string {

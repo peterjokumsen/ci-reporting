@@ -455,60 +455,71 @@ func classifyCurrentEntry(
 		return entryComparison{status: StatusNew, isNew: true}
 	}
 	if results == nil {
-		status, reason := metadataNotComparedState(opts.Metadata, opts.BaselineLabel, file.app)
-		return entryComparison{status: StatusNotCompared, notComparedStatus: status, notComparedReason: reason}
+		return metadataNotComparedEntry(opts.Metadata, opts.BaselineLabel, file.app)
 	}
-	if index.explicit {
-		if index.unchanged[key] {
-			return entryComparison{status: StatusUnchanged}
-		}
-		if entry, ok := index.notCompared[key]; ok {
-			status := normalizeNotComparedStatus(entry.Status)
-			reason := strings.TrimSpace(entry.Reason)
-			if reason == "" {
-				reason = defaultNotComparedReason(status)
-			}
-			return entryComparison{status: StatusNotCompared, notComparedStatus: status, notComparedReason: reason}
-		}
-		return entryComparison{
-			status: StatusNotCompared, notComparedStatus: "unavailable", notComparedReason: "comparison-evidence-missing",
-		}
+	if comparison, ok := classifyExplicitCurrentEntry(index, key); ok {
+		return comparison
 	}
 	// Legacy results files only listed changed/new/removed entries. Only project
 	// apps in results.scope.apps were compared; any other app is explicitly not
 	// compared rather than inferred unchanged.
 	if len(index.scopeApps) > 0 && !index.scopeApps[file.app] {
-		status, reason := metadataNotComparedState(opts.Metadata, opts.BaselineLabel, file.app)
-		return entryComparison{status: StatusNotCompared, notComparedStatus: status, notComparedReason: reason}
+		return metadataNotComparedEntry(opts.Metadata, opts.BaselineLabel, file.app)
 	}
 	if legacyUnchanged[key] {
 		return entryComparison{status: StatusUnchanged}
 	}
-	status, reason := metadataNotComparedState(opts.Metadata, opts.BaselineLabel, file.app)
 	if results.Summary.Unchanged > 0 {
-		status, reason = "unavailable", "comparison-evidence-incomplete"
+		return notComparedEntryComparison(comparisonStatusUnavailable, "comparison-evidence-incomplete")
 	}
+	return metadataNotComparedEntry(opts.Metadata, opts.BaselineLabel, file.app)
+}
+
+func classifyExplicitCurrentEntry(index comparisonIndex, key string) (entryComparison, bool) {
+	if !index.explicit {
+		return entryComparison{}, false
+	}
+	if index.unchanged[key] {
+		return entryComparison{status: StatusUnchanged}, true
+	}
+	if entry, ok := index.notCompared[key]; ok {
+		status := normalizeNotComparedStatus(entry.Status)
+		reason := strings.TrimSpace(entry.Reason)
+		if reason == "" {
+			reason = defaultNotComparedReason(status)
+		}
+		return notComparedEntryComparison(status, reason), true
+	}
+	return notComparedEntryComparison(comparisonStatusUnavailable, "comparison-evidence-missing"), true
+}
+
+func metadataNotComparedEntry(metadata *ReportMetadata, baselineLabel, app string) entryComparison {
+	status, reason := metadataNotComparedState(metadata, baselineLabel, app)
+	return notComparedEntryComparison(status, reason)
+}
+
+func notComparedEntryComparison(status, reason string) entryComparison {
 	return entryComparison{status: StatusNotCompared, notComparedStatus: status, notComparedReason: reason}
 }
 
 func normalizeNotComparedStatus(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "awaiting-baseline", "unavailable", "not-run", "failed", "unknown":
+	case comparisonStatusAwaitingBaseline, comparisonStatusUnavailable, statusNotRun, comparisonStatusFailed, comparisonStatusUnknown:
 		return strings.ToLower(strings.TrimSpace(value))
 	default:
-		return "unavailable"
+		return comparisonStatusUnavailable
 	}
 }
 
 func defaultNotComparedReason(status string) string {
 	switch status {
-	case "awaiting-baseline":
+	case comparisonStatusAwaitingBaseline:
 		return "no-prior-baseline"
-	case "not-run":
+	case statusNotRun:
 		return "comparison-not-run"
-	case "failed":
+	case comparisonStatusFailed:
 		return "comparison-failed"
-	case "unknown":
+	case comparisonStatusUnknown:
 		return "comparison-status-unknown"
 	default:
 		return "baseline-unavailable"
@@ -516,35 +527,56 @@ func defaultNotComparedReason(status string) string {
 }
 
 func metadataNotComparedState(metadata *ReportMetadata, baselineLabel, app string) (string, string) {
-	if metadata != nil {
-		if metadata.Comparison != nil && metadata.Comparison.Status != "compared" {
-			status := normalizeNotComparedStatus(metadata.Comparison.Status)
-			if status == "unavailable" && metadata.Comparison.Status == "awaiting-baseline" {
-				status = "awaiting-baseline"
-			}
-			reason := strings.TrimSpace(metadata.Comparison.Reason)
-			if reason == "" {
-				reason = defaultNotComparedReason(status)
-			}
-			return status, reason
-		}
-		for _, project := range metadata.Projects {
-			if project.App != app || project.Baseline == nil {
-				continue
-			}
-			return notComparedStateFromBaseline(project.Baseline.Label, project.Baseline.Reason)
-		}
-		if metadata.Baseline != nil {
-			for _, project := range metadata.Baseline.Projects {
-				if project.App != app {
-					continue
-				}
-				return notComparedStateFromBaseline(project.Label, project.Reason)
-			}
-			return notComparedStateFromBaseline(metadata.Baseline.Label, metadata.Baseline.Reason)
-		}
+	if metadata == nil {
+		return notComparedStateFromBaseline(baselineLabel, "")
 	}
-	return notComparedStateFromBaseline(baselineLabel, "")
+	if status, reason, ok := comparisonMetadataNotComparedState(metadata.Comparison); ok {
+		return status, reason
+	}
+	if status, reason, ok := projectMetadataNotComparedState(metadata.Projects, app); ok {
+		return status, reason
+	}
+	if metadata.Baseline == nil {
+		return notComparedStateFromBaseline(baselineLabel, "")
+	}
+	if status, reason, ok := baselineProjectMetadataNotComparedState(metadata.Baseline.Projects, app); ok {
+		return status, reason
+	}
+	return notComparedStateFromBaseline(metadata.Baseline.Label, metadata.Baseline.Reason)
+}
+
+func comparisonMetadataNotComparedState(comparison *ComparisonInfo) (string, string, bool) {
+	if comparison == nil || comparison.Status == comparisonStatusCompared {
+		return "", "", false
+	}
+	status := normalizeNotComparedStatus(comparison.Status)
+	reason := strings.TrimSpace(comparison.Reason)
+	if reason == "" {
+		reason = defaultNotComparedReason(status)
+	}
+	return status, reason, true
+}
+
+func projectMetadataNotComparedState(projects []ProjectVisual, app string) (string, string, bool) {
+	for _, project := range projects {
+		if project.App != app || project.Baseline == nil {
+			continue
+		}
+		status, reason := notComparedStateFromBaseline(project.Baseline.Label, project.Baseline.Reason)
+		return status, reason, true
+	}
+	return "", "", false
+}
+
+func baselineProjectMetadataNotComparedState(projects []ProjectBaseline, app string) (string, string, bool) {
+	for _, project := range projects {
+		if project.App != app {
+			continue
+		}
+		status, reason := notComparedStateFromBaseline(project.Label, project.Reason)
+		return status, reason, true
+	}
+	return "", "", false
 }
 
 func notComparedStateFromBaseline(label, reason string) (string, string) {
@@ -554,14 +586,14 @@ func notComparedStateFromBaseline(label, reason string) (string, string) {
 		if strings.TrimSpace(reason) == "" {
 			reason = "no-prior-baseline"
 		}
-		return "awaiting-baseline", reason
-	case strings.HasPrefix(trimmed, "unavailable"):
+		return comparisonStatusAwaitingBaseline, reason
+	case strings.HasPrefix(trimmed, comparisonStatusUnavailable):
 		if strings.TrimSpace(reason) == "" {
 			reason = "baseline-unavailable"
 		}
-		return "unavailable", reason
+		return comparisonStatusUnavailable, reason
 	default:
-		return "unavailable", "comparison-results-unavailable"
+		return comparisonStatusUnavailable, "comparison-results-unavailable"
 	}
 }
 
@@ -636,7 +668,7 @@ func copyResultAsset(outputDir, resultsDir, relative, category string, file scre
 
 func scenarioRequiresCapture(scenario ExpectedScenario) bool {
 	switch scenario.Outcome {
-	case "not-applicable", "unsupported", "not-run", "unknown":
+	case "not-applicable", "unsupported", statusNotRun, "unknown":
 		return false
 	default:
 		return true
