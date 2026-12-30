@@ -157,15 +157,15 @@ func TestVerifyReleaseAssetsRejectsUnsafeArchives(t *testing.T) {
 		{name: "absolute path", viewer: []unsafeTarEntry{{name: "/tmp/escape", content: "x"}, validViewer[0], validViewer[1]}, cli: validCLI, want: "unsafe archive path"},
 		{name: "symlink", viewer: []unsafeTarEntry{{name: "link", typeflag: tar.TypeSymlink, linkname: "/etc/passwd", mode: 0o777}, validViewer[0], validViewer[1]}, cli: validCLI, want: "non-regular"},
 		{name: "hardlink", viewer: []unsafeTarEntry{{name: "link", typeflag: tar.TypeLink, linkname: "index.html"}, validViewer[0], validViewer[1]}, cli: validCLI, want: "non-regular"},
-		{name: "duplicate entry", viewer: []unsafeTarEntry{validViewer[0], validViewer[0], validViewer[1]}, cli: validCLI, want: "duplicate entry"},
-		{name: "extra cli entry", viewer: validViewer, cli: []unsafeTarEntry{validCLI[0], {name: "extra", content: "x"}}, want: "only the ci-report"},
-		{name: "bad checksum filename", viewer: validViewer, cli: validCLI, want: "Checksum file", checksumFn: func(t *testing.T, dir, name string) {
+		{name: "duplicate entry", viewer: []unsafeTarEntry{validViewer[0], validViewer[0], validViewer[1]}, cli: validCLI, want: "duplicate archive entry"},
+		{name: "extra cli entry", viewer: validViewer, cli: []unsafeTarEntry{validCLI[0], {name: "extra", content: "x"}}, want: "only ci-report"},
+		{name: "bad checksum filename", viewer: validViewer, cli: validCLI, want: "invalid checksum file", checksumFn: func(t *testing.T, dir, name string) {
 			path := filepath.Join(dir, name+".sha256")
 			if err := os.WriteFile(path, []byte(strings.Repeat("0", 64)+"  other.tar.gz\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{name: "multiline checksum", viewer: validViewer, cli: validCLI, want: "exactly one line", checksumFn: func(t *testing.T, dir, name string) {
+		{name: "multiline checksum", viewer: validViewer, cli: validCLI, want: "exactly one checksum line", checksumFn: func(t *testing.T, dir, name string) {
 			if err := os.WriteFile(filepath.Join(dir, name+".sha256"), []byte("line1\nline2\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -249,7 +249,7 @@ func TestCheckReleaseAvailabilityRejectsAmbiguousReleaseAndAssetSets(t *testing.
 
 func TestArchiveVerificationLibraryBoundsDownloadsAndExtraction(t *testing.T) {
 	root := repoRoot(t)
-	library := filepath.Join(root, "scripts", "archive-verification.sh")
+	library := filepath.Join(root, "internal", "release", "assets", "archive-verification.sh")
 
 	t.Run("bounded download rejects overflow and accepts boundary", func(t *testing.T) {
 		dir := t.TempDir()
@@ -330,4 +330,30 @@ test ! -e "$2/too-big.bin"
 			}
 		})
 	}
+}
+
+func TestReleaseLifecycleDocumentationContracts(t *testing.T) {
+	root := repoRoot(t)
+	releaseDoc := readContractFile(t, root, "docs/release.md")
+	requireText(t, "docs/release.md", releaseDoc,
+		"0.x to 1.0 transition and release-candidate approval",
+		"Release-As: 1.0.0",
+		"v1.0.0-rc.1",
+		"Maintainer-only approval checklist",
+		"Exact tags versus a mutable v1 alias",
+		"not provided",
+		"Dependabot",
+		"ci_report_version",
+		"Rollback runbook and checklists",
+		"Published releases and tags are immutable",
+		"rehearse-release.sh",
+		"ci-release verify",
+		"no network, no API token",
+		"Published complete release",
+		"Published missing/partial/duplicate/mismatched asset",
+		"immutable asset ID",
+		"concurrent same-filename replacement",
+		"credential-free CLI execution",
+		"canonical",
+	)
 }

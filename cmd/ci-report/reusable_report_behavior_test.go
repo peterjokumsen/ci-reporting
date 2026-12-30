@@ -370,7 +370,7 @@ func writeFakeToolingGitHub(t *testing.T, root, fixtureDir string) {
 	if err := os.MkdirAll(fixtureDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	helperData, err := os.ReadFile(filepath.Join(repoRoot(t), "scripts", "archive-verification.sh"))
+	helperData, err := os.ReadFile(filepath.Join(repoRoot(t), "internal", "release", "assets", "archive-verification.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,7 +420,7 @@ if [[ "$1" == "api" ]]; then
     esac
   done
   output() { if [[ -n "$jq_expr" ]]; then jq -r "$jq_expr"; else cat; fi; }
-  if [[ "$url" =~ /contents/scripts/archive-verification\.sh\?ref=([0-9a-f]{40})$ ]]; then
+  if [[ "$url" =~ /contents/internal/release/assets/archive-verification\.sh\?ref=([0-9a-f]{40})$ ]]; then
     base64 -w0 "$FIXTURE_DIR/archive-verification.sh" | { if [[ -n "$jq_expr" ]]; then cat; else printf '{"content":"%s"}' "$(cat)"; fi; }
     exit 0
   fi
@@ -1150,7 +1150,8 @@ func TestReusableReportWorkflowContracts(t *testing.T) {
 		"max_retained_age_days",
 		"retention_status",
 		"report_config_artifact_name",
-		"scripts/archive-verification.sh",
+		"internal/release/assets/archive-verification.sh",
+		"mismatched workflow/tooling versions",
 		"verify_release_metadata",
 		"download_release_asset_by_name",
 		"extract_zip",
@@ -1547,6 +1548,21 @@ func TestReusablePublishToolingStepBehavior(t *testing.T) {
 			t.Fatalf("inconsistent prerelease metadata should fail:\n%s", output)
 		}
 	})
+	t.Run("moved tag or mismatched release commit rejected", func(t *testing.T) {
+		_, output, err := run(t, "v9.9.9", func(fixtureDir string) {
+			path := filepath.Join(fixtureDir, "release-view.json")
+			data, _ := os.ReadFile(path)
+			var view map[string]any
+			if err := json.Unmarshal(data, &view); err != nil {
+				t.Fatal(err)
+			}
+			view["targetCommitish"] = strings.Repeat("b", 40)
+			writeJSONFixture(t, path, view)
+		})
+		if err == nil {
+			t.Fatalf("release commit mismatch should fail:\n%s", output)
+		}
+	})
 	t.Run("corrupt checksum rejected", func(t *testing.T) {
 		_, output, err := run(t, "v9.9.9", func(fixtureDir string) {
 			path := filepath.Join(fixtureDir, "release", "ci-report-cli-v9.9.9-linux-amd64.tar.gz.sha256")
@@ -1624,5 +1640,54 @@ func TestReusableReportToolingRejectsUnsafeZipAndTarArchives(t *testing.T) {
 	}
 	if _, output, err := runWorkflowStep(t, script, root, env); err == nil {
 		t.Fatalf("duplicate ZIP entry should fail consumer workflow extraction:\n%s", output)
+	}
+}
+
+func TestReusablePublishValidateStepRejectsMismatchedWorkflowAndToolingVersions(t *testing.T) {
+	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-publish.yml")
+	script := extractWorkflowStepScript(t, workflow, "Validate inputs")
+	base := map[string]string{
+		"CI_REPORT_VERSION":           "v9.9.9",
+		"KIND":                        "pr",
+		"PR_NUMBER":                   "42",
+		"MAX_PRS":                     "5",
+		"REPORT_ARTIFACT_NAME":        "ci-report",
+		"SITE_ARTIFACT_NAME":          "ci-report-site",
+		"REPORT_DIR":                  "dist/report",
+		"OUTPUT_DIR":                  "dist/site",
+		"EXISTING_SITE_ARTIFACT_NAME": "",
+		"EXISTING_SITE_RUN_ID":        "",
+		"EXISTING_SITE_DIR":           "dist/existing",
+		"RETAIN_VISUAL_EVIDENCE":      "false",
+		"RETIRE_VISUAL_PROJECTS":      "",
+		"MAX_RETAINED_PROJECTS":       "50",
+		"MAX_RETAINED_AGE_DAYS":       "30",
+		"SNAPSHOT_UNAVAILABLE_REASON": "",
+		"WORKFLOW_REPOSITORY":         "peterjokumsen/ci-reporting",
+		"JOB_WORKFLOW_REF":            "peterjokumsen/ci-reporting/.github/workflows/reusable-publish.yml@refs/tags/v9.9.9",
+	}
+	if _, output, err := runWorkflowStep(t, script, t.TempDir(), base); err != nil {
+		t.Fatalf("valid reusable-publish inputs failed: %v\n%s", err, output)
+	}
+	for name, mutate := range map[string]func(map[string]string){
+		"mismatched tooling version": func(env map[string]string) { env["CI_REPORT_VERSION"] = "v9.9.8" },
+		"floating branch": func(env map[string]string) {
+			env["JOB_WORKFLOW_REF"] = "peterjokumsen/ci-reporting/.github/workflows/reusable-publish.yml@refs/heads/main"
+		},
+		"wrong workflow path": func(env map[string]string) {
+			env["JOB_WORKFLOW_REF"] = "peterjokumsen/ci-reporting/.github/workflows/other.yml@refs/tags/v9.9.9"
+		},
+		"wrong workflow repository": func(env map[string]string) { env["WORKFLOW_REPOSITORY"] = "other/repo" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := map[string]string{}
+			for key, value := range base {
+				env[key] = value
+			}
+			mutate(env)
+			if _, output, err := runWorkflowStep(t, script, t.TempDir(), env); err == nil {
+				t.Fatalf("expected validation failure:\n%s", output)
+			}
+		})
 	}
 }

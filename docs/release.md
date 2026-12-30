@@ -68,24 +68,38 @@ Release PRs update `CHANGELOG.md`, `web/package.json` and
    before mutation.
 6. Trusted orchestration is checked out separately into `orchestration/`; the
    release commit is checked out into `source/` and verified to equal the
-   resolved SHA. Go/web tests and builds run from that commit; packaging and
-   verification use trusted scripts from `orchestration/`.
+   resolved SHA. For stable tags, `web/package.json`, the release-please
+   manifest and `internal/version.FallbackVersion` must match the exact tag so
+   mismatched tooling/source versions fail closed. Go/web tests and builds run
+   from that commit; packaging and verification use trusted scripts from
+   `orchestration/`.
 7. The CLI is built with the tag injected into `internal/version.Version` and
    must print exactly `ci-report <tag>`. The viewer is packaged with
    `scripts/package-viewer.sh`; both archives and their SHA-256 checksums are
-   staged, and `scripts/verify-release-assets.sh` verifies the four-file set
-   before remote mutation.
-8. `cmd/ci-release publish` verifies staged assets locally, re-reads the release
-   by immutable ID, reconciles draft assets (reusing byte-identical assets,
-   replacing incomplete/mismatched ones and rejecting unexpected assets),
-   revalidates metadata/tag/commit/`main`/CI, and keeps the release draft until
-   all four remote assets are downloaded and verified: checksums match, viewer
-   `version.json` matches the tag with `manifestSchemaVersion: 1`, and the CLI
-   archive's executable prints `ci-report <tag>`.
-9. Publication changes only draft/prerelease flags while preserving name, tag,
-   target and release notes, then verifies final flags and all four assets. No
-   public release appears until remote verification passes. Pushing a `v*` tag
-   directly does not trigger a release.
+   staged, and the shared `scripts/archive-verification.sh` helper (canonical
+   implementation embedded by Go tooling and fetched by consumer workflows at
+   an exact resolved workflow-ref commit) verifies strict checksum line format
+   and bounded compressed/decompressed archive extraction before remote
+   mutation. Passive asset verification is separated from the isolated,
+   credential-free CLI execution/version test (`ci-release verify` and
+   `verify-release-assets.sh` run the executable with a scrubbed environment,
+   not publication credentials).
+8. `cmd/ci-release publish` passively verifies staged assets locally, re-reads
+   the release by immutable ID, reconciles draft assets (reusing byte-identical
+   assets, replacing incomplete/mismatched ones and rejecting unexpected
+   assets), revalidates metadata/tag/exact tag commit/`main`/CI, and keeps the
+   release draft until all four remote assets are downloaded by immutable asset
+   ID and verified against the staged bytes: strict checksums match, viewer
+   `version.json` matches the tag with `manifestSchemaVersion: 1`, and archive
+   structure is valid. Downloaded release executables are not run with the
+   privileged publish token.
+9. Before publishing, the publisher re-reads the release and revalidates every
+   remote asset's immutable asset ID and SHA-256 content immediately before the
+   draft/prerelease flag update, rejecting concurrent same-filename replacement
+   while leaving the draft recoverable. Publication changes only draft/prerelease
+   flags while preserving name, tag, target and release notes, then verifies
+   final flags and all four assets. No public release appears until remote
+   verification passes. Pushing a `v*` tag directly does not trigger a release.
 
 ### Idempotency, concurrency and recovery
 
@@ -154,6 +168,127 @@ Dispatch `publish-release` from `main` with an exact `version` (and optionally
   existing tag without a release; stable versions come only from release-please.
 
 Pre-releases do not change `.release-please-manifest.json` or `CHANGELOG.md`.
+
+### 0.x to 1.0 transition and release-candidate approval
+
+Moving from `0.x` to `1.0.0` is an explicit maintainer decision, not an automatic
+side effect of a Conventional Commit (`bump-minor-pre-major: true` keeps `feat:`
+on `0.x` at a minor bump). The approved transition is:
+
+1. Freeze public contracts and confirm required CI, SonarCloud, security and
+   release lifecycle checks pass on `main` (see [contracts.md](contracts.md)
+   and [security.md](security.md)).
+2. Prepare `CHANGELOG.md`, `web/package.json`, `internal/version/version.go`
+   (`FallbackVersion`) and `.release-please-manifest.json` consistency through
+   an approved release-please PR. For a forced `1.0.0` release, use an approved
+   commit with the documented `Release-As: 1.0.0` footer (or an explicitly
+   reviewed release PR correction); never hand-push or retag `v1.0.0`.
+3. For a release candidate, dispatch a new pre-release exact tag from a
+   reviewed `main` commit with successful `ci-success`:
+   `gh workflow run publish-release.yml --ref main -f version=v1.0.0-rc.1`.
+   The workflow creates a draft pre-release, builds/verifies the four assets
+   from that exact commit and publishes only after remote verification.
+4. Run the pinned-release validation matrix (the v1 readiness matrix maintained
+   under #105) against that exact RC tag. Candidate/pre-release tooling does not substitute for released
+   asset validation.
+5. Only after maintainer review of the RC evidence and explicit authorization,
+   merge the stable release-please PR. `release.yml` then reconciles the stable
+   draft and publishes it through the same verified path. Stable tags are never
+   created by manual dispatch.
+
+Maintainer-only approval checklist before authorizing stable publication:
+
+- [ ] Exact release commit is on `main`, has successful `ci-success` and
+  SonarCloud quality gate with no unresolved security/release blockers.
+- [ ] Version, changelog, viewer `package.json` and CLI fallback/version
+  metadata agree on the exact tag.
+- [ ] Required CI jobs, Go/Angular/E2E tests and release lifecycle/dry-run
+  checks passed on the candidate commit.
+- [ ] Four release assets were built from the exact tag commit, checksums pass
+  strict verification and CLI/viewer versions match the tag and schema `1`.
+- [ ] RC pinned-release matrix and rollback rehearsal evidence are recorded,
+  with remaining limitations explicit.
+- [ ] Maintainer authorization is recorded; no release is published from an
+  unverified commit or by manually pushing a tag.
+
+### Exact tags versus a mutable v1 alias
+
+The supported default remains an **exact release tag** such as `v1.0.0` in
+workflow `uses:` references and `ci_report_version`/`cli-version`. A mutable
+`v1` branch/tag alias is **not provided**: GitHub Actions cannot prove that a
+mutable `v1` reference resolves atomically to one immutable caller workflow SHA
+and matching CLI/viewer asset set, and a moving alias can race or silently mix
+versions across the CLI, viewer and reusable workflow. There is no `latest` or
+branch fallback. For no-cost upgrade automation, consumers may configure
+Dependabot for `github-actions` updates on a pinned exact tag and review the
+resulting PR; Dependabot updates the workflow `uses:` reference, while callers
+of `reusable-publish.yml`/the composite action must update the matching
+`ci_report_version`/`cli-version` input (and CLI/viewer together) in the same
+change. Example optional config:
+
+```yaml
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+```
+
+The same reviewed-update rule applies to SHA-pinned third-party actions: keep
+full commit SHAs with version comments and verify CI/quality gates on the
+upgrade PR.
+
+### Rollback runbook and checklists
+
+Published releases and tags are immutable: never overwrite assets, force-push
+or delete/retag a published version to roll back. Exact tag resolution is bound
+to immutable release/asset IDs, strict checksums and the caller workflow's
+resolved exact-tag commit; moved tags or mismatched workflow/tooling versions
+(`ci_report_version` vs reusable workflow tag) fail closed. Checksum-verified release
+state and fail-closed published-release verification prevent silent replacement.
+
+- **Consumer rollback (fast path):** pin the previous known-good exact tag in
+  the workflow reference and `ci_report_version`/`cli-version` together, then
+  rerun the consumer report workflow. For `reusable-report.yml` only the exact
+  workflow tag changes; derived CLI/viewer assets match automatically. Confirm
+  the report workflow succeeds with checksum/version verification and inspect
+  the resulting artifact/site before redeploying. Record the prior and restored
+  tags, run ID/attempt and artifact links.
+- **Interrupted or failed draft release:** leave the draft in place; rerun
+  `publish-release.yml` from `main` with the same exact tag (and `release_id`
+  when known) or let `release.yml` reconcile it on the next successful `main`
+  CI. Reconciliation reuses verified uploaded assets, replaces incomplete or
+  mismatched draft assets only, and publishes only after remote verification.
+- **Wrongly prepared unpublished draft (bad assets, wrong metadata):** do not
+  publish it. Fix the source/configuration on `main`, then resume the same
+  release ID/tag after validation; if the draft cannot be safely reconciled,
+  escalate to maintainers rather than overwriting or recreating a published
+  release.
+- **Published release found defective:** stop adoption, pin consumers to the
+  previous known-good exact release, fix forward on `main` and publish a new
+  patch/minor version. Published assets are never silently repaired; a missing,
+  duplicate or mismatched published asset remains a hard failure for diagnosis.
+- **Pages/snapshot rollback:** follow the trusted snapshot recovery guidance in
+  [dogfooding.md](dogfooding.md#failure-handling-and-rollback). Consumer-owned
+  deployments can also redeploy their last verified site artifact; report
+  assembly never mutates historical snapshots.
+
+Dry-run rehearsal (no network, no API token and no publication) packages and
+verifies staged assets, including failed-packaging and checksum failure paths
+in tests:
+
+```sh
+cd web && pnpm build && cd ..
+./scripts/rehearse-release.sh v0.0.0-rehearsal web/dist/browser /tmp/ci-release-rehearsal
+# or verify an already staged directory offline:
+go run ./cmd/ci-release verify --tag v0.5.0 --assets-dir /tmp/ci-release
+```
+
+The rehearsal script refuses non-empty output directories and viewer builds
+containing symlinks/non-regular files, builds the CLI with the injected tag,
+strictly verifies checksums and archive layout, then runs the offline
+`ci-release verify` path with `GH_TOKEN`/`GITHUB_TOKEN` unset.
 
 ## Release assets
 
@@ -289,8 +424,22 @@ details.
 
 ## Diagnostics
 
-- **Missing release/tag/asset** (`404`): immutable ID/tag absent, or remote
-  assets incomplete/duplicate/unexpected.
+Release planning/publishing reports an explicit mode/state (`publish-existing`,
+`verify-published` or `create-prerelease`) and exits non-zero without mutation
+when any invariant fails. Status/failure diagnostics distinguish:
+
+| Condition | Behavior/recovery |
+|---|---|
+| Missing release/tag/asset (`404`) | Immutable ID/tag absent, or remote assets incomplete/duplicate/unexpected; fail closed, verify the exact tag/release ID and publish/recover only the intended release. |
+| Draft release | Validated and reconciled in place; incomplete/mismatched draft assets are replaced, published assets are never modified. |
+| Moved/mismatched tag | Tag resolution no longer equals the release/expected commit; leave draft untouched, investigate tag/release history and recover the original exact tag/commit. |
+| Missing/failed/off-platform `ci-success` or off-`main` commit | Refuse publication; restore required CI/branch ancestry before retrying. |
+| Interrupted upload/publish | Draft remains; rerun reconciliation or wait for automatic pending-draft dispatch. |
+| Published complete release | Duplicate dispatch verifies all four assets and returns success without mutation. |
+| Published missing/partial/duplicate/mismatched asset | Fail closed as published-asset incident; do not overwrite assets; publish a corrected version. |
+| Invalid local packaging/assets/checksum/archive | Fail before API calls; fix build/package output and rerun offline `ci-release verify`/rehearsal. |
+
+Additional failure classifications:
 - **Permission/authentication** (`401`/non-rate-limited `403`): credentials lack
   release, check-run or repository access; not retried.
 - **Transient/rate-limited**: network errors, `5xx`, `429` or rate-limited `403`

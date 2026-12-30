@@ -68,12 +68,23 @@ jobs:
       - name: Verify checked out release commit
         env:
           TARGET_SHA: ${{ steps.target.outputs.sha }}
+          RELEASE_TAG: ${{ steps.target.outputs.tag }}
         run: |
           set -euo pipefail
           actual="$(git -C source rev-parse HEAD)"
           if [[ ! "$TARGET_SHA" =~ ^[0-9a-f]{40}$ || "$actual" != "$TARGET_SHA" ]]; then
             echo "Checked out commit '${actual}' does not match resolved release commit '${TARGET_SHA}'." >&2
             exit 1
+          fi
+          if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            expected_version="${RELEASE_TAG#v}"
+            package_version="$(jq -r '.version // empty' source/web/package.json)"
+            manifest_version="$(jq -r '.["."] // empty' source/.release-please-manifest.json)"
+            fallback_version="$(grep -o 'FallbackVersion = "[^"]*"' source/internal/version/version.go | sed 's/.*"\(.*\)"/\1/')"
+            if [[ "$package_version" != "$expected_version" || "$manifest_version" != "$expected_version" || "$fallback_version" != "$RELEASE_TAG" ]]; then
+              echo "Release source version metadata mismatches stable tag ${RELEASE_TAG} (package=${package_version}, manifest=${manifest_version}, fallback=${fallback_version})." >&2
+              exit 1
+            fi
           fi
           echo "Building release assets from verified commit ${actual}."
 
@@ -148,6 +159,10 @@ jobs:
             sha256sum "$cli_asset" > "${cli_asset}.sha256"
           )
           "$workspace/orchestration/scripts/verify-release-assets.sh" "$RELEASE_TAG" "$release_dir"
+          (
+            cd "$workspace/orchestration"
+            go run ./cmd/ci-release verify --tag "$RELEASE_TAG" --assets-dir "$release_dir"
+          )
 
       - name: Publish verified release assets
         env:

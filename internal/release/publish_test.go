@@ -312,20 +312,13 @@ func TestPublishPublishedReleaseFailsClosedOnInvalidAssets(t *testing.T) {
 			},
 			want: "manifestSchemaVersion is 2",
 		},
-		{
-			name: "cli version mismatch",
-			mutate: func(t *testing.T, _ map[string][]byte, assets map[string][]byte) {
-				regenerateCLIAssets(t, assets, "v1.2.3", "ci-report v9.9.9")
-			},
-			want: "ci-report version printed",
-		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newMockGitHub(t)
 			setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, false)
 			dir, assets := stagedAssets(t, "v1.2.3")
-			if tc.name == "checksum mismatch" || tc.name == "viewer version mismatch" || tc.name == "viewer schema mismatch" || tc.name == "cli version mismatch" {
+			if tc.name == "checksum mismatch" || tc.name == "viewer version mismatch" || tc.name == "viewer schema mismatch" {
 				tc.mutate(t, nil, assets)
 			}
 			names := assetNames("v1.2.3")
@@ -444,14 +437,6 @@ func TestPublishRejectsInvalidLocalAssetsBeforeRemoteMutation(t *testing.T) {
 				return nil
 			},
 			want: "manifestSchemaVersion is 2",
-		},
-		{
-			name: "cli wrong version",
-			mutate: func(t *testing.T, assets map[string][]byte) []byte {
-				regenerateCLIAssets(t, assets, "v1.2.3", "ci-report v9.9.9")
-				return nil
-			},
-			want: "ci-report version printed",
 		},
 		{
 			name: "cli not executable",

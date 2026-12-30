@@ -726,9 +726,10 @@ jobs:
           source scripts/archive-verification.sh
           rm -rf dist/release
           mkdir -p dist/release
+          release_tag_commit="$(resolve_github_ref_commit "$release_repo" "refs/tags/$tag")"
           release_metadata="$(gh release view "$tag" --repo "$release_repo" --json id,isDraft,isPrerelease,tagName,targetCommitish,assets,url)"
-          if ! verify_release_metadata "$tag" "$release_metadata"; then
-            echo "Pinned release ${tag} failed immutable metadata verification." >&2
+          if ! verify_release_metadata "$tag" "$release_metadata" "$release_tag_commit"; then
+            echo "Pinned release ${tag} failed immutable metadata verification for commit ${release_tag_commit}." >&2
             exit 1
           fi
           while IFS= read -r asset_name; do
@@ -740,6 +741,10 @@ jobs:
           extract_viewer_archive "$tag" dist/release dist/release/viewer
           extract_cli_archive "$tag" dist/release dist/release/cli
           test "$(env -i PATH=/usr/bin:/bin HOME="$PWD" dist/release/cli/ci-report version)" = "ci-report ${tag}"
+          if [[ "$(resolve_github_ref_commit "$release_repo" "refs/tags/$tag")" != "$release_tag_commit" ]]; then
+            echo "Pinned release tag ${tag} moved during verification." >&2
+            exit 1
+          fi
       - name: Fetch CI evidence artifacts
         shell: bash
         env:
