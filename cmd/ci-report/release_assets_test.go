@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
@@ -124,6 +125,105 @@ func TestReleaseScriptsRejectNonSemanticTags(t *testing.T) {
 			}
 		}
 	}
+	packageSonarLocal := filepath.Join(root, "scripts", "package-sonar-local.sh")
+	for _, tag := range []string{"latest", "v1.2", "v1.2.3.4", "v1.2.3-", "v1.2.3-rc..1"} {
+		if err := exec.Command("bash", packageSonarLocal, tag, root, t.TempDir()).Run(); err == nil {
+			t.Errorf("package-sonar-local.sh accepted invalid tag %q", tag)
+		}
+	}
+	if err := exec.Command("bash", packageSonarLocal, "v1.2.3", t.TempDir(), t.TempDir()).Run(); err == nil {
+		t.Error("package-sonar-local.sh should reject source directory without go.mod")
+	}
+}
+
+func writeSonarLocalFixtureAssets(t *testing.T, releaseDir, tag, version string) {
+	t.Helper()
+	platforms := []string{"linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64", "windows-amd64"}
+	for _, platform := range platforms {
+		binary := "sonar-local"
+		if strings.HasPrefix(platform, "windows-") {
+			binary = "sonar-local.exe"
+		}
+		script := "#!/bin/sh\nif [ \"${1:-}\" = \"--version\" ]; then echo 'sonar-local " + version + "'; else echo 'Usage: sonar-local [options]' >&2; fi\n"
+		var buffer bytes.Buffer
+		gzipWriter := gzip.NewWriter(&buffer)
+		tarWriter := tar.NewWriter(gzipWriter)
+		header := &tar.Header{Name: binary, Mode: 0o755, Size: int64(len(script))}
+		if err := tarWriter.WriteHeader(header); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tarWriter.Write([]byte(script)); err != nil {
+			t.Fatal(err)
+		}
+		if err := tarWriter.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := gzipWriter.Close(); err != nil {
+			t.Fatal(err)
+		}
+		name := "sonar-local-" + tag + "-" + platform + ".tar.gz"
+		data := buffer.Bytes()
+		if err := os.WriteFile(filepath.Join(releaseDir, name), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		digest := sha256.Sum256(data)
+		checksum := hex.EncodeToString(digest[:]) + "  " + name + "\n"
+		if err := os.WriteFile(filepath.Join(releaseDir, name+".sha256"), []byte(checksum), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func createLegacyReleaseDir(t *testing.T, root, tag string) string {
+	t.Helper()
+	releaseDir := t.TempDir()
+	dist := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dist, "index.html"), []byte("viewer"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := exec.Command("bash", filepath.Join(root, "scripts", "package-viewer.sh"), tag, dist, releaseDir).CombinedOutput(); err != nil {
+		t.Fatalf("package-viewer failed: %v\n%s", err, output)
+	}
+	cliStage := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cliStage, "ci-report"), []byte("#!/usr/bin/env bash\necho 'ci-report "+tag+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cliAsset := filepath.Join(releaseDir, "ci-report-cli-"+tag+"-linux-amd64.tar.gz")
+	if output, err := exec.Command("tar", "-C", cliStage, "-czf", cliAsset, "ci-report").CombinedOutput(); err != nil {
+		t.Fatalf("tar cli failed: %v\n%s", err, output)
+	}
+	if output, err := exec.Command("bash", "-c", "cd \"$1\" && sha256sum \"$2\" > \"$2.sha256\"", "_", releaseDir, filepath.Base(cliAsset)).CombinedOutput(); err != nil {
+		t.Fatalf("sha256sum cli failed: %v\n%s", err, output)
+	}
+	return releaseDir
+}
+
+func TestVerifyReleaseAssetsSupportsHistoricalLegacySetAndRejectsMismatch(t *testing.T) {
+	root := repoRoot(t)
+	tag := "v0.6.0"
+	releaseDir := createLegacyReleaseDir(t, root, tag)
+	script := filepath.Join(root, "scripts", "verify-release-assets.sh")
+	if output, err := exec.Command("bash", script, tag, releaseDir).CombinedOutput(); err != nil {
+		t.Fatalf("legacy historical asset set failed verification: %v\n%s", err, output)
+	}
+	if output, err := exec.Command("bash", script, tag, releaseDir, "legacy").CombinedOutput(); err != nil {
+		t.Fatalf("explicit legacy contract failed verification: %v\n%s", err, output)
+	}
+	if output, err := exec.Command("bash", script, tag, releaseDir, "standalone").CombinedOutput(); err == nil {
+		t.Fatal("legacy asset set must fail explicit standalone contract")
+	} else if !strings.Contains(string(output), "standalone release asset contract") {
+		t.Fatalf("unexpected standalone mismatch output: %s", output)
+	}
+	// Legacy source commits cannot be packaged as standalone sonar-local unreleased assets.
+	legacySource := t.TempDir()
+	if err := os.WriteFile(filepath.Join(legacySource, "go.mod"), []byte("module example.com/legacy\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := exec.Command("bash", filepath.Join(root, "scripts", "package-sonar-local.sh"), tag, legacySource, t.TempDir()).CombinedOutput(); err == nil {
+		t.Fatal("package-sonar-local must reject legacy source without standalone contract")
+	} else if !strings.Contains(string(output), "standalone sonar-local release contract") {
+		t.Fatalf("unexpected legacy source packaging error: %s", output)
+	}
 }
 
 func TestVerifyReleaseAssetsValidatesViewerAndCli(t *testing.T) {
@@ -155,6 +255,7 @@ func TestVerifyReleaseAssetsValidatesViewerAndCli(t *testing.T) {
 	if output, err := exec.Command("bash", "-c", "cd \"$1\" && sha256sum \"$2\" > \"$2.sha256\"", "_", releaseDir, filepath.Base(cliAsset)).CombinedOutput(); err != nil {
 		t.Fatalf("sha256sum cli failed: %v\n%s", err, output)
 	}
+	writeSonarLocalFixtureAssets(t, releaseDir, "v1.2.3", "v1.2.3")
 	output, err = exec.Command(
 		"bash",
 		filepath.Join(root, "scripts", "verify-release-assets.sh"),
@@ -184,5 +285,24 @@ func TestVerifyReleaseAssetsValidatesViewerAndCli(t *testing.T) {
 		releaseDir,
 	).Run(); err == nil {
 		t.Fatal("mismatched CLI version should fail verification")
+	}
+	// Restore CLI and ensure a mismatched sonar-local host version is rejected.
+	if err := os.WriteFile(cliScript, []byte("#!/usr/bin/env bash\necho 'ci-report v1.2.3'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := exec.Command("tar", "-C", cliStage, "-czf", cliAsset, "ci-report").CombinedOutput(); err != nil {
+		t.Fatalf("tar cli failed: %v\n%s", err, output)
+	}
+	if output, err := exec.Command("bash", "-c", "cd \"$1\" && sha256sum \"$2\" > \"$2.sha256\"", "_", releaseDir, filepath.Base(cliAsset)).CombinedOutput(); err != nil {
+		t.Fatalf("sha256sum cli failed: %v\n%s", err, output)
+	}
+	writeSonarLocalFixtureAssets(t, releaseDir, "v1.2.3", "v9.9.9")
+	if err := exec.Command(
+		"bash",
+		filepath.Join(root, "scripts", "verify-release-assets.sh"),
+		"v1.2.3",
+		releaseDir,
+	).Run(); err == nil {
+		t.Fatal("mismatched sonar-local version should fail verification")
 	}
 }

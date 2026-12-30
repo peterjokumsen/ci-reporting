@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,8 +78,8 @@ func TestPublishDraftUploadsVerifiesAndPublishes(t *testing.T) {
 	if release.Body != "release notes" {
 		t.Fatalf("release notes changed: %q", release.Body)
 	}
-	if len(release.Assets) != 4 {
-		t.Fatalf("asset count = %d, want 4", len(release.Assets))
+	if len(release.Assets) != len(assetNames("v1.2.3")) {
+		t.Fatalf("asset count = %d, want %d", len(release.Assets), len(assetNames("v1.2.3")))
 	}
 	for _, name := range assetNames("v1.2.3") {
 		matches := assetByName(release, name)
@@ -103,8 +104,8 @@ func TestPublishDraftUploadsVerifiesAndPublishes(t *testing.T) {
 			}
 		}
 	}
-	if uploadCount != 4 || patchCount != 1 {
-		t.Fatalf("uploads=%d patches=%d, want 4 and 1", uploadCount, patchCount)
+	if uploadCount != len(assetNames("v1.2.3")) || patchCount != 1 {
+		t.Fatalf("uploads=%d patches=%d, want %d and 1", uploadCount, patchCount, len(assetNames("v1.2.3")))
 	}
 	if !strings.Contains(out.String(), "Published release ID") || !strings.Contains(out.String(), "Verified remote asset") {
 		t.Fatalf("expected actionable publish logs, got:\n%s", out.String())
@@ -132,7 +133,7 @@ func TestPublishDuplicateDispatchAndAlreadyPublishedAreIdempotent(t *testing.T) 
 			t.Fatalf("duplicate dispatch performed %s mutation: before=%d after=%d", method, count, afterDuplicate[method])
 		}
 	}
-	if afterDuplicate["POST"] != 4 || afterDuplicate["PATCH"] != 1 || afterDuplicate["DELETE"] != 0 {
+	if afterDuplicate["POST"] != len(assetNames("v1.2.3")) || afterDuplicate["PATCH"] != 1 || afterDuplicate["DELETE"] != 0 {
 		t.Fatalf("unexpected mutation totals after duplicate dispatch: %v", afterDuplicate)
 	}
 	if !strings.Contains(out.String(), "Verified published release") {
@@ -178,7 +179,7 @@ func TestPublishResumesPartialDraftAndSkipsVerifiedAssets(t *testing.T) {
 		t.Fatalf("Publish failed: %v\nlogs: %s", err, out.String())
 	}
 	release := m.releaseSnapshot(testReleaseID)
-	if release.Draft || len(release.Assets) != 4 {
+	if release.Draft || len(release.Assets) != len(assetNames("v1.2.3")) {
 		t.Fatalf("unexpected final release: draft=%t assets=%d", release.Draft, len(release.Assets))
 	}
 	for _, name := range names {
@@ -196,8 +197,8 @@ func TestPublishResumesPartialDraftAndSkipsVerifiedAssets(t *testing.T) {
 			uploads++
 		}
 	}
-	if deletes != 2 || uploads != 3 {
-		t.Fatalf("deletes=%d uploads=%d, want 2 deletes and 3 uploads", deletes, uploads)
+	if deletes != 2 || uploads != len(names)-1 {
+		t.Fatalf("deletes=%d uploads=%d, want 2 deletes and %d uploads", deletes, uploads, len(names)-1)
 	}
 	if !strings.Contains(out.String(), "skipping upload") || !strings.Contains(out.String(), "incomplete state") || !strings.Contains(out.String(), "replacing") {
 		t.Fatalf("expected reconciliation logs, got:\n%s", out.String())
@@ -241,7 +242,7 @@ func TestPublishDraftCleansDuplicateAssetsAndRejectsUnexpectedAssets(t *testing.
 			t.Fatalf("Publish failed: %v\nlogs: %s", err, out.String())
 		}
 		release := m.releaseSnapshot(testReleaseID)
-		if len(release.Assets) != 4 {
+		if len(release.Assets) != len(assetNames("v1.2.3")) {
 			t.Fatalf("duplicate draft assets were not cleaned: %d", len(release.Assets))
 		}
 		if !strings.Contains(out.String(), "Removing duplicate draft asset") {
@@ -470,8 +471,13 @@ func TestPublishRejectsInvalidLocalAssetsBeforeRemoteMutation(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("Publish error = %v, want containing %q", err, tc.want)
 			}
-			if len(m.requestsSnapshot()) != 0 {
-				t.Fatalf("invalid local assets must fail before API calls: %v", requestPaths(m.requestsSnapshot()))
+			if mutations := m.mutationCounts(); len(mutations) != 0 {
+				t.Fatalf("invalid local assets must fail before remote mutation: %v", mutations)
+			}
+			for _, request := range m.requestsSnapshot() {
+				if request.Method != http.MethodGet {
+					t.Fatalf("invalid local assets must not perform non-GET request: %s %s", request.Method, request.Path)
+				}
 			}
 			if !m.releaseSnapshot(testReleaseID).Draft {
 				t.Fatal("release should remain draft")
@@ -509,7 +515,7 @@ func TestPublishRejectsStaleOrConcurrentlyChangedState(t *testing.T) {
 			}
 			m.mu.Lock()
 			uploads++
-			if uploads == 4 {
+			if uploads == len(assetNames("v1.2.3")) {
 				m.tags["v1.2.3"] = mockTag{Type: "commit", SHA: testOtherSHA}
 			}
 			m.mu.Unlock()
@@ -661,8 +667,8 @@ func TestPublishManualPrereleaseCreateResumeAndVerification(t *testing.T) {
 		if created.Body != "generated release notes" {
 			t.Fatalf("expected generated release notes, got %q", created.Body)
 		}
-		if len(created.Assets) != 4 {
-			t.Fatalf("asset count = %d, want 4", len(created.Assets))
+		if len(created.Assets) != len(assetNames(tag)) {
+			t.Fatalf("asset count = %d, want %d", len(created.Assets), len(assetNames(tag)))
 		}
 		if tagRef, ok := m.tags[tag]; !ok || tagRef.SHA != testSHA {
 			t.Fatalf("tag was not created at target commit: %+v", m.tags[tag])

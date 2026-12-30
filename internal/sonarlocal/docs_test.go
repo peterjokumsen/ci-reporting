@@ -39,6 +39,21 @@ func TestLocalSonarDocumentationAndAgentGuidanceContract(t *testing.T) {
 		"sonar-project.properties",
 		"--config",
 		"--version",
+		"sonar-local-<tag>-<platform>.tar.gz",
+		"sonar-local <tag>",
+		"sonar-local --version",
+		"sonar-local --help",
+		"sonar-local.json",
+		"sonar-project.properties",
+		"PAID",
+		"sonar.autoscan.enabled",
+		"go-coverprofile",
+		"lcov",
+		"cobertura",
+		"committed snapshot",
+		"credential-free",
+		"pre-v1",
+		"sha256sum -c",
 		"--submit",
 		"--target",
 		"SONAR_TOKEN",
@@ -143,6 +158,20 @@ func TestLocalSonarDocumentationAndAgentGuidanceContract(t *testing.T) {
 	extensions := readContractFile(t, root, ".vscode/extensions.json")
 	if !strings.Contains(extensions, "SonarSource.sonarqube") {
 		t.Error(".vscode/extensions.json should recommend SonarQube for IDE Connected Mode")
+	}
+	release := readContractFile(t, root, "docs/release.md")
+	for _, required := range []string{
+		"sonar-local-<tag>-<platform>.tar.gz",
+		"sonar-local-<tag>-<platform>.tar.gz.sha256",
+		"scripts/package-sonar-local.sh",
+		"sonar-local --version",
+		"sonar-local --help",
+		"contracts/sonar-local/v1/SHA256SUMS",
+		"pre-1.0",
+	} {
+		if !strings.Contains(release, required) {
+			t.Errorf("docs/release.md is missing %q", required)
+		}
 	}
 }
 

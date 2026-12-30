@@ -38,8 +38,11 @@ func runArchiveScript(ctx context.Context, args ...string) ([]byte, error) {
 	return output, nil
 }
 
-func verifyAssetFilesWithScript(ctx context.Context, tag, dir string) error {
-	if _, err := runArchiveScript(ctx, "verify-release-dir", tag, dir); err != nil {
+func verifyAssetFilesWithScript(ctx context.Context, tag string, contract AssetContract, dir string) error {
+	if err := contract.validate(); err != nil {
+		return err
+	}
+	if _, err := runArchiveScript(ctx, "verify-release-dir", tag, dir, string(contract)); err != nil {
 		return err
 	}
 	viewerDir, err := os.MkdirTemp("", "ci-release-viewer-*")
@@ -57,6 +60,19 @@ func verifyAssetFilesWithScript(ctx context.Context, tag, dir string) error {
 	defer os.RemoveAll(cliDir)
 	if _, err := runArchiveScript(ctx, "extract-cli", tag, dir, cliDir); err != nil {
 		return fmt.Errorf("CLI archive %s is invalid: %w", cliArchiveName(tag), err)
+	}
+	if contract == AssetContractStandalone {
+		for _, platform := range sonarLocalPlatforms {
+			extractDir, err := os.MkdirTemp("", "ci-release-sonar-local-*")
+			if err != nil {
+				return fmt.Errorf("create sonar-local verification directory: %w", err)
+			}
+			_, extractErr := runArchiveScript(ctx, "extract-sonar-local", tag, dir, extractDir, platform)
+			_ = os.RemoveAll(extractDir)
+			if extractErr != nil {
+				return fmt.Errorf("sonar-local archive %s is invalid: %w", sonarLocalArchiveName(tag, platform), extractErr)
+			}
+		}
 	}
 	return nil
 }

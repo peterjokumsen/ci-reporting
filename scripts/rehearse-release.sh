@@ -36,6 +36,7 @@ cleanup() {
 trap cleanup EXIT
 
 bash "$repo_root/scripts/package-viewer.sh" "$tag" "$viewer_dist" "$output_dir"
+bash "$repo_root/scripts/package-sonar-local.sh" "$tag" "$repo_root" "$output_dir"
 (
   cd "$repo_root"
   go build -trimpath \

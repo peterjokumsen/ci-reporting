@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -20,16 +21,54 @@ const (
 	checksumSuffix       = ".sha256"
 	sha256DigestPrefix   = "sha256:"
 	sha256DigestHexChars = 64
+
+	standaloneSourceMarkerPath = "scripts/package-sonar-local.sh"
 )
 
-func assetNames(tag string) []string {
+// AssetContract identifies the expected immutable release asset set selected
+// from verified source provenance at the resolved release commit.
+type AssetContract string
+
+const (
+	AssetContractLegacy     AssetContract = "legacy"
+	AssetContractStandalone AssetContract = "standalone"
+)
+
+func (c AssetContract) validate() error {
+	switch c {
+	case AssetContractLegacy, AssetContractStandalone:
+		return nil
+	default:
+		return fmt.Errorf("unsupported release asset contract %q", c)
+	}
+}
+
+var sonarLocalPlatforms = []string{"linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64", "windows-amd64"}
+
+func legacyAssetNames(tag string) []string {
 	viewer := viewerArchiveName(tag)
 	cli := cliArchiveName(tag)
 	return []string{viewer, viewer + checksumSuffix, cli, cli + checksumSuffix}
 }
 
-func assetSet(tag string) map[string]struct{} {
-	names := assetNames(tag)
+func assetNamesForContract(tag string, contract AssetContract) []string {
+	names := legacyAssetNames(tag)
+	if contract != AssetContractStandalone {
+		return names
+	}
+	for _, platform := range sonarLocalPlatforms {
+		archive := sonarLocalArchiveName(tag, platform)
+		names = append(names, archive, archive+checksumSuffix)
+	}
+	return names
+}
+
+func assetNames(tag string) []string {
+	return assetNamesForContract(tag, AssetContractStandalone)
+}
+
+func assetSetForContract(tag string, contract AssetContract) map[string]struct{} {
+	names := assetNamesForContract(tag, contract)
 	set := make(map[string]struct{}, len(names))
 	for _, name := range names {
 		set[name] = struct{}{}
@@ -37,30 +76,137 @@ func assetSet(tag string) map[string]struct{} {
 	return set
 }
 
+func assetSet(tag string) map[string]struct{} {
+	return assetSetForContract(tag, AssetContractStandalone)
+}
+
 func viewerArchiveName(tag string) string { return "ci-report-viewer-" + tag + ".tar.gz" }
 func cliArchiveName(tag string) string {
 	return "ci-report-cli-" + tag + "-linux-amd64.tar.gz"
 }
+func sonarLocalArchiveName(tag, platform string) string {
+	return "sonar-local-" + tag + "-" + platform + ".tar.gz"
+}
 
-// LoadAndVerifyLocalAssets reads the four required staged assets and performs
-// passive checksum, archive, metadata and structure verification without
-// executing downloaded binaries. Execution verification is isolated separately
-// by VerifyLocalCLIExecution.
+func detectLocalAssetContract(tag string, names map[string]struct{}) (AssetContract, error) {
+	legacy := assetSetForContract(tag, AssetContractLegacy)
+	standalone := assetSetForContract(tag, AssetContractStandalone)
+	all := map[string]struct{}{}
+	for name := range legacy {
+		all[name] = struct{}{}
+	}
+	for name := range standalone {
+		all[name] = struct{}{}
+	}
+	for name := range names {
+		if _, ok := all[name]; !ok {
+			return "", fmt.Errorf("unexpected file in staged release assets: %s", name)
+		}
+	}
+	if len(names) == len(standalone) {
+		matches := true
+		for name := range standalone {
+			if _, ok := names[name]; !ok {
+				matches = false
+				break
+			}
+		}
+		if matches {
+			return AssetContractStandalone, nil
+		}
+	}
+	if len(names) == len(legacy) {
+		matches := true
+		for name := range legacy {
+			if _, ok := names[name]; !ok {
+				matches = false
+				break
+			}
+		}
+		if matches {
+			return AssetContractLegacy, nil
+		}
+	}
+	if len(names) > len(legacy) && len(names) < len(standalone) {
+		for _, name := range assetNamesForContract(tag, AssetContractStandalone) {
+			if _, ok := names[name]; !ok {
+				return "", fmt.Errorf("missing release asset %s", name)
+			}
+		}
+	}
+	for _, name := range assetNamesForContract(tag, AssetContractLegacy) {
+		if _, ok := names[name]; !ok {
+			return "", fmt.Errorf("missing release asset %s", name)
+		}
+	}
+	for _, name := range assetNamesForContract(tag, AssetContractStandalone) {
+		if _, ok := names[name]; !ok {
+			return "", fmt.Errorf("missing release asset %s", name)
+		}
+	}
+	return "", errors.New("staged release assets do not match a complete release asset set")
+}
+
+// LoadAndVerifyLocalAssets reads a complete staged legacy or standalone asset
+// set and performs passive checksum, archive, metadata and structure
+// verification without executing downloaded binaries.
 func LoadAndVerifyLocalAssets(ctx context.Context, tag, dir string) (map[string][]byte, error) {
+	files, _, err := loadLocalAssets(ctx, tag, dir)
+	return files, err
+}
+
+func loadLocalAssets(ctx context.Context, tag, dir string) (map[string][]byte, AssetContract, error) {
 	if err := validateTag(tag); err != nil {
+		return nil, "", err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to read staged release assets in %s: %w", dir, err)
+	}
+	names := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			return nil, "", fmt.Errorf("unexpected directory in staged release assets: %s", entry.Name())
+		}
+		names[entry.Name()] = struct{}{}
+	}
+	contract, err := detectLocalAssetContract(tag, names)
+	if err != nil {
+		return nil, "", err
+	}
+	files, err := loadLocalAssetsForContract(tag, dir, contract)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := verifyAssetSetForContract(ctx, tag, contract, files); err != nil {
+		return nil, "", err
+	}
+	return files, contract, nil
+}
+
+func loadLocalAssetsForContract(tag, dir string, contract AssetContract) (map[string][]byte, error) {
+	if err := validateTag(tag); err != nil {
+		return nil, err
+	}
+	if err := contract.validate(); err != nil {
 		return nil, err
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read staged release assets in %s: %w", dir, err)
 	}
-	expected := assetSet(tag)
+	expected := assetSetForContract(tag, contract)
 	for _, entry := range entries {
 		if entry.IsDir() {
 			return nil, fmt.Errorf("unexpected directory in staged release assets: %s", entry.Name())
 		}
 		if _, ok := expected[entry.Name()]; !ok {
 			return nil, fmt.Errorf("unexpected file in staged release assets: %s", entry.Name())
+		}
+	}
+	for name := range expected {
+		if _, err := os.Lstat(filepath.Join(dir, name)); err != nil {
+			return nil, fmt.Errorf("failed to read staged release asset %s: %w", name, err)
 		}
 	}
 	files := make(map[string][]byte, len(expected))
@@ -79,9 +225,6 @@ func LoadAndVerifyLocalAssets(ctx context.Context, tag, dir string) (map[string]
 		}
 		files[name] = data
 	}
-	if err := verifyAssetSet(ctx, tag, files); err != nil {
-		return nil, err
-	}
 	return files, nil
 }
 
@@ -89,13 +232,34 @@ func verifyAssetSet(ctx context.Context, tag string, files map[string][]byte) er
 	if err := validateTag(tag); err != nil {
 		return err
 	}
-	expected := assetSet(tag)
+	names := make(map[string]struct{}, len(files))
+	for name := range files {
+		names[name] = struct{}{}
+	}
+	contract, err := detectLocalAssetContract(tag, names)
+	if err != nil {
+		if strings.HasPrefix(err.Error(), "unexpected file") || strings.HasPrefix(err.Error(), "missing release asset") {
+			return err
+		}
+		return errors.New("unexpected release asset")
+	}
+	return verifyAssetSetForContract(ctx, tag, contract, files)
+}
+
+func verifyAssetSetForContract(ctx context.Context, tag string, contract AssetContract, files map[string][]byte) error {
+	if err := validateTag(tag); err != nil {
+		return err
+	}
+	if err := contract.validate(); err != nil {
+		return err
+	}
+	expected := assetSetForContract(tag, contract)
 	for name := range files {
 		if _, ok := expected[name]; !ok {
 			return fmt.Errorf("unexpected release asset %s", name)
 		}
 	}
-	for _, name := range assetNames(tag) {
+	for _, name := range assetNamesForContract(tag, contract) {
 		if _, ok := files[name]; !ok {
 			return fmt.Errorf("missing release asset %s", name)
 		}
@@ -105,12 +269,12 @@ func verifyAssetSet(ctx context.Context, tag string, files map[string][]byte) er
 		return fmt.Errorf("create release asset verification directory: %w", err)
 	}
 	defer os.RemoveAll(tempDir)
-	for _, name := range assetNames(tag) {
+	for _, name := range assetNamesForContract(tag, contract) {
 		if err := os.WriteFile(filepath.Join(tempDir, name), files[name], 0o644); err != nil {
 			return fmt.Errorf("stage release asset %s for verification: %w", name, err)
 		}
 	}
-	return verifyAssetFilesWithScript(ctx, tag, tempDir)
+	return verifyAssetFilesWithScript(ctx, tag, contract, tempDir)
 }
 
 func sha256Hex(data []byte) string {
@@ -162,8 +326,91 @@ func runIsolatedCLIVersion(ctx context.Context, tag, binaryPath, workDir string)
 	return nil
 }
 
-func groupRemoteAssets(tag string, assets []Asset) (map[string][]Asset, error) {
-	expected := assetSet(tag)
+// VerifyLocalSonarLocalExecution extracts the host standalone sonar-local
+// archive through the shared hardened verifier and runs isolated version/help
+// checks without inherited credentials.
+func VerifyLocalSonarLocalExecution(ctx context.Context, tag, dir string) error {
+	if err := validateTag(tag); err != nil {
+		return err
+	}
+	platform, binaryName, err := localSonarLocalPlatform()
+	if err != nil {
+		return err
+	}
+	archivePath := filepath.Join(dir, sonarLocalArchiveName(tag, platform))
+	info, err := os.Lstat(archivePath)
+	if err != nil {
+		return fmt.Errorf("read staged sonar-local archive for execution test: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("staged sonar-local archive is not a regular non-symlink file")
+	}
+	tempDir, err := os.MkdirTemp("", "ci-release-sonar-local-exec-*")
+	if err != nil {
+		return fmt.Errorf("create isolated sonar-local verification directory: %w", err)
+	}
+	defer os.RemoveAll(tempDir)
+	if out, err := runArchiveScript(ctx, "extract-sonar-local", tag, dir, tempDir, platform); err != nil {
+		return fmt.Errorf("sonar-local archive %s is invalid: %v (%s)", sonarLocalArchiveName(tag, platform), err, strings.TrimSpace(string(out)))
+	}
+	binaryPath := filepath.Join(tempDir, binaryName)
+	if err := runIsolatedSonarLocalCheck(ctx, tag, binaryPath, tempDir); err != nil {
+		return err
+	}
+	return nil
+}
+
+func localSonarLocalPlatform() (string, string, error) {
+	return sonarLocalPlatformFor(runtime.GOOS, runtime.GOARCH)
+}
+
+func sonarLocalPlatformFor(goos, goarch string) (string, string, error) {
+	binary := "sonar-local"
+	if goos == "windows" {
+		binary = "sonar-local.exe"
+	}
+	switch goos + "/" + goarch {
+	case "linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64":
+		return goos + "-" + goarch, binary, nil
+	default:
+		return "", "", fmt.Errorf("unsupported sonar-local host platform %s/%s", goos, goarch)
+	}
+}
+
+func runIsolatedSonarLocalCheck(ctx context.Context, tag, binaryPath, workDir string) error {
+	execCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	env := []string{"PATH=/usr/bin:/bin", "HOME=" + workDir, "TMPDIR=" + workDir, "LC_ALL=C"}
+	command := exec.CommandContext(execCtx, binaryPath, "--version")
+	command.Dir = workDir
+	command.Env = env
+	output, err := command.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("executing sonar-local --version failed: %w (%s)", err, strings.TrimSpace(string(output)))
+	}
+	got := strings.TrimSpace(string(output))
+	want := "sonar-local " + tag
+	if got != want {
+		return fmt.Errorf("sonar-local --version printed %q, expected %q", got, want)
+	}
+	help := exec.CommandContext(execCtx, binaryPath, "--help")
+	help.Dir = workDir
+	help.Env = env
+	helpOutput, helpErr := help.CombinedOutput()
+	if helpErr != nil {
+		return fmt.Errorf("executing sonar-local --help failed: %w (%s)", helpErr, strings.TrimSpace(string(helpOutput)))
+	}
+	if !strings.Contains(string(helpOutput), "Usage: sonar-local") {
+		return fmt.Errorf("sonar-local --help output is missing usage")
+	}
+	return nil
+}
+
+func groupRemoteAssets(tag string, contract AssetContract, assets []Asset) (map[string][]Asset, error) {
+	if err := contract.validate(); err != nil {
+		return nil, err
+	}
+	expected := assetSetForContract(tag, contract)
 	grouped := make(map[string][]Asset, len(expected))
 	for _, asset := range assets {
 		if asset.ID <= 0 {
@@ -177,13 +424,17 @@ func groupRemoteAssets(tag string, assets []Asset) (map[string][]Asset, error) {
 	return grouped, nil
 }
 
-func requireExactRemoteAssets(tag string, assets []Asset) (map[string]Asset, error) {
-	grouped, err := groupRemoteAssets(tag, assets)
+func requireExactRemoteAssets(tag string, contract AssetContract, assets []Asset) (map[string]Asset, error) {
+	if err := contract.validate(); err != nil {
+		return nil, err
+	}
+	grouped, err := groupRemoteAssets(tag, contract, assets)
 	if err != nil {
 		return nil, err
 	}
-	exact := make(map[string]Asset, len(assetNames(tag)))
-	for _, name := range assetNames(tag) {
+	names := assetNamesForContract(tag, contract)
+	exact := make(map[string]Asset, len(names))
+	for _, name := range names {
 		group := grouped[name]
 		switch len(group) {
 		case 0:
@@ -208,32 +459,35 @@ type verifiedRemoteAsset struct {
 
 type verifiedRemoteAssets map[string]verifiedRemoteAsset
 
-func verifyRemoteAssets(ctx context.Context, client *Client, release *Release, tag string, local map[string][]byte, out io.Writer) (verifiedRemoteAssets, error) {
+func verifyRemoteAssets(ctx context.Context, client *Client, release *Release, tag string, contract AssetContract, local map[string][]byte, out io.Writer) (verifiedRemoteAssets, error) {
 	if release == nil || release.ID <= 0 {
 		return nil, errors.New("remote release identity is missing")
 	}
-	exact, err := requireExactRemoteAssets(tag, release.Assets)
+	if err := contract.validate(); err != nil {
+		return nil, err
+	}
+	exact, err := requireExactRemoteAssets(tag, contract, release.Assets)
 	if err != nil {
 		return nil, err
 	}
-	files, verified, err := downloadRemoteAssetFiles(ctx, client, tag, exact)
+	files, verified, err := downloadRemoteAssetFiles(ctx, client, tag, contract, exact)
 	if err != nil {
 		return nil, err
 	}
-	if err := verifyAssetSet(ctx, tag, files); err != nil {
+	if err := verifyAssetSetForContract(ctx, tag, contract, files); err != nil {
 		return nil, err
 	}
-	if err := compareRemoteAssetsToLocal(tag, files, verified, local); err != nil {
+	if err := compareRemoteAssetsToLocal(tag, contract, files, verified, local); err != nil {
 		return nil, err
 	}
-	logVerifiedRemoteAssets(out, tag, files)
+	logVerifiedRemoteAssets(out, tag, contract, files)
 	return verified, nil
 }
 
-func downloadRemoteAssetFiles(ctx context.Context, client *Client, tag string, exact map[string]Asset) (map[string][]byte, verifiedRemoteAssets, error) {
+func downloadRemoteAssetFiles(ctx context.Context, client *Client, tag string, contract AssetContract, exact map[string]Asset) (map[string][]byte, verifiedRemoteAssets, error) {
 	files := make(map[string][]byte, len(exact))
 	verified := make(verifiedRemoteAssets, len(exact))
-	for _, name := range assetNames(tag) {
+	for _, name := range assetNamesForContract(tag, contract) {
 		asset := exact[name]
 		if err := validateRemoteAssetMetadata(name, asset); err != nil {
 			return nil, nil, err
@@ -289,11 +543,11 @@ func downloadAndVerifyRemoteAsset(ctx context.Context, client *Client, name stri
 	return data, nil
 }
 
-func compareRemoteAssetsToLocal(tag string, files map[string][]byte, verified verifiedRemoteAssets, local map[string][]byte) error {
+func compareRemoteAssetsToLocal(tag string, contract AssetContract, files map[string][]byte, verified verifiedRemoteAssets, local map[string][]byte) error {
 	if local == nil {
 		return nil
 	}
-	for _, name := range assetNames(tag) {
+	for _, name := range assetNamesForContract(tag, contract) {
 		if !bytes.Equal(files[name], local[name]) {
 			return fmt.Errorf("remote asset %s (ID %d) does not match the verified staged asset", name, verified[name].ID)
 		}
@@ -301,11 +555,11 @@ func compareRemoteAssetsToLocal(tag string, files map[string][]byte, verified ve
 	return nil
 }
 
-func logVerifiedRemoteAssets(out io.Writer, tag string, files map[string][]byte) {
+func logVerifiedRemoteAssets(out io.Writer, tag string, contract AssetContract, files map[string][]byte) {
 	if out == nil {
 		return
 	}
-	for _, name := range assetNames(tag) {
+	for _, name := range assetNamesForContract(tag, contract) {
 		fmt.Fprintf(out, "Verified remote asset %s (sha256 %s)\n", name, sha256Hex(files[name]))
 	}
 }

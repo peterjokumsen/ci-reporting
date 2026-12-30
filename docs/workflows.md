@@ -143,7 +143,7 @@ workflow. Progressive modes consume artifacts that CI already produces.
   PR/fork runs never execute candidate binaries. Release mode uses only
   non-draft exact-tag release metadata tied to the exact resolved workflow-ref
   commit, immutable release/asset IDs, bounded streaming downloads and strict
-  four-asset checksum/archive verification; moved tags or mismatched
+  full release asset-set checksum/archive verification; moved tags or mismatched
   workflow/tooling versions fail closed. Consumer workflows fetch the shared
   `archive-verification.sh` helper from the exact resolved workflow commit and
   revalidate that the ref did not move, without checking out consumer code.
@@ -237,7 +237,7 @@ jobs:
    (empty `existing_site_run_id`) or another run (requires `actions: read` and a
    token able to read that artifact).
 4. It requires the exact published release metadata to match the resolved
-   workflow-ref commit, non-draft/prerelease flags and exactly four immutable
+   workflow-ref commit, non-draft/prerelease flags and the exact immutable
    named assets with positive asset IDs; it downloads bounded assets by asset
    ID, verifies strict checksum format, extracts through the shared hardened
    archive helper and runs the isolated credential-free CLI version check

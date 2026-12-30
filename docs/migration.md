@@ -172,3 +172,19 @@ For recovery/rollback steps and bounded cost measurements, see
   inputs and artifact handoffs without new mandatory configuration.
 - See [contracts.md](contracts.md) for the schema inventory, compatibility
   rules, support policy, compatibility matrix and breaking-change release gate.
+
+
+## Local Sonar CLI pre-v1 contract
+
+The reusable local Sonar CLI (`sonar-local`) keeps one canonical pre-v1 result
+schema under `contracts/sonar-local/v1/` (`schemaVersion: 1`) extended in place
+for Python/Go/JavaScript/TypeScript coverage, capability evidence and task
+revision provenance. The earlier proposed v2/dual-version path was removed.
+Because this is pre-1.0 tooling, the canonical contract intentionally changes
+from earlier pre-release local result documents and from the previous Go/Angular
+`config/sonar-scanner.json` layout. Pin consumers to a new exact verified
+release, verify `contracts/sonar-local/v1/SHA256SUMS` and the release archive
+checksums, and do not rewrite historical published tags or assets. Consumer
+repositories own only `sonar-local.json` coverage commands and
+`sonar-project.properties`; the CLI owns scanner download/pin/checksum, API
+checks, isolation, gate verification and findings retrieval.

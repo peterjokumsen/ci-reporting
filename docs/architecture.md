@@ -54,10 +54,10 @@ for versioned schemas, compatibility and migration.
   `assemble`, `baseline`, `compare`, `version`).
 - `cmd/ci-dogfood` and `internal/dogfood` — repository-specific dogfooding
   configuration and dashboard/visual projection.
-- `cmd/sonar-local` and `internal/sonarlocal` — isolated local SonarCloud
-  preflight/analysis runner, shared coverage/scanner configuration and versioned
-  v1 result contract (developer tooling; see
-  [`docs/sonar-local.md`](sonar-local.md)).
+- `cmd/sonar-local` and `internal/sonarlocal` — reusable standalone local
+  SonarCloud preflight/analysis CLI, generalized coverage configuration,
+  embedded pinned scanner metadata and canonical v1 result contract
+  (developer tooling; see [`docs/sonar-local.md`](sonar-local.md)).
 - `internal/reporting` — generic config-driven collection, adapters and
   dashboard generation.
 - `internal/screenshotreport` — manifest/report build, site assembly, per-project

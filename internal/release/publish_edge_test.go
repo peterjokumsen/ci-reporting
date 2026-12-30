@@ -103,7 +103,7 @@ func TestPublishCreatePrereleaseErrorBranches(t *testing.T) {
 		if err := Publish(context.Background(), client, optsFor(dir)); err != nil {
 			t.Fatalf("Publish failed: %v", err)
 		}
-		if snapshot := m.releaseSnapshot(777); snapshot == nil || snapshot.Draft || len(snapshot.Assets) != 4 {
+		if snapshot := m.releaseSnapshot(777); snapshot == nil || snapshot.Draft || len(snapshot.Assets) != len(assetNames(tag)) {
 			t.Fatalf("unexpected raced published release: %+v", snapshot)
 		}
 		if m.mutationCounts()["PATCH"] != 0 {

@@ -114,7 +114,7 @@ func TestVerifyRemoteAssetsRejectsTruncatedDownload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = verifyRemoteAssets(context.Background(), client, release, "v1.2.3", nil, nil)
+	_, err = verifyRemoteAssets(context.Background(), client, release, "v1.2.3", AssetContractStandalone, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "is incomplete") {
 		t.Fatalf("verifyRemoteAssets error = %v, want incomplete asset rejection", err)
 	}
@@ -368,7 +368,7 @@ func TestReleaseVerificationDefensiveBranches(t *testing.T) {
 			m.addAsset(testReleaseID, name, assets[name], "uploaded")
 		}
 		client := newTestClient(t, m, nil)
-		if _, err := verifyRemoteAssets(context.Background(), client, nil, tag, nil, nil); err == nil || !strings.Contains(err.Error(), "identity") {
+		if _, err := verifyRemoteAssets(context.Background(), client, nil, tag, AssetContractStandalone, nil, nil); err == nil || !strings.Contains(err.Error(), "identity") {
 			t.Fatalf("nil release error = %v", err)
 		}
 		release, err := client.GetReleaseByID(context.Background(), testReleaseID)
@@ -376,29 +376,29 @@ func TestReleaseVerificationDefensiveBranches(t *testing.T) {
 			t.Fatal(err)
 		}
 		release.Assets[0].State = "starter"
-		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, nil, nil); err == nil || !strings.Contains(err.Error(), "expected uploaded") {
+		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, AssetContractStandalone, nil, nil); err == nil || !strings.Contains(err.Error(), "expected uploaded") {
 			t.Fatalf("asset state error = %v", err)
 		}
 		release.Assets[0].State = ""
-		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, nil, nil); err == nil || !strings.Contains(err.Error(), "expected uploaded") {
+		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, AssetContractStandalone, nil, nil); err == nil || !strings.Contains(err.Error(), "expected uploaded") {
 			t.Fatalf("missing asset state error = %v", err)
 		}
 		release.Assets[0].State = "uploaded"
 		release.Assets[0].Size = 0
-		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, nil, nil); err == nil || !strings.Contains(err.Error(), "invalid size") {
+		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, AssetContractStandalone, nil, nil); err == nil || !strings.Contains(err.Error(), "invalid size") {
 			t.Fatalf("zero asset size error = %v", err)
 		}
 		release.Assets[0].Size = 999999
-		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, nil, nil); err == nil || !strings.Contains(err.Error(), "is incomplete") {
+		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, AssetContractStandalone, nil, nil); err == nil || !strings.Contains(err.Error(), "is incomplete") {
 			t.Fatalf("asset size error = %v", err)
 		}
 		release.Assets[0].Size = int64(len(assets[assetNames(tag)[0]]))
 		release.Assets[0].Digest = "md5:bad"
-		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, nil, nil); err == nil || !strings.Contains(err.Error(), "invalid digest") {
+		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, AssetContractStandalone, nil, nil); err == nil || !strings.Contains(err.Error(), "invalid digest") {
 			t.Fatalf("invalid digest error = %v", err)
 		}
 		release.Assets[0].Digest = "sha256:" + strings.Repeat("0", 64)
-		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, nil, nil); err == nil || !strings.Contains(err.Error(), "digest does not match") {
+		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, AssetContractStandalone, nil, nil); err == nil || !strings.Contains(err.Error(), "digest does not match") {
 			t.Fatalf("digest mismatch error = %v", err)
 		}
 		release.Assets[0].Digest = ""
@@ -407,10 +407,10 @@ func TestReleaseVerificationDefensiveBranches(t *testing.T) {
 		release.Assets[0].Size = int64(len(assets[assetNames(tag)[0]]))
 		local := validReleaseAssets(t, tag)
 		local[assetNames(tag)[0]] = []byte("different")
-		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, local, nil); err == nil || !strings.Contains(err.Error(), "does not match the verified staged asset") {
+		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, AssetContractStandalone, local, nil); err == nil || !strings.Contains(err.Error(), "does not match the verified staged asset") {
 			t.Fatalf("local mismatch error = %v", err)
 		}
-		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, assets, io.Discard); err != nil {
+		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, AssetContractStandalone, assets, io.Discard); err != nil {
 			t.Fatalf("valid remote verification failed: %v", err)
 		}
 	})

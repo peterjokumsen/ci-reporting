@@ -136,6 +136,7 @@ jobs:
         env:
           RELEASE_TAG: ${{ steps.target.outputs.tag }}
           TARGET_SHA: ${{ steps.target.outputs.sha }}
+          ASSET_CONTRACT: ${{ steps.target.outputs.asset_contract }}
         run: |
           set -euo pipefail
           workspace="${GITHUB_WORKSPACE:?}"
@@ -162,13 +163,26 @@ jobs:
           fi
           "$workspace/orchestration/scripts/package-viewer.sh" \
             "$RELEASE_TAG" "$workspace/source/web/dist/browser" "$release_dir"
+          case "$ASSET_CONTRACT" in
+            standalone)
+              "$workspace/orchestration/scripts/package-sonar-local.sh" \
+                "$RELEASE_TAG" "$workspace/source" "$release_dir"
+              ;;
+            legacy)
+              echo "Legacy release source commit; skipping standalone sonar-local packaging."
+              ;;
+            *)
+              echo "Unsupported release asset contract: ${ASSET_CONTRACT:-empty}" >&2
+              exit 1
+              ;;
+          esac
           cli_asset="ci-report-cli-${RELEASE_TAG}-linux-amd64.tar.gz"
           tar -C "$cli_stage" -czf "$release_dir/${cli_asset}" ci-report
           (
             cd "$release_dir"
             sha256sum "$cli_asset" > "${cli_asset}.sha256"
           )
-          "$workspace/orchestration/scripts/verify-release-assets.sh" "$RELEASE_TAG" "$release_dir"
+          "$workspace/orchestration/scripts/verify-release-assets.sh" "$RELEASE_TAG" "$release_dir" "$ASSET_CONTRACT"
           (
             cd "$workspace/orchestration"
             go run ./cmd/ci-release verify --tag "$RELEASE_TAG" --assets-dir "$release_dir"
