@@ -261,6 +261,90 @@
       "file": "fixtures/assembly-meta-missing-summary.json",
       "valid": false,
       "notes": "Assembly metadata requires summary."
+    },
+    {
+      "id": "report-config-artifact-mappings",
+      "schema": "report-config",
+      "file": "fixtures/report-config-artifact-mappings.json",
+      "valid": true,
+      "notes": "File mappings default target to file; directory mappings use path only."
+    },
+    {
+      "id": "report-config-zero-defaults",
+      "schema": "report-config",
+      "file": "fixtures/report-config-zero-defaults.json",
+      "valid": true,
+      "notes": "Zero/empty runtime defaults accepted for schemaVersion, maxArtifactBytes, gate/visual/sonar/producer fields and maxRuns."
+    },
+    {
+      "id": "report-config-artifact-path-and-file",
+      "schema": "report-config",
+      "file": "fixtures/report-config-artifact-path-and-file.json",
+      "valid": false,
+      "notes": "Artifact path and file are mutually exclusive."
+    },
+    {
+      "id": "report-config-artifact-missing-location",
+      "schema": "report-config",
+      "file": "fixtures/report-config-artifact-missing-location.json",
+      "valid": false,
+      "notes": "Artifact mapping requires either path or file."
+    },
+    {
+      "id": "report-config-artifact-target-without-file",
+      "schema": "report-config",
+      "file": "fixtures/report-config-artifact-target-without-file.json",
+      "valid": false,
+      "notes": "Artifact target is only valid for file mappings."
+    },
+    {
+      "id": "report-config-artifact-unsafe-path",
+      "schema": "report-config",
+      "file": "fixtures/report-config-artifact-unsafe-path.json",
+      "valid": false,
+      "notes": "Artifact paths must stay inside the evidence/output tree."
+    },
+    {
+      "id": "report-config-gate-job-without-required-jobs",
+      "schema": "report-config",
+      "file": "fixtures/report-config-gate-job-without-required-jobs.json",
+      "valid": false,
+      "notes": "gate.job requires at least one requiredJobs entry."
+    },
+    {
+      "id": "report-config-visual-empty-workflows",
+      "schema": "report-config",
+      "file": "fixtures/report-config-visual-empty-workflows.json",
+      "valid": false,
+      "notes": "visual.workflows must contain at least one workflow."
+    },
+    {
+      "id": "report-config-max-artifact-bytes-negative",
+      "schema": "report-config",
+      "file": "fixtures/report-config-max-artifact-bytes-negative.json",
+      "valid": false,
+      "notes": "Negative maxArtifactBytes rejected; zero is a default."
+    },
+    {
+      "id": "report-config-max-runs-out-of-range",
+      "schema": "report-config",
+      "file": "fixtures/report-config-max-runs-out-of-range.json",
+      "valid": false,
+      "notes": "visual.maxRuns must be 0 (default) or 1-100."
+    },
+    {
+      "id": "report-config-schema-version-unsupported",
+      "schema": "report-config",
+      "file": "fixtures/report-config-schema-version-unsupported.json",
+      "valid": false,
+      "notes": "Only schemaVersion 0 (default) and 1 are accepted."
+    },
+    {
+      "id": "report-config-sonar-invalid-project-key",
+      "schema": "report-config",
+      "file": "fixtures/report-config-sonar-invalid-project-key.json",
+      "valid": false,
+      "notes": "Sonar projectKey pattern matches runtime validation."
     }
   ]
 }

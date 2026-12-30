@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 0,
+  "maxArtifactBytes": 0,
+  "trustedBranch": "",
+  "gate": {
+    "job": "",
+    "producer": ""
+  },
+  "tests": [
+    {
+      "id": "unit",
+      "label": "Unit tests",
+      "platform": "node",
+      "job": "test",
+      "adapter": "vitest-json",
+      "path": "unit.json"
+    }
+  ],
+  "coverage": [
+    {
+      "id": "web",
+      "label": "Web coverage",
+      "job": "test",
+      "adapter": "lcov",
+      "path": "lcov.info"
+    }
+  ],
+  "sonar": {
+    "provider": "sonarcloud",
+    "job": "",
+    "projectKey": "acme_widgets"
+  },
+  "visual": {
+    "job": "",
+    "artifactName": "screenshots",
+    "workflows": [
+      "ci.yml"
+    ],
+    "branch": "",
+    "scope": "",
+    "maxRuns": 0
+  },
+  "producer": {
+    "id": "",
+    "label": ""
+  }
+}

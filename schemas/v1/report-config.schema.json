@@ -8,27 +8,91 @@
     "stability": "stable",
     "unknownFields": "rejected"
   },
+  "$defs": {
+    "nonEmptyString": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "identifier": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+    },
+    "artifactName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]+$"
+    },
+    "safeConfigPath": {
+      "type": "string",
+      "allOf": [
+        {
+          "pattern": "\\S"
+        },
+        {
+          "not": {
+            "pattern": "\\\\"
+          }
+        },
+        {
+          "not": {
+            "pattern": ":"
+          }
+        },
+        {
+          "not": {
+            "pattern": "^/"
+          }
+        },
+        {
+          "not": {
+            "pattern": "^\\.\\.?(?:/|$)"
+          }
+        }
+      ]
+    },
+    "whitespaceOnly": {
+      "type": "string",
+      "pattern": "^\\s*$"
+    },
+    "whitespaceOrSafePath": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/whitespaceOnly"
+        },
+        {
+          "$ref": "#/$defs/safeConfigPath"
+        }
+      ]
+    }
+  },
   "type": "object",
   "properties": {
     "schemaVersion": {
-      "const": 1,
+      "type": "integer",
+      "enum": [
+        0,
+        1
+      ],
+      "default": 1,
+      "description": "Zero or omitted defaults to 1; only schema version 1 is supported after normalization.",
       "x-stability": "stable"
     },
     "gate": {
       "type": "object",
       "properties": {
         "job": {
-          "type": "string"
+          "type": "string",
+          "description": "Required gate job name; empty/omitted uses the source workflow conclusion gate."
         },
         "producer": {
           "type": "string"
         },
         "requiredJobs": {
           "type": "array",
+          "uniqueItems": true,
           "items": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/$defs/nonEmptyString"
               },
               {
                 "type": "object",
@@ -37,15 +101,37 @@
                 ],
                 "properties": {
                   "id": {
-                    "type": "string"
+                    "$ref": "#/$defs/nonEmptyString"
                   },
                   "label": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Optional; empty defaults to id."
                   }
                 },
                 "additionalProperties": false
               }
             ]
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "job"
+        ],
+        "properties": {
+          "job": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "requiredJobs"
+        ],
+        "properties": {
+          "requiredJobs": {
+            "minItems": 1
           }
         }
       },
@@ -61,7 +147,7 @@
         ],
         "properties": {
           "name": {
-            "type": "string"
+            "$ref": "#/$defs/artifactName"
           },
           "path": {
             "type": "string"
@@ -73,6 +159,50 @@
             "type": "string"
           }
         },
+        "oneOf": [
+          {
+            "required": [
+              "name",
+              "path"
+            ],
+            "properties": {
+              "path": {
+                "$ref": "#/$defs/safeConfigPath"
+              },
+              "file": {
+                "$ref": "#/$defs/whitespaceOnly"
+              },
+              "target": {
+                "$ref": "#/$defs/whitespaceOnly"
+              }
+            }
+          },
+          {
+            "required": [
+              "name",
+              "file"
+            ],
+            "properties": {
+              "file": {
+                "$ref": "#/$defs/safeConfigPath"
+              },
+              "path": {
+                "$ref": "#/$defs/whitespaceOnly"
+              },
+              "target": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/whitespaceOnly"
+                  },
+                  {
+                    "$ref": "#/$defs/safeConfigPath"
+                  }
+                ],
+                "description": "Optional destination path; empty defaults to file."
+              }
+            }
+          }
+        ],
         "additionalProperties": false
       },
       "x-stability": "optional"
@@ -91,19 +221,20 @@
         ],
         "properties": {
           "id": {
-            "type": "string"
+            "$ref": "#/$defs/identifier"
           },
           "label": {
-            "type": "string"
+            "$ref": "#/$defs/nonEmptyString"
           },
           "platform": {
-            "type": "string"
+            "$ref": "#/$defs/nonEmptyString"
           },
           "producer": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional; empty defaults to job."
           },
           "job": {
-            "type": "string"
+            "$ref": "#/$defs/nonEmptyString"
           },
           "adapter": {
             "enum": [
@@ -113,10 +244,11 @@
             ]
           },
           "path": {
-            "type": "string"
+            "$ref": "#/$defs/safeConfigPath"
           },
           "diagnosticKey": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional; empty defaults to id."
           }
         },
         "additionalProperties": false
@@ -136,13 +268,13 @@
         ],
         "properties": {
           "id": {
-            "type": "string"
+            "$ref": "#/$defs/identifier"
           },
           "label": {
-            "type": "string"
+            "$ref": "#/$defs/nonEmptyString"
           },
           "job": {
-            "type": "string"
+            "$ref": "#/$defs/nonEmptyString"
           },
           "adapter": {
             "enum": [
@@ -151,16 +283,19 @@
             ]
           },
           "path": {
-            "type": "string"
+            "$ref": "#/$defs/safeConfigPath"
           },
           "source": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional; empty defaults to path."
           },
           "reportName": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional; empty defaults to label."
           },
           "diagnosticKey": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional; empty defaults to id."
           }
         },
         "additionalProperties": false
@@ -178,10 +313,12 @@
           "const": "sonarcloud"
         },
         "job": {
-          "type": "string"
+          "type": "string",
+          "description": "Optional; empty defaults to sonar."
         },
         "projectKey": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]+$"
         }
       },
       "additionalProperties": false,
@@ -195,36 +332,47 @@
       ],
       "properties": {
         "job": {
-          "type": "string"
+          "type": "string",
+          "description": "Optional; empty defaults to e2e."
         },
         "artifactName": {
-          "type": "string"
+          "$ref": "#/$defs/artifactName"
         },
         "screenshotsPath": {
-          "type": "string"
+          "$ref": "#/$defs/whitespaceOrSafePath",
+          "description": "Optional; empty defaults to artifactName."
         },
         "expectedCoveragePath": {
-          "type": "string"
+          "$ref": "#/$defs/whitespaceOrSafePath",
+          "description": "Optional expected-coverage JSON path inside the screenshot artifact."
         },
         "workflows": {
           "type": "array",
+          "minItems": 1,
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/nonEmptyString"
           }
         },
         "branch": {
-          "type": "string"
+          "type": "string",
+          "default": "main",
+          "description": "Optional; empty defaults to main."
         },
         "scope": {
           "enum": [
+            "",
             "full",
             "affected"
-          ]
+          ],
+          "default": "full",
+          "description": "Empty/omitted defaults to full."
         },
         "maxRuns": {
           "type": "integer",
-          "minimum": 1,
-          "maximum": 100
+          "minimum": 0,
+          "maximum": 100,
+          "default": 30,
+          "description": "Zero/omitted defaults to 30; must be 0 or between 1 and 100."
         }
       },
       "additionalProperties": false,
@@ -241,10 +389,11 @@
         ],
         "properties": {
           "label": {
-            "type": "string"
+            "$ref": "#/$defs/nonEmptyString"
           },
           "url": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^https?://[^\\s]+$"
           },
           "kind": {
             "enum": [
@@ -267,10 +416,12 @@
       "type": "object",
       "properties": {
         "id": {
-          "type": "string"
+          "type": "string",
+          "description": "Optional; empty defaults to ci-report."
         },
         "label": {
-          "type": "string"
+          "type": "string",
+          "description": "Optional; empty defaults to CI report producer."
         }
       },
       "additionalProperties": false,
@@ -298,11 +449,15 @@
     },
     "maxArtifactBytes": {
       "type": "integer",
-      "minimum": 1,
+      "minimum": 0,
+      "default": 268435456,
+      "description": "Zero or omitted defaults to 256 MiB; negative values are rejected.",
       "x-stability": "optional"
     },
     "trustedBranch": {
       "type": "string",
+      "default": "main",
+      "description": "Optional; empty defaults to main.",
       "x-stability": "optional"
     }
   },

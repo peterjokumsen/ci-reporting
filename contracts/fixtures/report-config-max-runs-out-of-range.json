@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "visual": {
+    "artifactName": "screenshots",
+    "workflows": [
+      "ci.yml"
+    ],
+    "maxRuns": 101
+  }
+}

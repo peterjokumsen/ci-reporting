@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "gate": {
+    "job": "gate"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "artifacts": [
+    {
+      "name": "unit-results",
+      "file": "vitest-results.json"
+    },
+    {
+      "name": "coverage",
+      "file": "lcov.info",
+      "target": ""
+    },
+    {
+      "name": "screenshots",
+      "path": "screenshots"
+    }
+  ]
+}
