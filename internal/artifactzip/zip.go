@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,9 @@ const (
 
 	// DefaultMaxBytes bounds extracted artifact contents.
 	DefaultMaxBytes int64 = 256 * 1024 * 1024
+	// maxArchiveOverhead bounds compressed archive bytes beyond the extracted
+	// content limit to prevent oversized downloads and zip-bomb inputs.
+	maxArchiveOverhead int64 = 64 * 1024 * 1024
 )
 
 // Download fetches an artifact zip by ID from the GitHub API and extracts it
@@ -38,29 +42,48 @@ func Download(
 	if err != nil {
 		return fmt.Errorf("%w: artifact %d: %w", artifact.ErrDownload, artifactID, err)
 	}
+	archiveLimit := archiveLimitFor(maxBytes)
+	if int64(len(raw)) > archiveLimit {
+		return fmt.Errorf("%w: artifact archive exceeds %d bytes", artifact.ErrIncompatible, archiveLimit)
+	}
 	reader, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
 		return fmt.Errorf("%w: open artifact archive: %w", artifact.ErrIncompatible, err)
 	}
 	var total int64
 	entries := 0
+	seen := make(map[string]struct{})
 	for _, file := range reader.File {
 		entries++
 		if entries > maxEntries {
 			return fmt.Errorf("%w: artifact exceeds %d entries", artifact.ErrIncompatible, maxEntries)
 		}
-		if err := extractZipEntry(file, destination, &total, maxBytes); err != nil {
+		if err := extractZipEntry(file, destination, seen, &total, maxBytes); err != nil {
 			return err
 		}
 	}
 	return validateExtractedArtifact(destination, maxBytes)
 }
 
-func extractZipEntry(file *zip.File, destination string, total *int64, maxBytes int64) error {
+func archiveLimitFor(maxBytes int64) int64 {
+	if maxBytes <= 0 {
+		maxBytes = DefaultMaxBytes
+	}
+	if maxBytes > math.MaxInt64-maxArchiveOverhead {
+		return math.MaxInt64
+	}
+	return maxBytes + maxArchiveOverhead
+}
+
+func extractZipEntry(file *zip.File, destination string, seen map[string]struct{}, total *int64, maxBytes int64) error {
 	cleanName, err := safeZipEntryName(file.Name)
 	if err != nil {
 		return err
 	}
+	if _, exists := seen[cleanName]; exists {
+		return fmt.Errorf("%w: artifact contains duplicate path %q", artifact.ErrIncompatible, file.Name)
+	}
+	seen[cleanName] = struct{}{}
 	if file.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("%w: artifact contains symbolic link %q", artifact.ErrIncompatible, file.Name)
 	}

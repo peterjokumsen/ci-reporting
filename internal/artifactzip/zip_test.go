@@ -189,3 +189,62 @@ func TestDownloadRejectsInvalidAndUntrustedArchives(t *testing.T) {
 		}
 	})
 }
+
+func TestDownloadRejectsDuplicateArchivePaths(t *testing.T) {
+	archive := buildTestZip(t, []zipTestEntry{
+		{name: "nested/file.txt", content: "first"},
+		{name: "nested/file.txt", content: "second"},
+	})
+	err := Download(context.Background(), func(context.Context, ...string) ([]byte, error) {
+		return archive, nil
+	}, "acme/widgets", 42, filepath.Join(t.TempDir(), "artifact"), 1024)
+	if !errors.Is(err, artifact.ErrIncompatible) || !strings.Contains(err.Error(), "duplicate path") {
+		t.Fatalf("expected duplicate path rejection, got %v", err)
+	}
+}
+
+func TestArchiveLimitIsBounded(t *testing.T) {
+	if got := archiveLimitFor(10); got != 10+maxArchiveOverhead {
+		t.Fatalf("archiveLimitFor(10) = %d", got)
+	}
+	if got := archiveLimitFor(0); got != DefaultMaxBytes+maxArchiveOverhead {
+		t.Fatalf("archiveLimitFor(0) = %d", got)
+	}
+	// Existing callers cannot be tricked into accepting an unbounded archive.
+	if got := archiveLimitFor(1 << 62); got < 1<<62 {
+		t.Fatalf("large limit unexpectedly shrank: %d", got)
+	}
+}
+
+func TestDownloadRejectsOversizedCompressedArchive(t *testing.T) {
+	archive := buildTestZip(t, []zipTestEntry{{name: "file.txt", content: "ok"}})
+	// Pad raw bytes beyond the configured extracted-size + overhead bound while
+	// keeping a valid zip prefix; the raw archive bound must reject it first.
+	oversized := append(archive, make([]byte, maxArchiveOverhead+1)...)
+	err := Download(context.Background(), func(context.Context, ...string) ([]byte, error) {
+		return oversized, nil
+	}, "acme/widgets", 42, filepath.Join(t.TempDir(), "artifact"), 10)
+	if !errors.Is(err, artifact.ErrIncompatible) || !strings.Contains(err.Error(), "artifact archive exceeds") {
+		t.Fatalf("expected compressed archive bound error, got %v", err)
+	}
+}
+
+func FuzzSafeZipEntryName(f *testing.F) {
+	for _, seed := range []string{"nested/file.txt", "../escape", "/absolute", `dir\file`, "a/./b", ""} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, name string) {
+		clean, err := safeZipEntryName(name)
+		if err != nil {
+			return
+		}
+		if clean == "" || strings.HasPrefix(clean, "/") || strings.Contains(clean, "\\") || strings.ContainsRune(clean, '\x00') {
+			t.Fatalf("accepted unsafe path %q -> %q", name, clean)
+		}
+		for _, segment := range strings.Split(clean, "/") {
+			if segment == "" || segment == "." || segment == ".." {
+				t.Fatalf("accepted unsafe segment in %q -> %q", name, clean)
+			}
+		}
+	})
+}

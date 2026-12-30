@@ -11,9 +11,21 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
+
+const maxAPIResponseBytes = int64(200 << 20)
+
+var credentialPattern = regexp.MustCompile(`(gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,})`)
+
+func redactCredentials(value, token string) string {
+	if token != "" {
+		value = strings.ReplaceAll(value, token, "[redacted]")
+	}
+	return credentialPattern.ReplaceAllString(value, "[redacted]")
+}
 
 type ErrorKind string
 
@@ -249,13 +261,13 @@ func (c *Client) doOnce(ctx context.Context, spec requestSpec) ([]byte, error) {
 		return nil, &APIError{Kind: kind, Method: spec.Method, Path: sanitizedPath(fullURL), Err: err}
 	}
 	defer resp.Body.Close()
-	data, readErr := io.ReadAll(io.LimitReader(resp.Body, 200<<20))
+	data, readErr := readLimited(resp.Body, maxAPIResponseBytes)
 	if readErr != nil {
 		return nil, &APIError{Kind: KindTransient, Method: spec.Method, Path: sanitizedPath(fullURL), StatusCode: resp.StatusCode, Err: readErr}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		kind := classifyStatus(resp)
-		message := extractMessage(data)
+		message := redactCredentials(extractMessage(data), c.Token)
 		return nil, &APIError{
 			Kind:       kind,
 			StatusCode: resp.StatusCode,
@@ -263,6 +275,20 @@ func (c *Client) doOnce(ctx context.Context, spec requestSpec) ([]byte, error) {
 			Path:       sanitizedPath(fullURL),
 			Message:    message,
 		}
+	}
+	return data, nil
+}
+
+func readLimited(reader io.Reader, limit int64) ([]byte, error) {
+	if limit <= 0 {
+		return io.ReadAll(reader)
+	}
+	data, err := io.ReadAll(io.LimitReader(reader, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("GitHub API response exceeds %d bytes", limit)
 	}
 	return data, nil
 }
@@ -276,6 +302,12 @@ func (c *Client) resolveURL(raw string) (string, error) {
 		if parsed.Scheme != "http" && parsed.Scheme != "https" {
 			return "", fmt.Errorf("unsupported URL scheme")
 		}
+		if parsed.User != nil {
+			return "", errors.New("URL credentials are not allowed")
+		}
+		if !c.allowedAbsoluteHost(parsed.Host) {
+			return "", fmt.Errorf("refusing to send credentials to untrusted host %q", parsed.Host)
+		}
 		return raw, nil
 	}
 	base := strings.TrimRight(c.BaseURL, "/")
@@ -286,6 +318,25 @@ func (c *Client) resolveURL(raw string) (string, error) {
 		raw = "/" + raw
 	}
 	return base + raw, nil
+}
+
+func (c *Client) allowedAbsoluteHost(host string) bool {
+	base, err := url.Parse(strings.TrimSpace(c.BaseURL))
+	if err != nil || base.Host == "" {
+		return false
+	}
+	host = strings.ToLower(host)
+	baseHost := strings.ToLower(base.Host)
+	if host == baseHost {
+		return true
+	}
+	if baseHost == "api.github.com" && host == "uploads.github.com" {
+		return true
+	}
+	if strings.HasPrefix(baseHost, "api.") {
+		return host == "uploads."+strings.TrimPrefix(baseHost, "api.")
+	}
+	return false
 }
 
 func sanitizedPath(raw string) string {

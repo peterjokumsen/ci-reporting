@@ -28,15 +28,19 @@ cli="ci-report-cli-${tag}-linux-amd64.tar.gz"
 required=("$viewer" "${viewer}.sha256" "$cli" "${cli}.sha256")
 
 release_json=""
+matches=0
 page=1
 while :; do
   if ! page_json="$(gh api "repos/${repo}/releases?per_page=100&page=${page}")"; then
     echo "Failed to list releases for ${repo}." >&2
     exit 1
   fi
-  release_json="$(jq -c --arg tag "$tag" '.[] | select(.tag_name == $tag)' <<<"$page_json" | head -n1 || true)"
-  if [[ -n "$release_json" ]]; then
-    break
+  page_matches="$(jq -c --arg tag "$tag" '.[] | select(.tag_name == $tag)' <<<"$page_json" || true)"
+  if [[ -n "$page_matches" ]]; then
+    matches=$((matches + $(printf '%s\n' "$page_matches" | grep -c . || true)))
+    if [[ -z "$release_json" ]]; then
+      release_json="$(printf '%s\n' "$page_matches" | head -n1)"
+    fi
   fi
   count="$(jq 'length' <<<"$page_json")"
   if (( count < 100 )); then
@@ -65,6 +69,11 @@ fi
 release_id="$(jq -r '.id // empty' <<<"$release_json")"
 release_url="$(jq -r '.html_url // empty' <<<"$release_json")"
 draft="$(jq -r '.draft // false' <<<"$release_json")"
+if (( matches > 1 )); then
+  write_outputs "false" "duplicate-release-tag" "$release_id" "$release_url"
+  echo "Released consumer lane BLOCKED: multiple releases match ${tag}; specify a verified immutable release."
+  exit 0
+fi
 if [[ "$draft" == "true" ]]; then
   write_outputs "false" "release-draft" "$release_id" "$release_url"
   echo "Released consumer lane BLOCKED: release ${tag} (ID ${release_id}) is still a draft."
@@ -72,16 +81,33 @@ if [[ "$draft" == "true" ]]; then
 fi
 
 missing=()
+duplicates=()
 for asset in "${required[@]}"; do
-  if ! jq -e --arg name "$asset" '(.assets // [])[]? | select(.name == $name)' <<<"$release_json" >/dev/null 2>&1; then
+  asset_count="$(jq --arg name "$asset" '[ (.assets // [])[]? | select(.name == $name) ] | length' <<<"$release_json")"
+  if (( asset_count == 0 )); then
     missing+=("$asset")
+  elif (( asset_count > 1 )); then
+    duplicates+=("$asset")
   fi
 done
+unexpected="$(jq -r --argjson required "$(printf '%s\n' "${required[@]}" | jq -R . | jq -s .)" '[ (.assets // [])[].name | select(. as $name | ($required | index($name)) | not) ] | unique | join(",")' <<<"$release_json")"
 if (( ${#missing[@]} > 0 )); then
   IFS=,
   reason="missing-release-assets:${missing[*]}"
   write_outputs "false" "$reason" "$release_id" "$release_url"
   echo "Released consumer lane BLOCKED: release ${tag} is missing required assets: ${missing[*]}"
+  exit 0
+fi
+if (( ${#duplicates[@]} > 0 )); then
+  IFS=,
+  reason="duplicate-release-assets:${duplicates[*]}"
+  write_outputs "false" "$reason" "$release_id" "$release_url"
+  echo "Released consumer lane BLOCKED: release ${tag} has duplicate required assets: ${duplicates[*]}"
+  exit 0
+fi
+if [[ -n "$unexpected" ]]; then
+  write_outputs "false" "unexpected-release-assets:${unexpected}" "$release_id" "$release_url"
+  echo "Released consumer lane BLOCKED: release ${tag} has unexpected assets: ${unexpected}"
   exit 0
 fi
 
