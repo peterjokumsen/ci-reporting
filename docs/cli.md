@@ -4,7 +4,7 @@
 Install the exact matching tag with Go (or download the release CLI archive):
 
 ```sh
-go install "github.com/peterjokumsen/ci-reporting/cmd/ci-report@v0.3.0"
+go install "github.com/peterjokumsen/ci-reporting/cmd/ci-report@v0.5.0"
 ci-report version
 ```
 
@@ -12,9 +12,9 @@ Use an explicit published release tag and keep CLI and viewer on the same tag;
 see [release.md](release.md). The generic `reusable-report.yml` workflow
 installs and verifies the CLI automatically, so consumers using it need not run
 these commands. Viewer UX behavior and report schemas are documented in
-[web/README.md](../web/README.md); viewer/index UX enhancements merged on `main`
-target the upcoming `v0.4.0` release, and published `v0.3.0` assets predate
-them.
+[web/README.md](../web/README.md); published `v0.5.0` assets include the viewer
+UX enhancements, and `v0.3.0` predates them. Public schemas and compatibility
+rules are in [contracts.md](contracts.md).
 
 ## Commands
 

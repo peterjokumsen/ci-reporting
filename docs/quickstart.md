@@ -29,17 +29,17 @@ jobs:
       contents: read
       actions: read
       checks: read
-    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.3.0
+    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.5.0
 ```
 
 Pin an exact published release tag, never a branch or `latest`.
 `reusable-report.yml` derives the matching CLI/viewer version from its pinned
 workflow reference, verifies release assets, checksums, CLI version and viewer
-metadata, and rejects floating or mismatched references. `v0.3.0` is published
+metadata, and rejects floating or mismatched references. `v0.5.0` is published
 with all four matching assets and contains `reusable-report.yml`; see
-[release verification](release.md#verification-and-extraction). The merged
-viewer UX changes target the upcoming `v0.4.0` release; published `v0.3.0`
-assets predate them.
+[release verification](release.md#verification-and-extraction) and the
+[public contract guide](contracts.md). Published `v0.5.0` viewer assets include
+the UX changes; `v0.3.0` predates them.
 
 The callback job automatically:
 
@@ -48,15 +48,15 @@ The callback job automatically:
 - collects attempt-scoped run, job, check and artifact metadata;
 - generates `dashboard.json`, builds the viewer report and assembles the site
   snapshot;
-- renders the Angular viewer (the upcoming `v0.4.0` viewer adds repository
-  identity, URL-backed section navigation, overview summary/coverage meters,
+- renders the Angular viewer (published `v0.5.0` includes repository identity,
+  URL-backed section navigation, overview summary/coverage meters,
   capability-aware sections, readable metadata disclosures and responsive
-  gallery/comparison layouts; published `v0.3.0` predates them);
+  gallery/comparison layouts; `v0.3.0` predates them);
 - uploads bounded-retention report and site artifacts, returning their names,
   IDs and URLs plus dashboard/gate/visual/baseline states as outputs and in the
   run summary.
 
-Before/after UX/UI captures for the upcoming `v0.4.0` viewer are in
+Before/after UX/UI captures for the viewer are in
 [UX evidence](ux-evidence/README.md); viewer behavior lives in
 [web/README.md](../web/README.md).
 

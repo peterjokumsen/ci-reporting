@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://peterjokumsen.github.io/ci-reporting/schemas/v1/assembly-meta.schema.json",
+  "title": "ci-reporting assembled report metadata",
+  "x-contract": {
+    "name": "meta.json",
+    "schemaVersion": 1,
+    "stability": "stable"
+  },
+  "type": "object",
+  "required": ["kind", "updatedAt", "summary"],
+  "properties": {
+    "kind": { "enum": ["pr", "nightly"] },
+    "prNumber": { "type": "integer", "minimum": 1 },
+    "repository": { "type": "string" },
+    "updatedAt": { "type": "string", "format": "date-time" },
+    "generatedAt": { "type": "string", "format": "date-time" },
+    "title": { "type": "string" },
+    "candidateSha": { "type": "string" },
+    "candidateRef": { "type": "string" },
+    "conclusion": { "type": "string" },
+    "status": { "type": "string" },
+    "runAttempt": { "type": "integer", "minimum": 1 },
+    "runId": { "type": "integer", "minimum": 0 },
+    "runUrl": { "type": "string" },
+    "hasScreenshots": { "type": "boolean" },
+    "retentionStatus": { "enum": ["applied", "none", "unavailable"] },
+    "retainedProjects": { "type": "array", "items": { "type": "string" } },
+    "summary": { "$ref": "manifest.schema.json#/$defs/summary" }
+  },
+  "additionalProperties": true
+}

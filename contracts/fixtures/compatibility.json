@@ -1,0 +1,112 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "id": "dashboard-valid",
+      "schema": "dashboard",
+      "file": "fixtures/dashboard-valid.json",
+      "valid": true,
+      "notes": "Published v0.x dashboard fixture from consumer example."
+    },
+    {
+      "id": "dashboard-missing-optional",
+      "schema": "dashboard",
+      "file": "fixtures/dashboard-missing-optional.json",
+      "valid": true,
+      "notes": "Optional visual projects/retention omitted."
+    },
+    {
+      "id": "dashboard-future-schema",
+      "schema": "dashboard",
+      "file": "fixtures/dashboard-future-schema.json",
+      "valid": false,
+      "notes": "Unsupported future schemaVersion must fail closed."
+    },
+    {
+      "id": "report-config-valid",
+      "schema": "report-config",
+      "file": "fixtures/report-config-valid.json",
+      "valid": true,
+      "notes": "Progressive consumer config with all sections."
+    },
+    {
+      "id": "report-config-invalid",
+      "schema": "report-config",
+      "file": "fixtures/report-config-invalid.json",
+      "valid": false,
+      "notes": "Unknown config field rejected."
+    },
+    {
+      "id": "manifest-v0.5-legacy",
+      "schema": "manifest",
+      "file": "fixtures/manifest-v0.5-legacy.json",
+      "valid": true,
+      "notes": "Representative published v0.5 manifest without optional per-project/not-compared fields."
+    },
+    {
+      "id": "manifest-missing-optional",
+      "schema": "manifest",
+      "file": "fixtures/manifest-missing-optional.json",
+      "valid": true,
+      "notes": "Minimal legacy manifest with only required fields."
+    },
+    {
+      "id": "manifest-v1-not-compared",
+      "schema": "manifest",
+      "file": "fixtures/manifest-v1-not-compared.json",
+      "valid": true,
+      "notes": "Additive not-compared state and per-project provenance."
+    },
+    {
+      "id": "manifest-future-schema",
+      "schema": "manifest",
+      "file": "fixtures/manifest-future-schema.json",
+      "valid": false,
+      "notes": "Unsupported future schemaVersion must fail closed."
+    },
+    {
+      "id": "manifest-malformed",
+      "schema": "manifest",
+      "file": "fixtures/manifest-malformed.json",
+      "valid": false,
+      "notes": "Malformed entry identity must fail validation."
+    },
+    {
+      "id": "baseline-selection-valid",
+      "schema": "baseline-selection",
+      "file": "fixtures/baseline-selection-valid.json",
+      "valid": true
+    },
+    {
+      "id": "expected-coverage-valid",
+      "schema": "expected-coverage",
+      "file": "fixtures/expected-coverage-valid.json",
+      "valid": true
+    },
+    {
+      "id": "visual-evidence-valid",
+      "schema": "visual-evidence",
+      "file": "fixtures/visual-evidence-valid.json",
+      "valid": true
+    },
+    {
+      "id": "assembly-meta-valid",
+      "schema": "assembly-meta",
+      "file": "fixtures/assembly-meta-valid.json",
+      "valid": true
+    },
+    {
+      "id": "version-valid",
+      "schema": "version",
+      "file": "fixtures/version-valid.json",
+      "valid": true
+    },
+    {
+      "id": "version-future-schema",
+      "schema": "version",
+      "file": "fixtures/version-future-schema.json",
+      "valid": false,
+      "notes": "Viewer compatibility metadata must match manifest schema 1."
+    }
+  ]
+}

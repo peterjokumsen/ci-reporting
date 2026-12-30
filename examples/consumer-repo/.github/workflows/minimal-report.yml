@@ -11,4 +11,4 @@ jobs:
       contents: read
       actions: read
       checks: read
-    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.3.0
+    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.5.0

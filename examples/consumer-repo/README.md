@@ -11,7 +11,7 @@ files in sync with those references.
 File: `.github/workflows/minimal-report.yml`.
 
 The recommended path calls
-`reusable-report.yml@v0.3.0` from a `workflow_run` trigger with read-only
+`reusable-report.yml@v0.5.0` from a `workflow_run` trigger with read-only
 `contents`, `actions` and `checks` permissions. It matches the snippet in
 [docs/quickstart.md](../../docs/quickstart.md#1-minimal-reusable-workflow) and
 requires only a normal CI workflow named `ci`: no checkout, scripts, artifact
@@ -42,15 +42,16 @@ This path preserves custom report builders:
    viewer archives with `sha256sum -c`.
 2. Generate screenshots, `expected-coverage.json`, optional metadata and
    `dashboard.json`, then run `ci-report build` and upload the report artifact.
-3. Call `.github/workflows/reusable-publish.yml@v0.1.0` with
-   `ci_report_version`, report artifact, retention and optional existing-site
-   inputs.
+3. Call `.github/workflows/reusable-publish.yml@v0.5.0` with
+   `ci_report_version: v0.5.0`, report artifact, retention and optional
+   existing-site inputs.
 4. Download the site artifact and deploy in a separate consumer-owned job with
    `pages: write`, `id-token: write` and the `github-pages` environment.
 
 CLI flags and report schemas are in [docs/cli.md](../../docs/cli.md) and
 [web/README.md](../../web/README.md); migration choices are in
-[docs/migration.md](../../docs/migration.md). The upcoming `v0.4.0` viewer
+[docs/migration.md](../../docs/migration.md) and
+[docs/contracts.md](../../docs/contracts.md). The published `v0.5.0` viewer
 provides repository identity, URL-backed section navigation, overview
 summary/coverage meters, capability-aware sections, readable metadata
 disclosures, responsive gallery/comparison layouts and shared themes without

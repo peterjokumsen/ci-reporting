@@ -50,8 +50,8 @@ comparison viewer behaviours, loading/error states, section deep links/history,
 capability-aware sections, metadata readability and shared theme persistence.
 Captures use fixed locale/timezone, scale factor 1, reduced motion and disabled
 animations/transitions against `.github/ci-report/expected-coverage.json`. The
-UX behaviors covered here are merged on `main` for the upcoming `v0.4.0`
-release; the published `v0.3.0` viewer predates them. See
+UX behaviors covered here are included in published `v0.5.0` viewer assets;
+the published `v0.3.0` viewer predates them. See
 [`e2e/README.md`](../e2e/README.md), [`web/README.md`](../web/README.md) and
 [UX/UI evidence](ux-evidence/README.md).
 
@@ -198,11 +198,13 @@ lanes and cost.
 
 ### Post-release live validation requirement
 
-`v0.3.0` is published with matching CLI/viewer assets and includes
-`reusable-report.yml`; a pinned-release consumer run using
-`reusable-report.yml@v0.3.0` verified the released assets and completed report
-generation. `v0.1.0`/`v0.2.0` predate the workflow. `v0.4.0` is upcoming and
-not yet published. The checked-in minimal/rich lanes remain pre-release
+Verified published releases through `v0.5.0` have matching CLI/viewer assets.
+`v0.3.0` introduced `reusable-report.yml` and a pinned-release consumer run
+verified that path; `v0.4.0`, `v0.4.1` and `v0.5.0` were subsequently published.
+`v0.1.0`/`v0.2.0` predate the reusable report workflow. The released dogfood lane
+remains intentionally pinned to `v0.1.0` to exercise the legacy
+reusable-publish path; upgrade the pin only through an authorized, verified
+release-validation change. The checked-in minimal/rich lanes remain pre-release
 candidate lanes until switched to an exact published tag; that switch and
 verification is the post-release live validation requirement for future
 releases. When validating a pinned upgrade, use the
@@ -268,7 +270,7 @@ snapshot index with repository identity and report cards) and
 The job appends actual URLs to the trusted Pages CI summary after successful
 deployment. Viewer sections use URL-backed navigation, summary/coverage meters,
 capability-aware sections, readable metadata disclosures and responsive
-gallery/comparison layouts (merged on `main` for upcoming `v0.4.0`); see
+gallery/comparison layouts (included in published `v0.5.0`); see
 [web/README.md](../web/README.md).
 
 ### Publication rules and provenance

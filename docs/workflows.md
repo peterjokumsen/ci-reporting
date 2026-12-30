@@ -18,8 +18,9 @@ configuration, permissions and security boundaries. For adoption steps, see
 | Hosting/deployment | None; never requests Pages/OIDC or write permissions | Owns GitHub Pages/static hosting, credentials, permissions and environments in a separate job |
 | Release assets | Publishes versioned CLI/viewer archives and checksums | Pins one exact matching release tag; reusable workflows verify assets |
 
-The viewer and landing-page UX features listed above are merged on `main` for
-the upcoming `v0.4.0` release; published `v0.3.0` assets predate them.
+The viewer and landing-page UX features listed above are included in published
+`v0.5.0` assets; published `v0.3.0` assets predate them. See
+[contracts.md](contracts.md) for schemas, compatibility rules and migration.
 
 `publish_pages` is never a workflow input. Consumers deploy only from their own
 job with the permissions/hosting they choose; see
@@ -40,10 +41,10 @@ jobs:
       contents: read
       actions: read
       checks: read
-    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.3.0
+    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.5.0
 ```
 
-`v0.3.0` is published with all four matching CLI/viewer assets and contains this
+`v0.5.0` is published with all four matching CLI/viewer assets and contains this
 workflow. Use an exact semantic release tag. The workflow derives the release
 tag from GitHub's `job.workflow_ref` (`...reusable-report.yml@refs/tags/vX.Y.Z`),
 rejects floating branch refs, and rejects an `ci_report_version` input that does
@@ -174,7 +175,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-publish.yml@v0.3.0
+    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-publish.yml@v0.5.0
     with:
       report_artifact_name: ci-report
       report_dir: dist/ci-report/report
@@ -186,7 +187,7 @@ jobs:
       pr_number: '42'
       max_prs: '5'
       run_url: https://github.com/example-org/example-app/actions/runs/1001
-      ci_report_version: v0.3.0
+      ci_report_version: v0.5.0
 ```
 
 ### Inputs
@@ -205,7 +206,7 @@ jobs:
 | `max_prs` | no | `5` | Number of recent PR reports retained. |
 | `run_url` | no | `''` | Optional workflow run URL recorded in metadata. |
 | `updated_at` | no | `''` | Optional RFC3339 timestamp; CLI defaults to current UTC. |
-| `ci_report_version` | no | `v0.1.0` | Exact release tag for the checksum-verified CLI release asset; CLI version is verified against this tag. |
+| `ci_report_version` | no | `v0.5.0` | Exact release tag for the checksum-verified CLI release asset; CLI version is verified against this tag. |
 | `retain_visual_evidence` | no | `'false'` | Opt-in per-project visual evidence retention for nightly report assembly. |
 | `retire_visual_projects` | no | `''` | Comma-separated project/app identities to retire explicitly from retained nightly visual evidence. |
 | `max_retained_projects` | no | `'50'` | Maximum retained/displayed visual projects (1–1000). |
@@ -256,7 +257,7 @@ Assembles a site snapshot in a caller job that already has a version-pinned
 | `max-prs` | no | `5` | PR retention count. |
 | `run-url` | no | `''` | Optional source run URL. |
 | `updated-at` | no | `''` | Optional RFC3339 update timestamp. |
-| `cli-version` | no | `v0.1.0` | Exact expected CLI version; fails if the CLI is missing or mismatched. |
+| `cli-version` | no | `v0.5.0` | Exact expected CLI version; fails if the CLI is missing or mismatched. |
 | `retain-visual-evidence` | no | `'false'` | Opt-in nightly per-project visual evidence retention. |
 | `retire-visual-projects` | no | `''` | Comma-separated project/app identities to retire explicitly. |
 | `max-retained-projects` | no | `'50'` | Maximum retained/displayed visual projects (1–1000). |

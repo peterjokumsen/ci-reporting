@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://peterjokumsen.github.io/ci-reporting/schemas/v1/version.schema.json",
+  "title": "ci-reporting viewer release compatibility metadata",
+  "x-contract": {
+    "name": "viewer version.json",
+    "schemaVersion": 1,
+    "stability": "stable"
+  },
+  "type": "object",
+  "required": ["version", "manifestSchemaVersion"],
+  "properties": {
+    "version": { "type": "string", "pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+([-.][0-9A-Za-z.-]+)?$" },
+    "manifestSchemaVersion": { "const": 1 }
+  },
+  "additionalProperties": false
+}

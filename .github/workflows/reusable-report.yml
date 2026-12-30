@@ -370,7 +370,7 @@ jobs:
           version="$INPUT_VERSION"
           if [[ -n "$version" ]]; then
             if [[ ! "$version" =~ $semver ]]; then
-              echo "ci_report_version must be an exact semantic release tag such as v0.3.0 (received: $version)." >&2
+              echo "ci_report_version must be an exact semantic release tag such as v0.5.0 (received: $version)." >&2
               exit 1
             fi
             if [[ "$version" != "$ref_tag" ]]; then

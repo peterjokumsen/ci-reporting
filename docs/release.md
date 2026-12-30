@@ -12,15 +12,16 @@
 - Packaged viewer assets include `version.json`:
 
   ```json
-  { "version": "v0.3.0", "manifestSchemaVersion": 1 }
+  { "version": "v0.5.0", "manifestSchemaVersion": 1 }
   ```
 
 - The packaged viewer delivers the current report UI (repository identity,
   URL-backed section navigation, summary/coverage meters, capability-aware
   sections, readable metadata disclosures, responsive gallery/comparison layouts
-  and shared themes). Those UX changes are merged on `main` for the upcoming
-  `v0.4.0` release; the published `v0.3.0` viewer predates them. When `v0.4.0`
-  is published, upgrade viewer and CLI together on matching tags.
+  and shared themes). These UX changes are included in published `v0.5.0`
+  assets; the published `v0.3.0` viewer predates them. Upgrade viewer and CLI
+  together on matching tags. Public schemas and compatibility rules are in
+  [contracts.md](contracts.md).
 
 - CLI/viewer compatibility requires the same manifest schema (`1`) and the same
   major version. Breaking changes bump major and schema together. Local source
@@ -33,7 +34,7 @@ patch, `feat:` bumps minor, and `!`/`BREAKING CHANGE:` bumps minor while on
 Release PRs update `CHANGELOG.md`, `web/package.json` and
 `internal/version/version.go` (`FallbackVersion`). The release config starts at
 `initial-version: 0.1.0`; `.release-please-manifest.json` currently records
-`0.3.0`.
+`0.5.0`.
 
 ## Release automation
 
@@ -107,7 +108,7 @@ Release PRs update `CHANGELOG.md`, `web/package.json` and
   gh workflow run publish-release.yml \
     --repo peterjokumsen/ci-reporting \
     --ref main \
-    -f version=v0.3.0 \
+    -f version=v0.5.0 \
     -f release_id=<release-id>
   ```
 
@@ -174,7 +175,7 @@ go install "github.com/peterjokumsen/ci-reporting/cmd/ci-report@<tag>"
 Verify checksums before extracting:
 
 ```sh
-VERSION=v0.3.0
+VERSION=v0.5.0
 mkdir -p dist/release
 gh release download "$VERSION" --repo peterjokumsen/ci-reporting \
   --dir dist/release \
@@ -223,31 +224,37 @@ Local pre-publication validation:
 
 ```sh
 cd web && pnpm build && cd ..
-./scripts/package-viewer.sh v0.3.0 web/dist/browser /tmp/ci-release
+./scripts/package-viewer.sh v0.5.0 web/dist/browser /tmp/ci-release
 go build -trimpath \
-  -ldflags "-s -w -X github.com/peterjokumsen/ci-reporting/internal/version.Version=v0.3.0" \
+  -ldflags "-s -w -X github.com/peterjokumsen/ci-reporting/internal/version.Version=v0.5.0" \
   -o /tmp/ci-release/ci-report ./cmd/ci-report
-tar -C /tmp/ci-release -czf /tmp/ci-release/ci-report-cli-v0.3.0-linux-amd64.tar.gz ci-report
-(cd /tmp/ci-release && sha256sum ci-report-cli-v0.3.0-linux-amd64.tar.gz > ci-report-cli-v0.3.0-linux-amd64.tar.gz.sha256)
-./scripts/verify-release-assets.sh v0.3.0 /tmp/ci-release
+tar -C /tmp/ci-release -czf /tmp/ci-release/ci-report-cli-v0.5.0-linux-amd64.tar.gz ci-report
+(cd /tmp/ci-release && sha256sum ci-report-cli-v0.5.0-linux-amd64.tar.gz > ci-report-cli-v0.5.0-linux-amd64.tar.gz.sha256)
+./scripts/verify-release-assets.sh v0.5.0 /tmp/ci-release
 ```
 
 ## Post-release validation
 
-`v0.3.0` was published on 2026-12-28 with exactly the four assets above,
-non-draft and non-prerelease. Remote verification confirmed matching checksums,
-viewer `version.json` (`v0.3.0`, schema `1`), CLI output `ci-report v0.3.0`,
-and the tag containing `reusable-report.yml`. A pinned-release consumer run
-using `reusable-report.yml@v0.3.0` verified the released CLI/viewer assets and
-generated a report. `v0.1.0` and `v0.2.0` were published before
-`reusable-report.yml` existed; `dogfood.yml` remains pinned to
-`v0.1.0` to exercise the reusable-publish path. The `v0.4.0` release PR (which
-contains the merged UX/UI changes) has not merged yet; do not describe `v0.4.0`
-assets or viewer UX as published until that release merges and remote assets are
-verified. When upgrading any pinned consumer, update the workflow reference and
-matching `ci_report_version` (where applicable) together. Never claim a
-release-based path is validated before its tag and assets exist and are
-consumable.
+Published stable releases verified through remote GitHub release metadata on
+2026-12-30:
+
+| Release | Published | Status / assets |
+|---|---|---|
+| `v0.5.0` | 2026-12-30 | Published, non-draft, non-prerelease; all four versioned assets present (viewer archive/checksum, CLI archive/checksum). Latest published release verified by this documentation update. |
+| `v0.4.1` | 2026-12-29 | Published, non-draft, non-prerelease; all four assets present. |
+| `v0.4.0` | 2026-12-29 | Published, non-draft, non-prerelease; includes the UX/UI viewer changes. |
+| `v0.3.0` | 2026-12-28 | Published with four assets; introduced `reusable-report.yml`. Remote verification recorded matching checksums, viewer `version.json` (`v0.3.0`, schema `1`), CLI `ci-report v0.3.0`; a pinned-release consumer run verified the path. |
+| `v0.1.0`, `v0.2.0` | 2026-12-28 | Published before `reusable-report.yml` existed. |
+
+`dogfood.yml` remains intentionally pinned to `v0.1.0` to exercise the
+legacy reusable-publish path; keep that historical pin unless an authorized,
+verified release-validation change updates it. The `v0.5.0` assets are
+published and verified by release metadata; re-run exact-tag consumer checksum/
+version/smoke validation when adopting or upgrading a pinned consumer. When
+upgrading any pinned consumer, update the workflow reference and matching
+`ci_report_version` (where applicable) together. Never claim a release-based
+path is validated before its exact tag and assets exist and are consumable; see
+[contracts.md](contracts.md) for schema support/compatibility rules.
 
 ## Dogfooding the released consumer contract
 

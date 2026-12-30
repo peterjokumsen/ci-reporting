@@ -1,0 +1,790 @@
+{
+  "schemaVersion": 1,
+  "cli": {
+    "commands": {
+      "build": {
+        "current": {
+          "type": "string",
+          "default": "dist/.playwright/screenshots"
+        },
+        "diff-dir": {
+          "type": "string",
+          "default": ""
+        },
+        "results": {
+          "type": "string",
+          "default": ""
+        },
+        "app-dir": {
+          "type": "string",
+          "default": ""
+        },
+        "output": {
+          "type": "string",
+          "default": "dist/ci-report/report"
+        },
+        "baseline-label": {
+          "type": "string",
+          "default": ""
+        },
+        "expected-coverage": {
+          "type": "string",
+          "default": ""
+        },
+        "metadata": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "assemble": {
+        "report": {
+          "type": "string",
+          "default": ""
+        },
+        "output": {
+          "type": "string",
+          "default": "dist/ci-report/site"
+        },
+        "site": {
+          "type": "string",
+          "default": ""
+        },
+        "kind": {
+          "type": "string",
+          "default": "pr"
+        },
+        "pr-number": {
+          "type": "integer",
+          "default": "0"
+        },
+        "max-prs": {
+          "type": "integer",
+          "default": "screenshotreport.DefaultMaxPRs"
+        },
+        "run-url": {
+          "type": "string",
+          "default": ""
+        },
+        "updated-at": {
+          "type": "string",
+          "default": ""
+        },
+        "retain-visual": {
+          "type": "boolean",
+          "default": "false"
+        },
+        "retire-project": {
+          "type": "repeatable-string",
+          "default": ""
+        },
+        "max-retained-projects": {
+          "type": "integer",
+          "default": "screenshotreport.DefaultMaxProjects"
+        },
+        "max-retained-age-days": {
+          "type": "integer",
+          "default": "screenshotreport.DefaultMaxAgeDays"
+        },
+        "snapshot-unavailable-reason": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "compare": {
+        "current": {
+          "type": "string",
+          "default": "dist/.playwright/screenshots"
+        },
+        "baseline": {
+          "type": "string",
+          "default": ""
+        },
+        "output": {
+          "type": "string",
+          "default": "dist/.playwright/visual-diff"
+        },
+        "results": {
+          "type": "string",
+          "default": ""
+        },
+        "baseline-label": {
+          "type": "string",
+          "default": ""
+        },
+        "baseline-projects": {
+          "type": "string",
+          "default": ""
+        },
+        "baseline-selection": {
+          "type": "string",
+          "default": ""
+        },
+        "expected-coverage": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "baseline": {
+        "workflows": {
+          "type": "string",
+          "default": ""
+        },
+        "token": {
+          "type": "string",
+          "default": ""
+        },
+        "branch": {
+          "type": "string",
+          "default": "main"
+        },
+        "artifact-name": {
+          "type": "string",
+          "default": "web-screenshots"
+        },
+        "destination": {
+          "type": "string",
+          "default": ""
+        },
+        "repository": {
+          "type": "string",
+          "default": ""
+        },
+        "exclude-run-id": {
+          "type": "integer",
+          "default": "0"
+        },
+        "source-run-id": {
+          "type": "integer",
+          "default": "0"
+        },
+        "source-created-at": {
+          "type": "string",
+          "default": ""
+        },
+        "max-runs": {
+          "type": "integer",
+          "default": "30"
+        },
+        "current": {
+          "type": "string",
+          "default": ""
+        },
+        "projects": {
+          "type": "string",
+          "default": ""
+        },
+        "expected-coverage": {
+          "type": "string",
+          "default": ""
+        },
+        "output": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "snapshot": {
+        "repository": {
+          "type": "string",
+          "default": ""
+        },
+        "current-run-id": {
+          "type": "integer",
+          "default": "0"
+        },
+        "run-id": {
+          "type": "integer",
+          "default": "0"
+        },
+        "artifact-name": {
+          "type": "string",
+          "default": ""
+        },
+        "workflow-path": {
+          "type": "string",
+          "default": ""
+        },
+        "branch": {
+          "type": "string",
+          "default": "main"
+        },
+        "publication-job": {
+          "type": "string",
+          "default": "snapshot.DefaultPublicationJob"
+        },
+        "max-pages": {
+          "type": "integer",
+          "default": "snapshot.DefaultMaxLookback"
+        },
+        "verify-selection": {
+          "type": "string",
+          "default": ""
+        },
+        "output": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "collect": {
+        "repository": {
+          "type": "string",
+          "default": "os.Getenv(\"GITHUB_REPOSITORY\")"
+        },
+        "run-id": {
+          "type": "integer",
+          "default": "0"
+        },
+        "run-attempt": {
+          "type": "integer",
+          "default": "0"
+        },
+        "output-dir": {
+          "type": "string",
+          "default": "evidence"
+        },
+        "config": {
+          "type": "string",
+          "default": ""
+        },
+        "event": {
+          "type": "string",
+          "default": ""
+        },
+        "ref": {
+          "type": "string",
+          "default": ""
+        },
+        "head-sha": {
+          "type": "string",
+          "default": ""
+        },
+        "base-ref": {
+          "type": "string",
+          "default": ""
+        },
+        "base-sha": {
+          "type": "string",
+          "default": ""
+        },
+        "pull-request": {
+          "type": "integer",
+          "default": "0"
+        },
+        "run-url": {
+          "type": "string",
+          "default": ""
+        },
+        "conclusion": {
+          "type": "string",
+          "default": ""
+        },
+        "workflow": {
+          "type": "string",
+          "default": ""
+        },
+        "lane": {
+          "type": "string",
+          "default": ""
+        },
+        "release-tag": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "dashboard": {
+        "evidence": {
+          "type": "string",
+          "default": "evidence"
+        },
+        "manifest": {
+          "type": "string",
+          "default": ""
+        },
+        "output": {
+          "type": "string",
+          "default": "dashboard.json"
+        },
+        "config": {
+          "type": "string",
+          "default": ""
+        },
+        "extension": {
+          "type": "string",
+          "default": ""
+        },
+        "repository": {
+          "type": "string",
+          "default": "os.Getenv(\"GITHUB_REPOSITORY\")"
+        },
+        "lane": {
+          "type": "string",
+          "default": "source"
+        },
+        "release-tag": {
+          "type": "string",
+          "default": ""
+        },
+        "generated-at": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "visual": {
+        "baseline-selection": {
+          "type": "string",
+          "default": ""
+        },
+        "expected-coverage": {
+          "type": "string",
+          "default": ""
+        },
+        "screenshots": {
+          "type": "string",
+          "default": ""
+        },
+        "context": {
+          "type": "string",
+          "default": ""
+        },
+        "jobs": {
+          "type": "string",
+          "default": ""
+        },
+        "capture-job": {
+          "type": "string",
+          "default": "e2e"
+        },
+        "capture-result": {
+          "type": "string",
+          "default": ""
+        },
+        "compare-result": {
+          "type": "string",
+          "default": ""
+        },
+        "scope": {
+          "type": "string",
+          "default": "full"
+        },
+        "metadata-output": {
+          "type": "string",
+          "default": ""
+        },
+        "evidence-output": {
+          "type": "string",
+          "default": ""
+        }
+      }
+    },
+    "exitCodes": {
+      "0": "success",
+      "1": "validation, IO, contract, compatibility or GitHub query failure",
+      "2": "missing/unknown command or required flag parsing failure"
+    }
+  },
+  "reusableWorkflows": {
+    "reusable-report.yml": {
+      "inputs": {
+        "run_id": {
+          "description": "Optional explicit source workflow run ID (manual replay); defaults to the workflow_run event run.",
+          "required": "false",
+          "type": "string",
+          "default": ""
+        },
+        "run_attempt": {
+          "description": "Optional exact source run attempt; defaults to the workflow_run attempt (or latest attempt for explicit run_id replay).",
+          "required": "false",
+          "type": "string",
+          "default": ""
+        },
+        "ci_report_version": {
+          "description": "Exact ci-reporting release tag; defaults to the exact semver tag in the reusable workflow reference and must match when provided.",
+          "required": "false",
+          "type": "string",
+          "default": ""
+        },
+        "report_config": {
+          "description": "Optional JSON reporting configuration enabling artifact mappings, adapters, visual comparison, links and extensions.",
+          "required": "false",
+          "type": "string",
+          "default": ""
+        },
+        "report_config_artifact_name": {
+          "description": "Optional source-run artifact containing exactly one JSON config object file.",
+          "required": "false",
+          "type": "string",
+          "default": ""
+        },
+        "pre_release_tooling_run_id": {
+          "description": "PRE-RELEASE ONLY. Trusted same-repository CI run on the trusted branch, or 'auto' for the latest successful trusted CI run.",
+          "required": "false",
+          "type": "string",
+          "default": ""
+        },
+        "pre_release_tooling_run_attempt": {
+          "description": "Optional exact attempt of the trusted pre-release tooling run (defaults to latest attempt).",
+          "required": "false",
+          "type": "string",
+          "default": ""
+        },
+        "trusted_branch": {
+          "description": "Trusted branch for candidate tooling provenance, baseline selection and snapshot restoration.",
+          "required": "false",
+          "type": "string",
+          "default": "main"
+        },
+        "max_prs": {
+          "description": "Maximum number of PR reports retained in the assembled site snapshot.",
+          "required": "false",
+          "type": "string",
+          "default": "5"
+        },
+        "artifact_retention_days": {
+          "description": "Bounded retention (days) for uploaded report and site artifacts.",
+          "required": "false",
+          "type": "string",
+          "default": "14"
+        },
+        "report_artifact_name": {
+          "description": "Name of the uploaded report directory artifact.",
+          "required": "false",
+          "type": "string",
+          "default": "ci-report-report"
+        },
+        "site_artifact_name": {
+          "description": "Name of the uploaded assembled site artifact.",
+          "required": "false",
+          "type": "string",
+          "default": "ci-report-site"
+        },
+        "existing_site_artifact_name": {
+          "description": "Optional trusted nightly site artifact restored before assembling a nightly report.",
+          "required": "false",
+          "type": "string",
+          "default": ""
+        },
+        "existing_site_run_id": {
+          "description": "Explicit trusted workflow run ID containing existing_site_artifact_name (required for restore unless discover_existing_site is true).",
+          "required": "false",
+          "type": "string",
+          "default": ""
+        },
+        "discover_existing_site": {
+          "description": "Opt-in discovery of the latest trusted successful caller-workflow site snapshot on trusted_branch for nightly retention.",
+          "required": "false",
+          "type": "string",
+          "default": "false"
+        },
+        "retain_visual_evidence": {
+          "description": "Retain latest valid visual evidence per project when assembling nightly reports from a restored trusted snapshot.",
+          "required": "false",
+          "type": "string",
+          "default": "true"
+        },
+        "retire_visual_projects": {
+          "description": "Comma-separated project/app identities to retire explicitly from retained nightly visual evidence.",
+          "required": "false",
+          "type": "string",
+          "default": ""
+        },
+        "max_retained_projects": {
+          "description": "Maximum retained/displayed visual projects in nightly reports (1-1000).",
+          "required": "false",
+          "type": "string",
+          "default": "50"
+        },
+        "max_retained_age_days": {
+          "description": "Maximum age in days of retained visual evidence (1-3650).",
+          "required": "false",
+          "type": "string",
+          "default": "30"
+        }
+      },
+      "outputs": {
+        "run_id": {
+          "description": "Resolved source workflow run ID.",
+          "value": "${{ jobs.report.outputs.run_id }}"
+        },
+        "run_attempt": {
+          "description": "Resolved exact source run attempt.",
+          "value": "${{ jobs.report.outputs.run_attempt }}"
+        },
+        "head_sha": {
+          "description": "Source candidate commit SHA.",
+          "value": "${{ jobs.report.outputs.head_sha }}"
+        },
+        "head_ref": {
+          "description": "Source candidate ref/branch.",
+          "value": "${{ jobs.report.outputs.head_ref }}"
+        },
+        "event": {
+          "description": "Source workflow run event.",
+          "value": "${{ jobs.report.outputs.event }}"
+        },
+        "conclusion": {
+          "description": "Source workflow run conclusion.",
+          "value": "${{ jobs.report.outputs.conclusion }}"
+        },
+        "pr_number": {
+          "description": "Pull request number for PR reports, otherwise empty.",
+          "value": "${{ jobs.report.outputs.pr_number }}"
+        },
+        "kind": {
+          "description": "Derived report kind (pr or nightly).",
+          "value": "${{ jobs.report.outputs.kind }}"
+        },
+        "tooling_source": {
+          "description": "Verified tooling source (release or pre-release-candidate).",
+          "value": "${{ jobs.report.outputs.tooling_source }}"
+        },
+        "ci_report_version": {
+          "description": "Verified exact ci-reporting release tag for release mode, empty for pre-release candidate mode.",
+          "value": "${{ jobs.report.outputs.ci_report_version }}"
+        },
+        "report_state": {
+          "description": "Report generation state (built when the workflow succeeded).",
+          "value": "${{ jobs.report.outputs.report_state }}"
+        },
+        "dashboard_status": {
+          "description": "Generated dashboard overall status.",
+          "value": "${{ jobs.report.outputs.dashboard_status }}"
+        },
+        "gate_status": {
+          "description": "Generated dashboard gate status.",
+          "value": "${{ jobs.report.outputs.gate_status }}"
+        },
+        "visual_status": {
+          "description": "Generated dashboard visual status.",
+          "value": "${{ jobs.report.outputs.visual_status }}"
+        },
+        "baseline_status": {
+          "description": "Baseline selection status when visual reporting is enabled.",
+          "value": "${{ jobs.report.outputs.baseline_status }}"
+        },
+        "retention_status": {
+          "description": "Visual evidence retention status when nightly retention is enabled (applied, none, unavailable, or not-applicable).",
+          "value": "${{ jobs.report.outputs.retention_status }}"
+        },
+        "report_artifact_name": {
+          "description": "Uploaded report artifact name.",
+          "value": "${{ jobs.report.outputs.report_artifact_name }}"
+        },
+        "report_artifact_id": {
+          "description": "Uploaded report artifact ID.",
+          "value": "${{ jobs.report.outputs.report_artifact_id }}"
+        },
+        "report_artifact_url": {
+          "description": "Uploaded report artifact URL.",
+          "value": "${{ jobs.report.outputs.report_artifact_url }}"
+        },
+        "site_artifact_name": {
+          "description": "Uploaded site artifact name.",
+          "value": "${{ jobs.report.outputs.site_artifact_name }}"
+        },
+        "site_artifact_id": {
+          "description": "Uploaded site artifact ID.",
+          "value": "${{ jobs.report.outputs.site_artifact_id }}"
+        },
+        "site_artifact_url": {
+          "description": "Uploaded site artifact URL.",
+          "value": "${{ jobs.report.outputs.site_artifact_url }}"
+        }
+      },
+      "jobs": {
+        "report": {
+          "permissions": {
+            "contents": "read",
+            "actions": "read",
+            "checks": "read"
+          }
+        }
+      }
+    },
+    "reusable-publish.yml": {
+      "inputs": {
+        "report_artifact_name": {
+          "description": "Artifact containing the generated report directory.",
+          "required": "false",
+          "type": "string",
+          "default": "ci-report"
+        },
+        "report_dir": {
+          "description": "Directory where the report artifact is extracted.",
+          "required": "false",
+          "type": "string",
+          "default": "dist/ci-report/report"
+        },
+        "output_dir": {
+          "description": "Directory where the assembled site snapshot is written.",
+          "required": "false",
+          "type": "string",
+          "default": "dist/ci-report/site"
+        },
+        "site_artifact_name": {
+          "description": "Artifact name used to upload the assembled site snapshot.",
+          "required": "false",
+          "type": "string",
+          "default": "ci-report-site"
+        },
+        "existing_site_artifact_name": {
+          "description": "Optional existing site artifact to copy and retain before adding the new report.",
+          "required": "false",
+          "type": "string",
+          "default": ""
+        },
+        "existing_site_run_id": {
+          "description": "Workflow run ID containing the existing site artifact; defaults to the current run.",
+          "required": "false",
+          "type": "string",
+          "default": ""
+        },
+        "existing_site_dir": {
+          "description": "Directory where the existing site artifact is extracted.",
+          "required": "false",
+          "type": "string",
+          "default": "dist/ci-report/existing-site"
+        },
+        "kind": {
+          "description": "Report kind, either pr or nightly.",
+          "required": "false",
+          "type": "string",
+          "default": "pr"
+        },
+        "pr_number": {
+          "description": "Pull request number required when kind is pr.",
+          "required": "false",
+          "type": "string",
+          "default": ""
+        },
+        "max_prs": {
+          "description": "Maximum number of PR reports retained after publishing.",
+          "required": "false",
+          "type": "string",
+          "default": "5"
+        },
+        "run_url": {
+          "description": "Optional source workflow run URL recorded in report metadata.",
+          "required": "false",
+          "type": "string",
+          "default": ""
+        },
+        "updated_at": {
+          "description": "Optional RFC3339 report update timestamp.",
+          "required": "false",
+          "type": "string",
+          "default": ""
+        },
+        "ci_report_version": {
+          "description": "Exact released tag of ci-reporting and its compatible viewer asset.",
+          "required": "false",
+          "type": "string",
+          "default": "v0.5.0"
+        },
+        "retain_visual_evidence": {
+          "description": "Opt-in per-project visual evidence retention for nightly report assembly.",
+          "required": "false",
+          "type": "string",
+          "default": "false"
+        },
+        "retire_visual_projects": {
+          "description": "Comma-separated project/app identities to retire explicitly from retained nightly visual evidence.",
+          "required": "false",
+          "type": "string",
+          "default": ""
+        },
+        "max_retained_projects": {
+          "description": "Maximum retained/displayed visual projects in nightly reports (1-1000).",
+          "required": "false",
+          "type": "string",
+          "default": "50"
+        },
+        "max_retained_age_days": {
+          "description": "Maximum age in days of retained visual evidence (1-3650).",
+          "required": "false",
+          "type": "string",
+          "default": "30"
+        },
+        "snapshot_unavailable_reason": {
+          "description": "Optional diagnostic reason surfaced when a trusted snapshot could not be restored.",
+          "required": "false",
+          "type": "string",
+          "default": ""
+        }
+      },
+      "outputs": {
+        "site_artifact_name": {
+          "description": "Name of the uploaded site artifact.",
+          "value": "${{ jobs.publish.outputs.site_artifact_name }}"
+        }
+      },
+      "jobs": {
+        "publish": {
+          "permissions": {
+            "contents": "read",
+            "actions": "read"
+          }
+        }
+      }
+    }
+  },
+  "compositeActions": {
+    "publish-report/action.yml": {
+      "inputs": {
+        "report-dir": {
+          "required": "true"
+        },
+        "site-dir": {
+          "required": "false",
+          "default": "dist/ci-report/site"
+        },
+        "existing-site-dir": {
+          "required": "false",
+          "default": ""
+        },
+        "kind": {
+          "required": "false",
+          "default": "pr"
+        },
+        "pr-number": {
+          "required": "false",
+          "default": ""
+        },
+        "max-prs": {
+          "required": "false",
+          "default": "5"
+        },
+        "run-url": {
+          "required": "false",
+          "default": ""
+        },
+        "updated-at": {
+          "required": "false",
+          "default": ""
+        },
+        "cli-version": {
+          "required": "false",
+          "default": "v0.5.0"
+        },
+        "retain-visual-evidence": {
+          "required": "false",
+          "default": "false"
+        },
+        "retire-visual-projects": {
+          "required": "false",
+          "default": ""
+        },
+        "max-retained-projects": {
+          "required": "false",
+          "default": "50"
+        },
+        "max-retained-age-days": {
+          "required": "false",
+          "default": "30"
+        },
+        "snapshot-unavailable-reason": {
+          "required": "false",
+          "default": ""
+        }
+      }
+    }
+  }
+}

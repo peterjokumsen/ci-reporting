@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-28T10:00:00Z",
+  "baseline": {
+    "label": "ci.yml run #90",
+    "workflow": "ci.yml",
+    "artifactName": "screenshots",
+    "artifactId": 900,
+    "run": {
+      "runId": 90,
+      "attempt": 1,
+      "runUrl": "https://github.com/acme/widgets/actions/runs/90",
+      "commit": "cccccccccccccccccccccccccccccccccccccccc",
+      "branch": "main",
+      "capturedAt": "2026-12-27T10:00:00Z",
+      "status": "succeeded",
+      "scope": "full"
+    }
+  },
+  "current": {
+    "runId": 100,
+    "attempt": 1,
+    "runUrl": "https://github.com/acme/widgets/actions/runs/100",
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "branch": "main",
+    "capturedAt": "2026-12-28T10:00:00Z",
+    "status": "succeeded",
+    "scope": "full"
+  },
+  "capture": {
+    "status": "succeeded",
+    "scope": "full",
+    "complete": true
+  },
+  "comparison": {
+    "status": "compared",
+    "complete": true
+  },
+  "summary": {
+    "changed": 1,
+    "new": 1,
+    "removed": 1,
+    "unchanged": 1,
+    "total": 4
+  },
+  "entries": [
+    {
+      "platform": "web",
+      "app": "alpha",
+      "device": "desktop",
+      "state": "changed",
+      "status": "changed",
+      "images": {
+        "current": "images/current/alpha/desktop/changed.png",
+        "previous": "images/previous/alpha/desktop/changed.png",
+        "diff": "images/diff/alpha/desktop/changed.png"
+      },
+      "diffPixels": 25,
+      "comparisonPixels": 100
+    },
+    {
+      "platform": "web",
+      "app": "alpha",
+      "device": "desktop",
+      "state": "new",
+      "status": "new",
+      "images": {
+        "current": "images/current/alpha/desktop/new.png"
+      }
+    },
+    {
+      "platform": "web",
+      "app": "alpha",
+      "device": "desktop",
+      "state": "removed",
+      "status": "removed",
+      "images": {
+        "previous": "images/previous/alpha/desktop/removed.png"
+      }
+    },
+    {
+      "platform": "web",
+      "app": "alpha",
+      "device": "desktop",
+      "state": "ready",
+      "status": "unchanged",
+      "images": {
+        "current": "images/current/alpha/desktop/ready.png"
+      }
+    }
+  ]
+}

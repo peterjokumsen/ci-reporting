@@ -176,7 +176,7 @@ func TestMinimalConsumerExampleAndProgressiveConfig(t *testing.T) {
 		"workflows: [ci]",
 		"types: [completed]",
 		"permissions:\n      contents: read\n      actions: read\n      checks: read",
-		"uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.3.0",
+		"uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.5.0",
 	)
 	rejectText(t, "minimal example workflow", minimal,
 		"@latest",
@@ -216,7 +216,7 @@ func TestMinimalConsumerExampleAndProgressiveConfig(t *testing.T) {
 	)
 	migration := readContractFile(t, root, "docs/migration.md")
 	requireText(t, "docs/migration.md", migration,
-		"reusable-report.yml@v0.3.0",
+		"reusable-report.yml@v0.5.0",
 		"report_config_artifact_name",
 		"trusted_branch",
 		"R0",
@@ -224,7 +224,7 @@ func TestMinimalConsumerExampleAndProgressiveConfig(t *testing.T) {
 	)
 	readme := readContractFile(t, root, "README.md")
 	requireText(t, "README.md", readme,
-		"reusable-report.yml@v0.3.0",
+		"reusable-report.yml@v0.5.0",
 		"post-release validation",
 		"Progressive enhancements",
 		"R0",
