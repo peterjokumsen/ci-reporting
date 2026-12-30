@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -366,12 +367,94 @@ func TestPinnedReleaseValidationDocumentationContracts(t *testing.T) {
 		"pending",
 		"#69", "#74", "#96", "#109", "#116", "#118", "#124",
 		"Evidence record template",
-		"ci-report-cli-v0.5.0-linux-amd64.tar.gz",
 		"bd87acb77a9579c0d903994eb85e159429d03a6734cb967f1cd40b22c9f8de24",
 		"cb5326f20974def67b7157371593442810d44ed73b98484d35a69366a0656344",
+		"25f1123308eb868617e1569f860d7f6c3f678b114293ec0cfcd63787ee83cb28",
+		"1d6284e2529c354f95be264ef742432869a8df74ad4579d254658da9e4d1e816",
+		"Evidence levels",
+		"Verified release metadata",
+		"Actual pinned-consumer evidence",
+		"v1.0.0-rc.1",
+		"isPrerelease=true",
+		"v0.4.1",
+		"570a4c6",
+		"separately approved change",
+		"Prepared exact-tag dogfood and consumer validation",
 		"scripts/rehearse-release.sh",
 		"candidate/pre-release tooling",
 		"authorized release",
 		"do not close without authorization",
 	)
+}
+
+func TestVerifyReleaseMetadataSupportsRCAndRejectsInconsistentState(t *testing.T) {
+	root := repoRoot(t)
+	library := filepath.Join(root, "scripts", "archive-verification.sh")
+	commit := strings.Repeat("a", 40)
+	makeMetadata := func(tag string, draft, prerelease bool, target string, mutate func([]any) []any) []byte {
+		assets := []any{
+			map[string]any{"id": 1, "name": "ci-report-cli-" + tag + "-linux-amd64.tar.gz", "state": "uploaded"},
+			map[string]any{"id": 2, "name": "ci-report-cli-" + tag + "-linux-amd64.tar.gz.sha256", "state": "uploaded"},
+			map[string]any{"id": 3, "name": "ci-report-viewer-" + tag + ".tar.gz", "state": "uploaded"},
+			map[string]any{"id": 4, "name": "ci-report-viewer-" + tag + ".tar.gz.sha256", "state": "uploaded"},
+		}
+		if mutate != nil {
+			assets = mutate(assets)
+		}
+		data, err := json.Marshal(map[string]any{
+			"id": 42, "url": "https://github.com/peterjokumsen/ci-reporting/releases/tag/" + tag,
+			"tagName": tag, "isDraft": draft, "isPrerelease": prerelease,
+			"targetCommitish": target, "assets": assets,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	verify := func(tag string, metadata []byte, expectedCommit string) error {
+		cmd := exec.Command("bash", library, "verify-release-metadata", tag, string(metadata), expectedCommit)
+		return cmd.Run()
+	}
+	if err := verify("v1.0.0-rc.1", makeMetadata("v1.0.0-rc.1", false, true, commit, nil), commit); err != nil {
+		t.Fatalf("valid RC metadata rejected: %v", err)
+	}
+	if err := verify("v1.0.0", makeMetadata("v1.0.0", false, false, commit, nil), commit); err != nil {
+		t.Fatalf("valid stable metadata rejected: %v", err)
+	}
+	// Missing expected commit still requires exact matching provided target when supplied.
+	if err := verify("v1.0.0-rc.1", makeMetadata("v1.0.0-rc.1", false, true, commit, nil), strings.Repeat("b", 40)); err == nil {
+		t.Fatal("mismatched tag commit should be rejected")
+	}
+	cases := map[string][]byte{
+		"RC marked stable": makeMetadata("v1.0.0-rc.1", false, false, commit, nil),
+		"stable marked RC": makeMetadata("v1.0.0", false, true, commit, nil),
+		"draft release":    makeMetadata("v1.0.0-rc.1", true, true, commit, nil),
+		"target mismatch":  makeMetadata("v1.0.0-rc.1", false, true, strings.Repeat("c", 40), nil),
+		"missing asset": func() []byte {
+			return makeMetadata("v1.0.0-rc.1", false, true, commit, func(assets []any) []any { return assets[:3] })
+		}(),
+		"duplicate asset id": makeMetadata("v1.0.0-rc.1", false, true, commit, func(assets []any) []any {
+			assets[3].(map[string]any)["id"] = 1
+			return assets
+		}),
+		"unexpected asset": makeMetadata("v1.0.0-rc.1", false, true, commit, func(assets []any) []any {
+			assets[0].(map[string]any)["name"] = "unexpected.bin"
+			return assets
+		}),
+		"not uploaded": makeMetadata("v1.0.0-rc.1", false, true, commit, func(assets []any) []any {
+			assets[0].(map[string]any)["state"] = "starter"
+			return assets
+		}),
+	}
+	for name, metadata := range cases {
+		t.Run(name, func(t *testing.T) {
+			tag := "v1.0.0-rc.1"
+			if strings.Contains(name, "stable marked") {
+				tag = "v1.0.0"
+			}
+			if err := verify(tag, metadata, commit); err == nil {
+				t.Fatalf("inconsistent metadata should fail: %s", metadata)
+			}
+		})
+	}
 }

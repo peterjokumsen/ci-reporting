@@ -34,7 +34,7 @@ patch, `feat:` bumps minor, and `!`/`BREAKING CHANGE:` bumps minor while on
 Release PRs update `CHANGELOG.md`, `web/package.json` and
 `internal/version/version.go` (`FallbackVersion`). The release config starts at
 `initial-version: 0.1.0`; `.release-please-manifest.json` currently records
-`0.5.0`.
+`0.6.0`.
 
 ## Release automation
 
@@ -375,17 +375,20 @@ Published stable releases verified through remote GitHub release metadata on
 
 | Release | Published | Status / assets |
 |---|---|---|
-| `v0.5.0` | 2026-12-30 | Published, non-draft, non-prerelease; all four versioned assets present and independently checksum/version verified with `scripts/verify-release-assets.sh` (evidence in [pinned-release-validation.md](pinned-release-validation.md)). Latest published release verified by this documentation update. |
+| `v0.6.0` | 2026-12-30 | Published, non-draft, non-prerelease; all four versioned assets present and independently downloaded/checksum/version verified with `scripts/verify-release-assets.sh` (SHA-256 evidence in [pinned-release-validation.md](pinned-release-validation.md)); includes #137/#99/#102 and local Sonar tooling. Latest published stable release; stack #146 remains unreleased. |
+| `v0.5.0` | 2026-12-30 | Published, non-draft, non-prerelease; all four versioned assets present and independently downloaded/checksum/version verified (evidence in [pinned-release-validation.md](pinned-release-validation.md)). |
 | `v0.4.1` | 2026-12-29 | Published, non-draft, non-prerelease; all four assets present. |
 | `v0.4.0` | 2026-12-29 | Published, non-draft, non-prerelease; includes the UX/UI viewer changes. |
 | `v0.3.0` | 2026-12-28 | Published with four assets; introduced `reusable-report.yml`. Remote verification recorded matching checksums, viewer `version.json` (`v0.3.0`, schema `1`), CLI `ci-report v0.3.0`; a pinned-release consumer run verified the path. |
 | `v0.1.0`, `v0.2.0` | 2026-12-28 | Published before `reusable-report.yml` existed. |
 
 `dogfood.yml` remains intentionally pinned to `v0.1.0` to exercise the
-legacy reusable-publish path; keep that historical pin unless an authorized,
-verified release-validation change updates it. The `v0.5.0` assets are
-published and verified by release metadata; re-run exact-tag consumer checksum/
-version/smoke validation when adopting or upgrading a pinned consumer. When
+legacy reusable-publish path; keep that historical pin unless a separately
+approved change updates it (prepared steps are in
+[pinned-release-validation.md](pinned-release-validation.md)). Published stable
+releases `v0.4.0`–`v0.6.0` have downloaded/checksum/version-verified assets;
+re-run exact-tag consumer smoke validation when adopting or upgrading a pinned
+consumer. No v1 prerelease/RC has been published or authorized. When
 upgrading any pinned consumer, update the workflow reference and matching
 `ci_report_version` (where applicable) together. Never claim a release-based
 path is validated before its exact tag and assets exist and are consumable; see
