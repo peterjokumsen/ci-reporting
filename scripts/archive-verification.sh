@@ -16,8 +16,9 @@ redact_sensitive_text() {
 }
 
 redact_sensitive_file() {
-  if [[ -s "$1" ]]; then
-    redact_sensitive_text < "$1" >&2
+  local file="$1"
+  if [[ -s "$file" ]]; then
+    redact_sensitive_text < "$file" >&2
   fi
 }
 
@@ -163,7 +164,7 @@ normalize_archive_path() {
     printf '%s\n' "."
     return 0
   fi
-  if [[ "$path" == /* || "$path" == /* || "$path" == *\\* || "$path" == *$'\n'* || "$path" == *$'\r'* || "$path" == -* ]]; then
+  if [[ "$path" == /* || "$path" == *\\* || "$path" == *$'\n'* || "$path" == *$'\r'* || "$path" == -* ]]; then
     printf 'unsafe archive path %q\n' "$raw" >&2
     return 1
   fi
@@ -207,7 +208,7 @@ validate_extracted_tree() {
 
 tar_entry_command() {
   local destination="${ARCHIVE_EXTRACT_DESTINATION:?}" state="${ARCHIVE_EXTRACT_STATE:?}"
-  local name size type mode total count normalized target existing_total existing_count next_total
+  local name size type mode normalized target existing_total existing_count next_total
   name="${TAR_FILENAME:-}"
   size="${TAR_SIZE:-}"
   type="${TAR_FILETYPE:-}"
@@ -254,7 +255,7 @@ tar_entry_command() {
 
 extract_tar_gz() {
   local archive="$1" destination="$2" label="$3"
-  local compressed_size state verbose names normalized duplicates
+  local compressed_size state verbose names duplicates
   if [[ ! -f "$archive" ]]; then
     echo "Missing ${label} archive: $archive" >&2
     return 1
@@ -354,7 +355,7 @@ escape_unzip_pattern() {
 extract_zip() {
   local archive="$1" destination="$2" label="$3"
   local compressed_size names=() meta_lines=() i raw normalized perms size type
-  local seen=" " total=0 count=0 expected_total=0
+  local total=0 count=0 expected_total=0
   declare -A seen_paths=()
   if [[ ! -f "$archive" ]]; then
     echo "Missing ${label} archive: $archive" >&2
@@ -425,7 +426,6 @@ extract_zip() {
     return 1
   fi
   mkdir -p "$destination"
-  local escape_status=0
   local -a statuses=()
   for ((i = 0; i < ${#names[@]}; i++)); do
     raw="${names[$i]}"
