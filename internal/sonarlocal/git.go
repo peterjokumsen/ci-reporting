@@ -7,6 +7,11 @@ import (
 	"strings"
 )
 
+const (
+	gitRevParseCommand = "rev-parse"
+	gitVerifyFlag      = "--verify"
+)
+
 // CommandGitInspector reads Git provenance using bounded local git commands.
 type CommandGitInspector struct{}
 
@@ -16,13 +21,13 @@ func (CommandGitInspector) Inspect(ctx context.Context, repoRoot string) (GitCan
 	if err != nil {
 		return GitCandidate{}, err
 	}
-	head, err := gitOutput(ctx, repoRoot, "rev-parse", "--verify", "HEAD")
+	head, err := gitOutput(ctx, repoRoot, gitRevParseCommand, gitVerifyFlag, "HEAD")
 	if err != nil {
 		return GitCandidate{}, err
 	}
 	branch, err := gitOutput(ctx, repoRoot, "symbolic-ref", "--quiet", "--short", "HEAD")
 	if err != nil {
-		branch, err = gitOutput(ctx, repoRoot, "rev-parse", "--abbrev-ref", "HEAD")
+		branch, err = gitOutput(ctx, repoRoot, gitRevParseCommand, "--abbrev-ref", "HEAD")
 		if err != nil {
 			return GitCandidate{}, err
 		}
@@ -49,14 +54,14 @@ func resolveBaseline(ctx context.Context, repoRoot string) (string, string, erro
 		ref = strings.TrimSpace(ref)
 		if strings.HasPrefix(ref, "origin/") {
 			name := strings.TrimPrefix(ref, "origin/")
-			sha, shaErr := gitOutput(ctx, repoRoot, "rev-parse", "--verify", "refs/remotes/origin/"+name)
+			sha, shaErr := gitOutput(ctx, repoRoot, gitRevParseCommand, gitVerifyFlag, "refs/remotes/origin/"+name)
 			if shaErr == nil {
 				return name, strings.TrimSpace(sha), nil
 			}
 		}
 	}
 	for _, name := range []string{"main", "master"} {
-		if sha, err := gitOutput(ctx, repoRoot, "rev-parse", "--verify", "refs/heads/"+name); err == nil {
+		if sha, err := gitOutput(ctx, repoRoot, gitRevParseCommand, gitVerifyFlag, "refs/heads/"+name); err == nil {
 			return name, strings.TrimSpace(sha), nil
 		}
 	}
@@ -64,8 +69,12 @@ func resolveBaseline(ctx context.Context, repoRoot string) (string, string, erro
 }
 
 func gitOutput(ctx context.Context, repoRoot string, args ...string) (string, error) {
+	gitPath, err := resolveCommand("git")
+	if err != nil {
+		return "", err
+	}
 	commandArgs := append([]string{"-C", repoRoot}, args...)
-	cmd := exec.CommandContext(ctx, "git", commandArgs...)
+	cmd := exec.CommandContext(ctx, gitPath, commandArgs...)
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

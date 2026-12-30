@@ -561,81 +561,117 @@ type RawIssue struct {
 	} `json:"impacts"`
 }
 
+var allowedFindingTypes = map[string]bool{
+	"BUG": true, "VULNERABILITY": true, "CODE_SMELL": true, "SECURITY_HOTSPOT": true,
+}
+
 // NormalizeFindings validates attribution and produces deterministic findings.
 func NormalizeFindings(issues []RawIssue, config Config, target string) ([]Finding, error) {
 	findings := make([]Finding, 0, len(issues))
-	seen := map[string]bool{}
-	allowedTypes := map[string]bool{
-		"BUG": true, "VULNERABILITY": true, "CODE_SMELL": true, "SECURITY_HOTSPOT": true,
-	}
+	seen := make(map[string]bool, len(issues))
 	for _, issue := range issues {
-		issueKey := strings.TrimSpace(issue.Key)
-		if issueKey == "" {
-			return nil, errors.New("issue is missing key")
-		}
-		if seen[issueKey] {
-			return nil, fmt.Errorf("duplicate issue key %q", issueKey)
-		}
-		seen[issueKey] = true
-		if issue.Project != config.ProjectKey {
-			return nil, fmt.Errorf("issue %s project %q does not match %q", issueKey, issue.Project, config.ProjectKey)
-		}
-		prefix := config.ProjectKey + ":"
-		if !strings.HasPrefix(issue.Component, prefix) {
-			return nil, fmt.Errorf("issue %s component %q is outside project %q", issueKey, issue.Component, config.ProjectKey)
-		}
-		file := strings.TrimPrefix(issue.Component, prefix)
-		if file == "" || strings.HasPrefix(file, "/") || strings.Contains(file, "\\") || hasParentSegment(file) {
-			return nil, fmt.Errorf("issue %s has unsafe component path %q", issueKey, issue.Component)
-		}
-		rule := strings.TrimSpace(issue.Rule)
-		if rule == "" || !stringIn(issue.Type, allowedTypes) || strings.TrimSpace(issue.Severity) == "" || strings.TrimSpace(issue.Message) == "" {
-			return nil, fmt.Errorf("issue %s is missing rule/type/severity/message", issueKey)
-		}
-		if issue.Line < 0 {
-			return nil, fmt.Errorf("issue %s has negative line %d", issueKey, issue.Line)
-		}
-		var line *int
-		if issue.Line > 0 {
-			value := issue.Line
-			line = &value
-		}
-		finding := Finding{
-			Key:      issueKey,
-			Rule:     rule,
-			Type:     issue.Type,
-			Severity: strings.TrimSpace(issue.Severity),
-			File:     file,
-			Line:     line,
-			Message:  strings.TrimSpace(issue.Message),
-			Link:     findingLink(config.HostURL, config.ProjectKey, target, issueKey),
-		}
-		for _, impact := range issue.Impacts {
-			if strings.TrimSpace(impact.SoftwareQuality) == "" || strings.TrimSpace(impact.Severity) == "" {
-				continue
-			}
-			finding.Impacts = append(finding.Impacts, Impact{
-				SoftwareQuality: strings.TrimSpace(impact.SoftwareQuality),
-				Severity:        strings.TrimSpace(impact.Severity),
-			})
+		finding, err := normalizeFinding(issue, config, target, seen)
+		if err != nil {
+			return nil, err
 		}
 		findings = append(findings, finding)
 	}
-	sort.Slice(findings, func(i, j int) bool {
-		left, right := findings[i], findings[j]
-		if left.File != right.File {
-			return left.File < right.File
-		}
-		leftLine, rightLine := lineValue(left.Line), lineValue(right.Line)
-		if leftLine != rightLine {
-			return leftLine < rightLine
-		}
-		if left.Rule != right.Rule {
-			return left.Rule < right.Rule
-		}
-		return left.Key < right.Key
-	})
+	sort.Slice(findings, func(i, j int) bool { return findingLess(findings[i], findings[j]) })
 	return findings, nil
+}
+
+func normalizeFinding(issue RawIssue, config Config, target string, seen map[string]bool) (Finding, error) {
+	issueKey := strings.TrimSpace(issue.Key)
+	if issueKey == "" {
+		return Finding{}, errors.New("issue is missing key")
+	}
+	if seen[issueKey] {
+		return Finding{}, fmt.Errorf("duplicate issue key %q", issueKey)
+	}
+	seen[issueKey] = true
+	file, err := attributedIssueFile(issue, config)
+	if err != nil {
+		return Finding{}, err
+	}
+	rule, severity, message, line, err := issueFields(issueKey, issue)
+	if err != nil {
+		return Finding{}, err
+	}
+	return Finding{
+		Key:      issueKey,
+		Rule:     rule,
+		Type:     issue.Type,
+		Severity: severity,
+		Impacts:  normalizeImpacts(issue.Impacts),
+		File:     file,
+		Line:     line,
+		Message:  message,
+		Link:     findingLink(config.HostURL, config.ProjectKey, target, issueKey),
+	}, nil
+}
+
+func attributedIssueFile(issue RawIssue, config Config) (string, error) {
+	issueKey := strings.TrimSpace(issue.Key)
+	if issue.Project != config.ProjectKey {
+		return "", fmt.Errorf("issue %s project %q does not match %q", issueKey, issue.Project, config.ProjectKey)
+	}
+	prefix := config.ProjectKey + ":"
+	if !strings.HasPrefix(issue.Component, prefix) {
+		return "", fmt.Errorf("issue %s component %q is outside project %q", issueKey, issue.Component, config.ProjectKey)
+	}
+	file := strings.TrimPrefix(issue.Component, prefix)
+	if file == "" || strings.HasPrefix(file, "/") || strings.Contains(file, "\\") || hasParentSegment(file) {
+		return "", fmt.Errorf("issue %s has unsafe component path %q", issueKey, issue.Component)
+	}
+	return file, nil
+}
+
+func issueFields(issueKey string, issue RawIssue) (string, string, string, *int, error) {
+	rule := strings.TrimSpace(issue.Rule)
+	severity := strings.TrimSpace(issue.Severity)
+	message := strings.TrimSpace(issue.Message)
+	if rule == "" || !allowedFindingTypes[issue.Type] || severity == "" || message == "" {
+		return "", "", "", nil, fmt.Errorf("issue %s is missing rule/type/severity/message", issueKey)
+	}
+	if issue.Line < 0 {
+		return "", "", "", nil, fmt.Errorf("issue %s has negative line %d", issueKey, issue.Line)
+	}
+	var line *int
+	if issue.Line > 0 {
+		value := issue.Line
+		line = &value
+	}
+	return rule, severity, message, line, nil
+}
+
+func normalizeImpacts(raw []struct {
+	SoftwareQuality string `json:"softwareQuality"`
+	Severity        string `json:"severity"`
+}) []Impact {
+	var impacts []Impact
+	for _, item := range raw {
+		quality := strings.TrimSpace(item.SoftwareQuality)
+		severity := strings.TrimSpace(item.Severity)
+		if quality == "" || severity == "" {
+			continue
+		}
+		impacts = append(impacts, Impact{SoftwareQuality: quality, Severity: severity})
+	}
+	return impacts
+}
+
+func findingLess(left, right Finding) bool {
+	if left.File != right.File {
+		return left.File < right.File
+	}
+	leftLine, rightLine := lineValue(left.Line), lineValue(right.Line)
+	if leftLine != rightLine {
+		return leftLine < rightLine
+	}
+	if left.Rule != right.Rule {
+		return left.Rule < right.Rule
+	}
+	return left.Key < right.Key
 }
 
 func lineValue(line *int) int {
@@ -643,10 +679,6 @@ func lineValue(line *int) int {
 		return 0
 	}
 	return *line
-}
-
-func stringIn(value string, set map[string]bool) bool {
-	return set[value]
 }
 
 func hasParentSegment(path string) bool {

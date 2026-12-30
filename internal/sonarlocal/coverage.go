@@ -53,8 +53,14 @@ func (ScriptCoveragePreparer) Prepare(ctx context.Context, repoRoot string, conf
 			reports = append(reports, report)
 			continue
 		}
+		bashPath, resolveErr := resolveCommand("bash")
+		if resolveErr != nil {
+			errs = append(errs, fmt.Errorf("%s coverage shell unavailable: %w", item.language, resolveErr))
+			reports = append(reports, report)
+			continue
+		}
 		start := time.Now()
-		cmd := exec.CommandContext(ctx, "bash", script, absoluteReport)
+		cmd := exec.CommandContext(ctx, bashPath, script, absoluteReport)
 		cmd.Dir = repoRoot
 		output, err := cmd.CombinedOutput()
 		if err != nil {

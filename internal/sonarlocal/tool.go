@@ -16,7 +16,11 @@ import (
 	"strings"
 )
 
-const maxScannerDownloadBytes = 256 << 20
+const (
+	maxScannerDownloadBytes  = 256 << 20
+	scannerBinaryName        = "sonar-scanner"
+	scannerWindowsBinaryName = "sonar-scanner.bat"
+)
 
 // HTTPToolCache downloads, SHA-256 verifies, extracts and caches the pinned
 // SonarScanner distribution. Only the tool is cached, never candidate evidence.
@@ -77,7 +81,7 @@ func (c HTTPToolCache) Ensure(ctx context.Context, repoRoot string, config Confi
 		return ToolInfo{}, fmt.Errorf("verified scanner archive is missing %s", filepath.ToSlash(filepath.Join(distributionDir, "bin", binaryName)))
 	}
 	if runtime.GOOS != "windows" {
-		if err := os.Chmod(extractedBinary, 0o755); err != nil {
+		if err := os.Chmod(extractedBinary, 0o700); err != nil {
 			return ToolInfo{}, fmt.Errorf("make scanner executable: %w", err)
 		}
 	}
@@ -98,15 +102,15 @@ func localScannerPlatform() (string, string, error) {
 func scannerPlatform(goos, goarch string) (string, string, error) {
 	switch goos + "/" + goarch {
 	case "linux/amd64":
-		return "linux-x64", "sonar-scanner", nil
+		return "linux-x64", scannerBinaryName, nil
 	case "linux/arm64":
-		return "linux-aarch64", "sonar-scanner", nil
+		return "linux-aarch64", scannerBinaryName, nil
 	case "darwin/amd64":
-		return "macosx-x64", "sonar-scanner", nil
+		return "macosx-x64", scannerBinaryName, nil
 	case "darwin/arm64":
-		return "macosx-aarch64", "sonar-scanner", nil
+		return "macosx-aarch64", scannerBinaryName, nil
 	case "windows/amd64":
-		return "windows-x64", "sonar-scanner.bat", nil
+		return "windows-x64", scannerWindowsBinaryName, nil
 	default:
 		return "", "", fmt.Errorf("unsupported scanner platform %s/%s", goos, goarch)
 	}
@@ -176,21 +180,9 @@ func extractZipSafely(archivePath, destination string) error {
 	}
 	var total uint64
 	for _, entry := range reader.File {
-		name := entry.Name
-		if name == "" || strings.Contains(name, "\\") || strings.HasPrefix(name, "/") {
-			return fmt.Errorf("scanner archive contains unsafe path %q", name)
-		}
-		if hasParentSegment(name) {
-			return fmt.Errorf("scanner archive contains unsafe path %q", name)
-		}
-		mode := entry.Mode()
-		if mode&os.ModeSymlink != 0 || (!mode.IsRegular() && !mode.IsDir()) {
-			return fmt.Errorf("scanner archive contains unsupported entry %q", name)
-		}
-		target := filepath.Join(base, filepath.FromSlash(name))
-		relative, err := filepath.Rel(base, target)
-		if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-			return fmt.Errorf("scanner archive path escapes extraction root: %q", name)
+		target, entryErr := safeArchiveTarget(base, entry)
+		if entryErr != nil {
+			return entryErr
 		}
 		total += entry.UncompressedSize64
 		if total > 512<<20 {
@@ -202,34 +194,58 @@ func extractZipSafely(archivePath, destination string) error {
 			}
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return fmt.Errorf("create scanner parent directory: %w", err)
+		if err := extractZipFile(entry, target); err != nil {
+			return err
 		}
-		input, err := entry.Open()
-		if err != nil {
-			return fmt.Errorf("open scanner archive entry %q: %w", name, err)
-		}
-		permissions := mode.Perm()
-		if permissions == 0 {
-			permissions = 0o644
-		}
-		output, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, permissions)
-		if err != nil {
-			_ = input.Close()
-			return fmt.Errorf("create scanner file %q: %w", name, err)
-		}
-		_, copyErr := io.Copy(output, io.LimitReader(input, 512<<20))
-		closeInputErr := input.Close()
-		closeOutputErr := output.Close()
-		if copyErr != nil {
-			return fmt.Errorf("extract scanner file %q: %w", name, copyErr)
-		}
-		if closeInputErr != nil {
-			return fmt.Errorf("close scanner archive entry %q: %w", name, closeInputErr)
-		}
-		if closeOutputErr != nil {
-			return fmt.Errorf("close scanner file %q: %w", name, closeOutputErr)
-		}
+	}
+	return nil
+}
+
+func safeArchiveTarget(base string, entry *zip.File) (string, error) {
+	name := entry.Name
+	if name == "" || strings.Contains(name, "\\") || strings.HasPrefix(name, "/") || hasParentSegment(name) {
+		return "", fmt.Errorf("scanner archive contains unsafe path %q", name)
+	}
+	mode := entry.Mode()
+	if mode&os.ModeSymlink != 0 || (!mode.IsRegular() && !mode.IsDir()) {
+		return "", fmt.Errorf("scanner archive contains unsupported entry %q", name)
+	}
+	target := filepath.Join(base, filepath.FromSlash(name))
+	relative, err := filepath.Rel(base, target)
+	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("scanner archive path escapes extraction root: %q", name)
+	}
+	return target, nil
+}
+
+func extractZipFile(entry *zip.File, target string) error {
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return fmt.Errorf("create scanner parent directory: %w", err)
+	}
+	input, err := entry.Open()
+	if err != nil {
+		return fmt.Errorf("open scanner archive entry %q: %w", entry.Name, err)
+	}
+	permissions := entry.Mode().Perm()
+	if permissions == 0 {
+		permissions = 0o644
+	}
+	output, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, permissions)
+	if err != nil {
+		_ = input.Close()
+		return fmt.Errorf("create scanner file %q: %w", entry.Name, err)
+	}
+	_, copyErr := io.Copy(output, io.LimitReader(input, 512<<20))
+	closeInputErr := input.Close()
+	closeOutputErr := output.Close()
+	if copyErr != nil {
+		return fmt.Errorf("extract scanner file %q: %w", entry.Name, copyErr)
+	}
+	if closeInputErr != nil {
+		return fmt.Errorf("close scanner archive entry %q: %w", entry.Name, closeInputErr)
+	}
+	if closeOutputErr != nil {
+		return fmt.Errorf("close scanner file %q: %w", entry.Name, closeOutputErr)
 	}
 	return nil
 }

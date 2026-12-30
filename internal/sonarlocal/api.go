@@ -113,68 +113,84 @@ func (c *HTTPClient) getJSON(ctx context.Context, path string, query url.Values,
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		requestCtx, cancel := context.WithTimeout(ctx, c.requestTimeout)
-		request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, endpoint, nil)
-		if err != nil {
-			cancel()
-			return fmt.Errorf("create Sonar API request: %w", err)
-		}
-		request.Header.Set("Accept", "application/json")
-		if c.token != "" {
-			request.Header.Set("Authorization", "Bearer "+c.token)
-		}
-		response, err := c.client.Do(request)
-		if err != nil {
-			cancel()
-			if ctx.Err() != nil {
-				return ctx.Err()
+		response, retryable, requestErr := c.executeRequest(ctx, endpoint)
+		if requestErr != nil {
+			if !retryable {
+				return requestErr
 			}
-			lastErr = fmt.Errorf("Sonar API request failed: %w", err)
-			if attempt < c.maxAttempts {
-				if sleepErr := c.sleep(ctx, c.retryDelay(attempt)); sleepErr != nil {
-					return sleepErr
-				}
-				continue
+			lastErr = requestErr
+		} else {
+			retry, responseErr := c.handleResponse(path, response, output)
+			if responseErr == nil {
+				return nil
 			}
-			return lastErr
-		}
-		body, readErr := io.ReadAll(io.LimitReader(response.Body, 8<<20))
-		closeErr := response.Body.Close()
-		cancel()
-		if readErr != nil {
-			return fmt.Errorf("read Sonar API response: %w", readErr)
-		}
-		if closeErr != nil {
-			return fmt.Errorf("close Sonar API response: %w", closeErr)
-		}
-		if response.StatusCode >= 200 && response.StatusCode < 300 {
-			if err := json.Unmarshal(body, output); err != nil {
-				return fmt.Errorf("decode Sonar API response from %s: %w", path, err)
+			if !retry {
+				return responseErr
 			}
-			return nil
+			lastErr = responseErr
 		}
-		message := sonarErrorMessage(body, response.StatusCode)
-		message = RedactSecrets(message, c.token)
-		switch {
-		case response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden:
-			return fmt.Errorf("%w: %s", ErrAuthentication, message)
-		case response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500:
-			lastErr = fmt.Errorf("Sonar API %s: %s", path, message)
-			if attempt < c.maxAttempts {
-				if sleepErr := c.sleep(ctx, c.retryDelay(attempt)); sleepErr != nil {
-					return sleepErr
-				}
-				continue
+		if attempt < c.maxAttempts {
+			if sleepErr := c.sleep(ctx, c.retryDelay(attempt)); sleepErr != nil {
+				return sleepErr
 			}
-			return lastErr
-		default:
-			return fmt.Errorf("Sonar API %s: %s", path, message)
 		}
 	}
 	if lastErr != nil {
 		return lastErr
 	}
 	return errors.New("Sonar API request failed")
+}
+
+type apiResponse struct {
+	statusCode int
+	body       []byte
+}
+
+func (c *HTTPClient) executeRequest(ctx context.Context, endpoint string) (apiResponse, bool, error) {
+	requestCtx, cancel := context.WithTimeout(ctx, c.requestTimeout)
+	defer cancel()
+	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return apiResponse{}, false, fmt.Errorf("create Sonar API request: %w", err)
+	}
+	request.Header.Set("Accept", "application/json")
+	if c.token != "" {
+		request.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	response, err := c.client.Do(request)
+	if err != nil {
+		if ctx.Err() != nil {
+			return apiResponse{}, false, ctx.Err()
+		}
+		return apiResponse{}, true, fmt.Errorf("Sonar API request failed: %w", err)
+	}
+	body, readErr := io.ReadAll(io.LimitReader(response.Body, 8<<20))
+	closeErr := response.Body.Close()
+	if readErr != nil {
+		return apiResponse{}, false, fmt.Errorf("read Sonar API response: %w", readErr)
+	}
+	if closeErr != nil {
+		return apiResponse{}, false, fmt.Errorf("close Sonar API response: %w", closeErr)
+	}
+	return apiResponse{statusCode: response.StatusCode, body: body}, false, nil
+}
+
+func (c *HTTPClient) handleResponse(path string, response apiResponse, output any) (bool, error) {
+	if response.statusCode >= 200 && response.statusCode < 300 {
+		if err := json.Unmarshal(response.body, output); err != nil {
+			return false, fmt.Errorf("decode Sonar API response from %s: %w", path, err)
+		}
+		return false, nil
+	}
+	message := RedactSecrets(sonarErrorMessage(response.body, response.statusCode), c.token)
+	if response.statusCode == http.StatusUnauthorized || response.statusCode == http.StatusForbidden {
+		return false, fmt.Errorf("%w: %s", ErrAuthentication, message)
+	}
+	pathError := fmt.Errorf("Sonar API %s: %s", path, message)
+	if response.statusCode == http.StatusTooManyRequests || response.statusCode >= 500 {
+		return true, pathError
+	}
+	return false, pathError
 }
 
 func (c *HTTPClient) retryDelay(attempt int) time.Duration {
@@ -312,31 +328,19 @@ func (c *HTTPClient) paginate(
 	expectedTotal := -1
 	accumulated := 0
 	for page := 1; page <= c.maxPages; page++ {
-		query := url.Values{}
-		for key, values := range baseQuery {
-			for _, value := range values {
-				query.Add(key, value)
-			}
-		}
-		query.Set("ps", strconv.Itoa(c.pageSize))
-		query.Set("p", strconv.Itoa(page))
+		query := paginationQuery(baseQuery, page, c.pageSize)
 		pageCount, paging, err := fetch(ctx, query)
 		if err != nil {
 			return accumulated, err
 		}
-		if paging.PageIndex != page {
-			return accumulated, fmt.Errorf("Sonar API %s returned page %d while requesting page %d", path, paging.PageIndex, page)
-		}
-		if paging.PageSize <= 0 || paging.PageSize > 500 || paging.Total < 0 {
-			return accumulated, fmt.Errorf("Sonar API %s returned invalid paging metadata", path)
+		if err := validatePage(path, page, expectedTotal, paging); err != nil {
+			return accumulated, err
 		}
 		if expectedTotal < 0 {
 			expectedTotal = paging.Total
 			if expectedTotal > c.maxPages*c.pageSize {
 				return accumulated, fmt.Errorf("Sonar API %s requires more than %d pages", path, c.maxPages)
 			}
-		} else if paging.Total != expectedTotal {
-			return accumulated, fmt.Errorf("Sonar API %s changed total count between pages", path)
 		}
 		accumulated += pageCount
 		if accumulated > expectedTotal {
@@ -350,6 +354,31 @@ func (c *HTTPClient) paginate(
 		}
 	}
 	return accumulated, fmt.Errorf("Sonar API %s exceeded %d pages", path, c.maxPages)
+}
+
+func paginationQuery(baseQuery url.Values, page, pageSize int) url.Values {
+	query := url.Values{}
+	for key, values := range baseQuery {
+		for _, value := range values {
+			query.Add(key, value)
+		}
+	}
+	query.Set("ps", strconv.Itoa(pageSize))
+	query.Set("p", strconv.Itoa(page))
+	return query
+}
+
+func validatePage(path string, page, expectedTotal int, paging pagingInfo) error {
+	if paging.PageIndex != page {
+		return fmt.Errorf("Sonar API %s returned page %d while requesting page %d", path, paging.PageIndex, page)
+	}
+	if paging.PageSize <= 0 || paging.PageSize > 500 || paging.Total < 0 {
+		return fmt.Errorf("Sonar API %s returned invalid paging metadata", path)
+	}
+	if expectedTotal >= 0 && paging.Total != expectedTotal {
+		return fmt.Errorf("Sonar API %s changed total count between pages", path)
+	}
+	return nil
 }
 
 func (c *HTTPClient) SearchAnalyses(ctx context.Context, organization, projectKey, branch string) ([]AnalysisSummary, error) {
