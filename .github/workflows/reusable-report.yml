@@ -130,7 +130,7 @@ on:
         description: Verified exact ci-reporting release tag for release mode, empty for pre-release candidate mode.
         value: ${{ jobs.report.outputs.ci_report_version }}
       report_state:
-        description: Report generation state (built when the workflow succeeded).
+        description: Report generation state (built, failed, or not-run); independent of evidence completeness, site assembly and artifact availability.
         value: ${{ jobs.report.outputs.report_state }}
       evidence_completeness:
         description: Evidence completeness from the generated dashboard (complete, partial, incomplete, or unknown when no report was built).

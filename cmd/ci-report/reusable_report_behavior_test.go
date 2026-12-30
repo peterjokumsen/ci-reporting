@@ -1125,6 +1125,7 @@ func TestReusableReportWorkflowContracts(t *testing.T) {
 		"steps.upload-site.outputs['artifact-id']",
 		"steps.upload-site.outputs['artifact-url']",
 		"Record workflow outcome",
+		"Report generation state (built, failed, or not-run); independent of evidence completeness, site assembly and artifact availability.",
 		"if: ${{ always() && steps.build.outcome == 'success' }}",
 		"if: ${{ always() && steps.assemble.outcome == 'success' }}",
 		"steps.outcome.outputs.report_state",

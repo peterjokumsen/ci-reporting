@@ -84,7 +84,7 @@ floating fallbacks fail closed.
 | `head_sha`, `head_ref`, `event`, `conclusion`, `pr_number`, `kind` | Source provenance and derived `pr`/`nightly` kind. |
 | `tooling_source` | `release` for checksum-verified release assets or `pre-release-candidate` for pre-release validation. |
 | `ci_report_version` | Verified exact release tag in release mode; empty in candidate mode. |
-| `report_state` | Report generation state (`built` when complete; `failed` when report build failed; `not-run` when skipped before build). |
+| `report_state` | Report generation state (`built` when complete; `failed` when report build failed; `not-run` when skipped before build). Independent of evidence completeness, site assembly (`assembly_state`) and artifact availability (`report_artifact_status`, `site_artifact_status`). |
 | `evidence_completeness` | Evidence completeness from the generated dashboard (`complete`, `partial`, `incomplete`, or `unknown` when no report was built). Kept separate from source CI conclusion and report generation. |
 | `assembly_state` | Site assembly state (`assembled`, `failed`, or `not-run`). |
 | `report_artifact_status` | Report artifact availability (`available`, `failed`, or `not-attempted`). |

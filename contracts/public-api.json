@@ -541,7 +541,7 @@
           "value": "${{ jobs.report.outputs.ci_report_version }}"
         },
         "report_state": {
-          "description": "Report generation state (built when the workflow succeeded).",
+          "description": "Report generation state (built, failed, or not-run); independent of evidence completeness, site assembly and artifact availability.",
           "value": "${{ jobs.report.outputs.report_state }}"
         },
         "dashboard_status": {
