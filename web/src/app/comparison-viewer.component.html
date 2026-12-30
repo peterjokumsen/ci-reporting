@@ -135,6 +135,12 @@
       </output>
     } @else if (current.status === 'unchanged') {
       <output class="viewer-note">No visual change detected against the baseline.</output>
+    } @else if (current.status === 'not-compared') {
+      <output class="viewer-note" data-testid="not-compared-note">
+        Not compared — baseline {{ current.comparisonStatus ?? 'unavailable' }} ({{
+          current.comparisonReason ?? 'no comparable baseline'
+        }}). Only the current screenshot is available; baseline and pixel-diff modes are disabled.
+      </output>
     } @else if (effectiveViewerMode(current) === 'blink' && blinkOn()) {
       <output class="viewer-note">
         Showing {{ blinkShowCurrent() ? 'current' : 'baseline' }} frame.

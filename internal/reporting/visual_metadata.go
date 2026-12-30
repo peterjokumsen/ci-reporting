@@ -67,7 +67,7 @@ func GenerateVisualMetadata(opts VisualOptions) (VisualEvidence, screenshotrepor
 	}
 	captureStatus, captureComplete, captureDetail := resolveCapture(captureResult, captureReason, expectedAvailable, expectedCount, actualCount, missing)
 	comparisonStatus, comparisonComplete, comparisonComparable, comparisonReason := resolveComparison(
-		baseline.Status, baselineReason, opts.CompareResult,
+		baseline, opts.CompareResult, actualCount,
 	)
 	overallStatus := resolveVisualStatus(captureStatus, captureComplete, comparisonStatus)
 	overallReason := comparisonReason
@@ -105,11 +105,13 @@ func GenerateVisualMetadata(opts VisualOptions) (VisualEvidence, screenshotrepor
 		Projects: evidenceProjects,
 	}
 	metadata = screenshotreport.ReportMetadata{
-		Baseline:   baselineManifest,
-		Current:    convertCurrentContext(context, captureStatus, scope),
-		Capture:    &screenshotreport.CaptureInfo{Status: captureStatus, Scope: scope, Complete: captureComplete},
-		Comparison: &screenshotreport.ComparisonInfo{Status: comparisonStatus, Complete: comparisonComplete},
-		Projects:   projects,
+		Baseline: baselineManifest,
+		Current:  convertCurrentContext(context, captureStatus, scope),
+		Capture:  &screenshotreport.CaptureInfo{Status: captureStatus, Scope: scope, Complete: captureComplete},
+		Comparison: &screenshotreport.ComparisonInfo{
+			Status: comparisonStatus, Complete: comparisonComplete, Reason: stringPointerValue(comparisonReason),
+		},
+		Projects: projects,
 	}
 	if strings.TrimSpace(opts.MetadataOutputPath) != "" {
 		if err := writeJSON(opts.MetadataOutputPath, metadata); err != nil {
@@ -139,7 +141,10 @@ func loadOptionalContext(path string) (Context, error) {
 	return context, nil
 }
 
-const baselineSelectionMissing = "baseline-selection-missing"
+const (
+	baselineSelectionMissing   = "baseline-selection-missing"
+	reasonNoCurrentScreenshots = "no-current-screenshots"
+)
 
 func missingBaselineSelection(defaultLabel string) (screenshotreport.BaselineSelection, string, string, error) {
 	return screenshotreport.BaselineSelection{
@@ -607,15 +612,27 @@ func nonEmptyReason(reason, fallback string) string {
 	return fallback
 }
 
-func resolveComparison(baselineStatus, baselineReason, compareResult string) (string, *bool, *bool, *string) {
-	reason := baselineReason
+func resolveComparison(
+	baseline screenshotreport.BaselineSelection,
+	compareResult string,
+	actualCount int,
+) (string, *bool, *bool, *string) {
+	reason := baseline.Reason
 	if reason == "" {
 		reason = "baseline is unavailable"
 	}
-	switch baselineStatus {
+	switch baseline.Status {
 	case screenshotreport.BaselineStatusAvailable:
 		switch strings.ToLower(strings.TrimSpace(compareResult)) {
 		case "success", "succeeded":
+			if actualCount == 0 {
+				detail := reasonNoCurrentScreenshots
+				return statusNotRun, boolPtr(false), boolPtr(false), &detail
+			}
+			if !allProjectBaselinesAvailable(baseline.Projects) {
+				detail := "some projects were not compared because a compatible baseline was unavailable"
+				return "compared", boolPtr(false), boolPtr(true), &detail
+			}
 			return "compared", boolPtr(true), boolPtr(true), nil
 		case "failure", "failed":
 			detail := "visual comparison command failed"
@@ -635,6 +652,15 @@ func resolveComparison(baselineStatus, baselineReason, compareResult string) (st
 	default:
 		return "unavailable", boolPtr(false), boolPtr(false), &reason
 	}
+}
+
+func allProjectBaselinesAvailable(projects []screenshotreport.ProjectBaseline) bool {
+	for _, project := range projects {
+		if project.Status != screenshotreport.BaselineStatusAvailable {
+			return false
+		}
+	}
+	return true
 }
 
 func resolveVisualStatus(captureStatus string, captureComplete *bool, comparisonStatus string) string {
@@ -748,4 +774,11 @@ func stringPointerOrNil(value string) *string {
 		return nil
 	}
 	return &value
+}
+
+func stringPointerValue(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
 }

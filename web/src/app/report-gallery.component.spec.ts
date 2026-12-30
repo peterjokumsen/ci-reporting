@@ -150,7 +150,7 @@ describe('ReportGalleryComponent', () => {
     TestBed.resetTestingModule();
     const changes = await render({ groups: [], reportView: 'changes', changeCount: 0 });
     expect(changes.nativeElement.textContent).toContain(
-      'No changed, new or removed screenshots match the current filters. Unchanged matches stay collapsed above.',
+      'No changed, new or removed screenshots match the current filters. Unchanged and not-compared matches stay collapsed above.',
     );
     expect(changes.nativeElement.querySelector('[data-testid="unchanged-toggle"]')).not.toBeNull();
   });

@@ -28,18 +28,39 @@ const (
 	indexFileName     = "index.html"
 	defaultReportURL  = indexFileName
 	colorThreshold    = 30
+
+	statusAwaitingBaseline     = "awaiting-baseline"
+	statusUnavailable          = "unavailable"
+	statusNotRun               = "not-run"
+	statusFailed               = "failed"
+	statusUnknown              = "unknown"
+	reasonNoCompatibleBaseline = "no-compatible-baseline"
+	reasonNoBaselineAvailable  = "no-baseline-available"
+	reasonBaselineFilesMissing = "baseline-files-missing"
+	reasonNoCurrentScreenshots = "no-current-screenshots"
+	htmlDivClose               = "    </div>\n"
 )
+
+// BaselineProjectState describes baseline availability for one project.
+type BaselineProjectState struct {
+	App    string
+	Status string
+	Reason string
+}
 
 // CompareOptions configures a screenshot comparison run.
 type CompareOptions struct {
-	Current          string
-	Baseline         string
-	Output           string
-	Results          string
-	BaselineLabel    string
-	BaselineProjects []string
-	ExpectedCoverage []ExpectedScenario
-	Out              io.Writer
+	Current               string
+	Baseline              string
+	Output                string
+	Results               string
+	BaselineLabel         string
+	BaselineProjects      []string
+	BaselineStatus        string
+	BaselineReason        string
+	BaselineProjectStates []BaselineProjectState
+	ExpectedCoverage      []ExpectedScenario
+	Out                   io.Writer
 }
 
 // ExpectedScenario is the comparison-scope projection of expected screenshot coverage.
@@ -86,12 +107,13 @@ type Scope struct {
 
 // Summary holds the result counts.
 type Summary struct {
-	Changed   int `json:"changed"`
-	New       int `json:"new"`
-	Removed   int `json:"removed"`
-	Unchanged int `json:"unchanged"`
-	Current   int `json:"current"`
-	Baseline  int `json:"baseline"`
+	Changed     int `json:"changed"`
+	New         int `json:"new"`
+	Removed     int `json:"removed"`
+	Unchanged   int `json:"unchanged"`
+	NotCompared int `json:"notCompared"`
+	Current     int `json:"current"`
+	Baseline    int `json:"baseline"`
 }
 
 // Assets are the relative report paths for one changed screenshot.
@@ -125,15 +147,52 @@ type ScreenshotEntry struct {
 	Asset  string `json:"asset"`
 }
 
+// NotComparedEntry describes a current screenshot that was not compared
+// because no compatible baseline was available for its project.
+type NotComparedEntry struct {
+	App    string `json:"app"`
+	Device string `json:"device"`
+	State  string `json:"state"`
+	Key    string `json:"key"`
+	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// ProjectComparison records the per-project comparison outcome.
+type ProjectComparison struct {
+	App                 string `json:"app"`
+	Status              string `json:"status"`
+	Reason              string `json:"reason,omitempty"`
+	BaselineScreenshots int    `json:"baselineScreenshots"`
+	CurrentScreenshots  int    `json:"currentScreenshots"`
+	Changed             int    `json:"changed"`
+	New                 int    `json:"new"`
+	Removed             int    `json:"removed"`
+	Unchanged           int    `json:"unchanged"`
+	NotCompared         int    `json:"notCompared"`
+}
+
+// ComparisonOutcome records explicit comparison availability. Its presence
+// distinguishes explicit result lists from legacy results files.
+type ComparisonOutcome struct {
+	Status   string              `json:"status"`
+	Complete bool                `json:"complete"`
+	Reason   string              `json:"reason,omitempty"`
+	Projects []ProjectComparison `json:"projects"`
+}
+
 // Results is the machine-readable comparison output.
 type Results struct {
-	Baseline       BaselineInfo      `json:"baseline"`
-	Current        CurrentInfo       `json:"current"`
-	Scope          Scope             `json:"scope"`
-	Summary        Summary           `json:"summary"`
-	Changed        []ChangedEntry    `json:"changed"`
-	NewScreenshots []ScreenshotEntry `json:"newScreenshots"`
-	Removed        []ScreenshotEntry `json:"removed"`
+	Baseline       BaselineInfo       `json:"baseline"`
+	Current        CurrentInfo        `json:"current"`
+	Scope          Scope              `json:"scope"`
+	Summary        Summary            `json:"summary"`
+	Comparison     *ComparisonOutcome `json:"comparison,omitempty"`
+	Changed        []ChangedEntry     `json:"changed"`
+	NewScreenshots []ScreenshotEntry  `json:"newScreenshots"`
+	Removed        []ScreenshotEntry  `json:"removed"`
+	Unchanged      []ScreenshotEntry  `json:"unchanged"`
+	NotCompared    []NotComparedEntry `json:"notCompared"`
 }
 
 type screenshotFile struct {
@@ -165,11 +224,25 @@ type comparisonEntry struct {
 }
 
 type comparisonCollection struct {
-	currentApps    map[string]bool
-	changed        []ChangedEntry
-	newScreenshots []ScreenshotEntry
-	removed        []ScreenshotEntry
-	unchanged      int
+	currentApps     map[string]bool
+	changed         []ChangedEntry
+	newScreenshots  []ScreenshotEntry
+	removed         []ScreenshotEntry
+	unchanged       []ScreenshotEntry
+	notCompared     []NotComparedEntry
+	projectOutcomes map[string]comparisonProjectCounter
+}
+
+type comparisonProjectCounter struct {
+	status              string
+	reason              string
+	baselineScreenshots int
+	currentScreenshots  int
+	changed             int
+	new                 int
+	removed             int
+	unchanged           int
+	notCompared         int
 }
 
 var nonAnchorCharacters = regexp.MustCompile(`[^a-zA-Z0-9_-]+`)
@@ -213,27 +286,29 @@ func Compare(opts CompareOptions) error {
 	if err != nil {
 		return err
 	}
-	scoped := normalizeScopeProjects(opts.BaselineProjects)
-	if len(scoped) > 0 {
-		currentFiles = filterScreenshotsByApp(currentFiles, scoped)
-		baselineFiles = filterScreenshotsByApp(baselineFiles, scoped)
-	}
+	allBaselineCount := len(baselineFiles)
+	comparedApps, appStates := resolveComparisonStates(currentFiles, baselineFiles, opts)
+	baselineFiles = filterScreenshotsByApp(baselineFiles, comparedApps)
 	incompleteApps := incompleteCurrentApps(currentFiles, opts.ExpectedCoverage)
 	if err := os.MkdirAll(outputDir, 0o755); err != nil {
 		return err
 	}
-	collection, err := collectComparison(currentFiles, baselineFiles, outputDir, incompleteApps)
+	collection, err := collectComparison(
+		currentFiles, baselineFiles, outputDir, incompleteApps, comparedApps, appStates,
+	)
 	if err != nil {
 		return err
 	}
 
 	results := buildResults(resultsInput{
-		currentDir:    currentDir,
-		baselineDir:   baselineDir,
-		baselineLabel: baselineLabel,
-		currentFiles:  currentFiles,
-		baselineFiles: baselineFiles,
-		collection:    collection,
+		currentDir:       currentDir,
+		baselineDir:      baselineDir,
+		baselineLabel:    baselineLabel,
+		currentFiles:     currentFiles,
+		baselineFiles:    baselineFiles,
+		collection:       collection,
+		allBaselineFiles: allBaselineCount,
+		opts:             opts,
 	})
 	if err := writeComparisonOutputs(outputDir, resultsFile, results); err != nil {
 		return err
@@ -241,11 +316,12 @@ func Compare(opts CompareOptions) error {
 	if opts.Out != nil {
 		fmt.Fprintf(
 			opts.Out,
-			"Visual comparison complete: %d changed, %d new, %d removed, %d unchanged.\nReport: %s\nResults: %s\n",
+			"Visual comparison complete: %d changed, %d new, %d removed, %d unchanged, %d not compared.\nReport: %s\nResults: %s\n",
 			results.Summary.Changed,
 			results.Summary.New,
 			results.Summary.Removed,
 			results.Summary.Unchanged,
+			results.Summary.NotCompared,
 			filepath.Join(outputDir, indexFileName),
 			resultsFile,
 		)
@@ -254,12 +330,14 @@ func Compare(opts CompareOptions) error {
 }
 
 type resultsInput struct {
-	currentDir    string
-	baselineDir   string
-	baselineLabel string
-	currentFiles  map[string]screenshotFile
-	baselineFiles map[string]screenshotFile
-	collection    comparisonCollection
+	currentDir       string
+	baselineDir      string
+	baselineLabel    string
+	currentFiles     map[string]screenshotFile
+	baselineFiles    map[string]screenshotFile
+	collection       comparisonCollection
+	allBaselineFiles int
+	opts             CompareOptions
 }
 
 func buildResults(input resultsInput) Results {
@@ -268,16 +346,14 @@ func buildResults(input resultsInput) Results {
 		value := input.baselineDir
 		baselineDirectory = &value
 	}
-	apps := make([]string, 0, len(input.collection.currentApps))
-	for app := range input.collection.currentApps {
-		apps = append(apps, app)
-	}
-	sort.Strings(apps)
+	apps := sortedAppSet(input.collection.currentApps)
+	projects := buildProjectComparisons(input.collection, input.baselineFiles, apps)
+	comparison := buildComparisonOutcome(input.opts, projects)
 	return Results{
 		Baseline: BaselineInfo{
 			Label:           input.baselineLabel,
 			Directory:       baselineDirectory,
-			ScreenshotCount: len(input.baselineFiles),
+			ScreenshotCount: input.allBaselineFiles,
 		},
 		Current: CurrentInfo{
 			Directory:       input.currentDir,
@@ -285,17 +361,112 @@ func buildResults(input resultsInput) Results {
 		},
 		Scope: Scope{Apps: apps},
 		Summary: Summary{
-			Changed:   len(input.collection.changed),
-			New:       len(input.collection.newScreenshots),
-			Removed:   len(input.collection.removed),
-			Unchanged: input.collection.unchanged,
-			Current:   len(input.currentFiles),
-			Baseline:  len(input.baselineFiles),
+			Changed:     len(input.collection.changed),
+			New:         len(input.collection.newScreenshots),
+			Removed:     len(input.collection.removed),
+			Unchanged:   len(input.collection.unchanged),
+			NotCompared: len(input.collection.notCompared),
+			Current:     len(input.currentFiles),
+			Baseline:    input.allBaselineFiles,
 		},
+		Comparison:     comparison,
 		Changed:        input.collection.changed,
 		NewScreenshots: input.collection.newScreenshots,
 		Removed:        input.collection.removed,
+		Unchanged:      input.collection.unchanged,
+		NotCompared:    input.collection.notCompared,
 	}
+}
+
+func sortedAppSet(apps map[string]bool) []string {
+	values := make([]string, 0, len(apps))
+	for app := range apps {
+		values = append(values, app)
+	}
+	sort.Strings(values)
+	return values
+}
+
+func buildProjectComparisons(
+	collection comparisonCollection,
+	baselineFiles map[string]screenshotFile,
+	apps []string,
+) []ProjectComparison {
+	baselineCounts := map[string]int{}
+	for _, file := range baselineFiles {
+		baselineCounts[file.app]++
+	}
+	projects := make([]ProjectComparison, 0, len(apps))
+	for _, app := range apps {
+		counter := collection.projectOutcomes[app]
+		projects = append(projects, ProjectComparison{
+			App:                 app,
+			Status:              nonEmpty(counter.status, "compared"),
+			Reason:              counter.reason,
+			BaselineScreenshots: baselineCounts[app],
+			CurrentScreenshots:  counter.currentScreenshots,
+			Changed:             counter.changed,
+			New:                 counter.new,
+			Removed:             counter.removed,
+			Unchanged:           counter.unchanged,
+			NotCompared:         counter.notCompared,
+		})
+	}
+	return projects
+}
+
+func buildComparisonOutcome(opts CompareOptions, projects []ProjectComparison) *ComparisonOutcome {
+	if len(projects) == 0 {
+		return &ComparisonOutcome{
+			Status:   statusNotRun,
+			Complete: false,
+			Reason:   reasonNoCurrentScreenshots,
+			Projects: projects,
+		}
+	}
+	outcome := &ComparisonOutcome{Status: "compared", Complete: true, Projects: projects}
+	compared := 0
+	notCompared := 0
+	for _, project := range projects {
+		if project.Status == "compared" {
+			compared++
+		} else {
+			notCompared++
+		}
+	}
+	if notCompared == 0 {
+		return outcome
+	}
+	if compared > 0 {
+		outcome.Complete = false
+		outcome.Reason = "some-projects-not-compared"
+		return outcome
+	}
+	outcome.Complete = false
+	outcome.Status = overallNotComparedStatus(opts, projects)
+	if outcome.Reason == "" {
+		outcome.Reason = nonEmpty(opts.BaselineReason, projects[0].Reason)
+	}
+	return outcome
+}
+
+func overallNotComparedStatus(opts CompareOptions, projects []ProjectComparison) string {
+	if opts.BaselineStatus == statusAwaitingBaseline || opts.BaselineStatus == statusUnavailable {
+		return opts.BaselineStatus
+	}
+	for _, project := range projects {
+		if project.Status == statusUnavailable {
+			return statusUnavailable
+		}
+	}
+	return statusAwaitingBaseline
+}
+
+func nonEmpty(value, fallback string) string {
+	if strings.TrimSpace(value) != "" {
+		return value
+	}
+	return fallback
 }
 
 func writeComparisonOutputs(outputDir, resultsFile string, results Results) error {
@@ -386,6 +557,165 @@ func normalizeScopeProjects(projects []string) map[string]bool {
 	return scoped
 }
 
+type appComparisonState struct {
+	compared bool
+	status   string
+	reason   string
+}
+
+func resolveComparisonStates(
+	currentFiles, baselineFiles map[string]screenshotFile,
+	opts CompareOptions,
+) (map[string]bool, map[string]appComparisonState) {
+	projectStates := map[string]BaselineProjectState{}
+	for _, project := range opts.BaselineProjectStates {
+		app := strings.TrimSpace(project.App)
+		if app == "" {
+			continue
+		}
+		projectStates[app] = project
+	}
+	scoped := normalizeScopeProjects(opts.BaselineProjects)
+	baselineApps := appsWithFiles(baselineFiles)
+	anyBaseline := len(baselineFiles) > 0
+	currentApps := map[string]bool{}
+	for _, file := range currentFiles {
+		currentApps[file.app] = true
+	}
+	compared := map[string]bool{}
+	states := map[string]appComparisonState{}
+	for _, app := range sortedAppSet(currentApps) {
+		state := resolveAppComparisonState(app, projectStates, scoped, baselineApps, anyBaseline, opts)
+		if state.compared {
+			compared[app] = true
+		}
+		states[app] = state
+	}
+	return compared, states
+}
+
+func appsWithFiles(files map[string]screenshotFile) map[string]bool {
+	apps := map[string]bool{}
+	for _, file := range files {
+		apps[file.app] = true
+	}
+	return apps
+}
+
+func resolveAppComparisonState(
+	app string,
+	projectStates map[string]BaselineProjectState,
+	scoped, baselineApps map[string]bool,
+	anyBaseline bool,
+	opts CompareOptions,
+) appComparisonState {
+	hasAppBaseline := baselineApps[app]
+	if project, ok := projectStates[app]; ok {
+		return resolveProjectComparisonState(project, hasAppBaseline, opts.BaselineReason)
+	}
+	if len(scoped) > 0 {
+		return resolveScopedComparisonState(app, scoped, baselineApps, anyBaseline, opts.BaselineReason)
+	}
+	if len(projectStates) > 0 {
+		return resolveProjectStatesFallback(opts)
+	}
+	return resolveDefaultComparisonState(hasAppBaseline, anyBaseline, opts)
+}
+
+func resolveProjectComparisonState(project BaselineProjectState, hasAppBaseline bool, baselineReason string) appComparisonState {
+	if strings.EqualFold(strings.TrimSpace(project.Status), "available") {
+		if !hasAppBaseline {
+			return appComparisonState{status: statusUnavailable, reason: reasonBaselineFilesMissing}
+		}
+		return appComparisonState{compared: true}
+	}
+	return appComparisonState{
+		status: normalizeNotComparedStatus(project.Status),
+		reason: nonEmpty(project.Reason, baselineReason),
+	}
+}
+
+func resolveScopedComparisonState(
+	app string,
+	scoped, baselineApps map[string]bool,
+	anyBaseline bool,
+	baselineReason string,
+) appComparisonState {
+	if !scoped[app] {
+		return appComparisonState{
+			status: statusAwaitingBaseline,
+			reason: nonEmpty(baselineReason, reasonNoCompatibleBaseline),
+		}
+	}
+	if !baselineApps[app] {
+		if !anyBaseline {
+			return appComparisonState{status: statusAwaitingBaseline, reason: reasonNoBaselineAvailable}
+		}
+		return appComparisonState{status: statusUnavailable, reason: reasonBaselineFilesMissing}
+	}
+	return appComparisonState{compared: true}
+}
+
+func resolveProjectStatesFallback(opts CompareOptions) appComparisonState {
+	status := opts.BaselineStatus
+	if status != statusAwaitingBaseline && status != statusUnavailable {
+		status = statusAwaitingBaseline
+	}
+	return appComparisonState{
+		status: status,
+		reason: nonEmpty(opts.BaselineReason, reasonNoCompatibleBaseline),
+	}
+}
+
+func resolveDefaultComparisonState(hasAppBaseline, anyBaseline bool, opts CompareOptions) appComparisonState {
+	switch opts.BaselineStatus {
+	case "", "available":
+		if hasAppBaseline {
+			return appComparisonState{compared: true}
+		}
+		if !anyBaseline {
+			return appComparisonState{status: statusAwaitingBaseline, reason: reasonNoBaselineAvailable}
+		}
+		return appComparisonState{status: statusAwaitingBaseline, reason: reasonNoCompatibleBaseline}
+	case statusAwaitingBaseline, statusUnavailable:
+		return appComparisonState{
+			status: opts.BaselineStatus,
+			reason: nonEmpty(opts.BaselineReason, defaultNotComparedReason(opts.BaselineStatus)),
+		}
+	default:
+		status := normalizeNotComparedStatus(opts.BaselineStatus)
+		return appComparisonState{
+			status: status,
+			reason: nonEmpty(opts.BaselineReason, defaultNotComparedReason(status)),
+		}
+	}
+}
+
+func normalizeNotComparedStatus(value string) string {
+	status := strings.ToLower(strings.TrimSpace(value))
+	switch status {
+	case statusAwaitingBaseline, statusUnavailable, statusNotRun, statusFailed, statusUnknown:
+		return status
+	default:
+		return statusUnavailable
+	}
+}
+
+func defaultNotComparedReason(status string) string {
+	switch status {
+	case statusAwaitingBaseline:
+		return "no-prior-baseline"
+	case statusNotRun:
+		return "comparison-not-run"
+	case statusFailed:
+		return "comparison-failed"
+	case statusUnknown:
+		return "comparison-status-unknown"
+	default:
+		return "baseline-unavailable"
+	}
+}
+
 func filterScreenshotsByApp(
 	files map[string]screenshotFile,
 	apps map[string]bool,
@@ -431,7 +761,7 @@ func expectedRequirementsByApp(expected []ExpectedScenario) map[string]map[strin
 
 func scenarioRequiresCapture(scenario ExpectedScenario) bool {
 	switch scenario.Outcome {
-	case "not-applicable", "unsupported", "not-run", "unknown":
+	case "not-applicable", "unsupported", statusNotRun, "unknown":
 		return false
 	default:
 		return true
@@ -465,12 +795,27 @@ func missingExpectedScenario(required, actual map[string]bool) bool {
 func collectComparison(
 	currentFiles, baselineFiles map[string]screenshotFile,
 	outputDir string,
-	incompleteApps map[string]bool,
+	incompleteApps, comparedApps map[string]bool,
+	appStates map[string]appComparisonState,
 ) (comparisonCollection, error) {
-	currentApps := map[string]bool{}
-	for _, file := range currentFiles {
-		currentApps[file.app] = true
+	collection := newComparisonCollection(currentFiles)
+	for _, key := range comparisonKeys(currentFiles, baselineFiles) {
+		current, hasCurrent := currentFiles[key]
+		if hasCurrent && !comparedApps[current.app] {
+			recordNotComparedEntry(&collection, key, current, appStates[current.app])
+			continue
+		}
+		result, err := compareEntry(key, currentFiles, baselineFiles, collection.currentApps, incompleteApps, outputDir)
+		if err != nil {
+			return comparisonCollection{}, err
+		}
+		applyComparisonResult(&collection, result)
 	}
+	finalizeProjectOutcomes(&collection, currentFiles, comparedApps)
+	return collection, nil
+}
+
+func comparisonKeys(currentFiles, baselineFiles map[string]screenshotFile) []string {
 	keys := make([]string, 0, len(currentFiles)+len(baselineFiles))
 	for key := range currentFiles {
 		keys = append(keys, key)
@@ -481,21 +826,60 @@ func collectComparison(
 		}
 	}
 	sort.Strings(keys)
+	return keys
+}
 
-	collection := comparisonCollection{
-		currentApps:    currentApps,
-		changed:        make([]ChangedEntry, 0),
-		newScreenshots: make([]ScreenshotEntry, 0),
-		removed:        make([]ScreenshotEntry, 0),
+func newComparisonCollection(currentFiles map[string]screenshotFile) comparisonCollection {
+	currentApps := map[string]bool{}
+	for _, file := range currentFiles {
+		currentApps[file.app] = true
 	}
-	for _, key := range keys {
-		result, err := compareEntry(key, currentFiles, baselineFiles, currentApps, incompleteApps, outputDir)
-		if err != nil {
-			return comparisonCollection{}, err
+	return comparisonCollection{
+		currentApps:     currentApps,
+		changed:         make([]ChangedEntry, 0),
+		newScreenshots:  make([]ScreenshotEntry, 0),
+		removed:         make([]ScreenshotEntry, 0),
+		unchanged:       make([]ScreenshotEntry, 0),
+		notCompared:     make([]NotComparedEntry, 0),
+		projectOutcomes: map[string]comparisonProjectCounter{},
+	}
+}
+
+func recordNotComparedEntry(
+	collection *comparisonCollection,
+	key string,
+	current screenshotFile,
+	state appComparisonState,
+) {
+	collection.notCompared = append(collection.notCompared, NotComparedEntry{
+		App: current.app, Device: current.device, State: current.state, Key: key,
+		Status: state.status, Reason: state.reason,
+	})
+	counter := collection.projectOutcomes[current.app]
+	counter.status = state.status
+	counter.reason = state.reason
+	counter.notCompared++
+	collection.projectOutcomes[current.app] = counter
+}
+
+func finalizeProjectOutcomes(
+	collection *comparisonCollection,
+	currentFiles map[string]screenshotFile,
+	comparedApps map[string]bool,
+) {
+	for app := range collection.currentApps {
+		counter := collection.projectOutcomes[app]
+		if comparedApps[app] {
+			counter.status = "compared"
+			counter.reason = ""
 		}
-		applyComparisonResult(&collection, result)
+		for _, file := range currentFiles {
+			if file.app == app {
+				counter.currentScreenshots++
+			}
+		}
+		collection.projectOutcomes[app] = counter
 	}
-	return collection, nil
 }
 
 func applyComparisonResult(collection *comparisonCollection, result *comparisonEntry) {
@@ -505,13 +889,34 @@ func applyComparisonResult(collection *comparisonCollection, result *comparisonE
 	switch result.kind {
 	case "changed":
 		collection.changed = append(collection.changed, *result.changed)
+		incrementProjectCounter(collection, result.changed.App, "changed")
 	case "new":
 		collection.newScreenshots = append(collection.newScreenshots, *result.screenshot)
+		incrementProjectCounter(collection, result.screenshot.App, "new")
 	case "removed":
 		collection.removed = append(collection.removed, *result.screenshot)
+		incrementProjectCounter(collection, result.screenshot.App, "removed")
 	default:
-		collection.unchanged++
+		if result.screenshot != nil {
+			collection.unchanged = append(collection.unchanged, *result.screenshot)
+			incrementProjectCounter(collection, result.screenshot.App, "unchanged")
+		}
 	}
+}
+
+func incrementProjectCounter(collection *comparisonCollection, app, kind string) {
+	counter := collection.projectOutcomes[app]
+	switch kind {
+	case "changed":
+		counter.changed++
+	case "new":
+		counter.new++
+	case "removed":
+		counter.removed++
+	case "unchanged":
+		counter.unchanged++
+	}
+	collection.projectOutcomes[app] = counter
 }
 
 func compareEntry(
@@ -548,7 +953,11 @@ func compareEntry(
 		return nil, err
 	}
 	if !comparison.changed {
-		return &comparisonEntry{kind: "unchanged"}, nil
+		entry := ScreenshotEntry{
+			App: current.app, Device: current.device, State: current.state, Key: key,
+			Anchor: anchorFor("unchanged", current.app, current.device, current.state),
+		}
+		return &comparisonEntry{kind: "unchanged", screenshot: &entry}, nil
 	}
 	entry, err := recordChangedScreenshot(current, previous, comparison, key, outputDir)
 	if err != nil {
@@ -750,11 +1159,12 @@ func renderReport(results Results) string {
 	fmt.Fprintf(&builder, "    <p>Baseline: %s</p>\n", html.EscapeString(results.Baseline.Label))
 	fmt.Fprintf(
 		&builder,
-		"    <div class=\"summary\">\n      <span>Changed: <strong>%d</strong></span>\n      <span>New: <strong>%d</strong></span>\n      <span>Removed: <strong>%d</strong></span>\n      <span>Unchanged omitted: <strong>%d</strong></span>\n    </div>\n",
+		"    <div class=\"summary\">\n      <span>Changed: <strong>%d</strong></span>\n      <span>New: <strong>%d</strong></span>\n      <span>Removed: <strong>%d</strong></span>\n      <span>Unchanged omitted: <strong>%d</strong></span>\n      <span>Not compared: <strong>%d</strong></span>\n    </div>\n",
 		results.Summary.Changed,
 		results.Summary.New,
 		results.Summary.Removed,
 		results.Summary.Unchanged,
+		results.Summary.NotCompared,
 	)
 	renderReportSections(&builder, results)
 	builder.WriteString("  </body>\n</html>\n")
@@ -775,14 +1185,27 @@ func renderReportSections(builder *strings.Builder, results Results) {
 		for _, entry := range results.NewScreenshots {
 			renderTile(builder, entry, "new")
 		}
-		builder.WriteString("    </div>\n")
+		builder.WriteString(htmlDivClose)
 	}
 	if len(results.Removed) > 0 {
 		builder.WriteString("    <h2>Removed screenshots</h2>\n    <div class=\"tiles\">\n")
 		for _, entry := range results.Removed {
 			renderTile(builder, entry, "removed")
 		}
-		builder.WriteString("    </div>\n")
+		builder.WriteString(htmlDivClose)
+	}
+	if len(results.NotCompared) > 0 {
+		builder.WriteString("    <h2>Not compared screenshots</h2>\n    <div class=\"tiles\">\n")
+		for _, entry := range results.NotCompared {
+			label := html.EscapeString(entry.App + " / " + entry.Device + " / " + entry.State + " (" + entry.Status + ")")
+			fmt.Fprintf(
+				builder,
+				"      <div class=\"tile\">\n        <figcaption>%s</figcaption>\n        <p>%s</p>\n      </div>\n",
+				label,
+				html.EscapeString(entry.Reason),
+			)
+		}
+		builder.WriteString(htmlDivClose)
 	}
 }
 
@@ -871,44 +1294,68 @@ func renderSummary(results Results, reportURL, galleryURL string) string {
 		fmt.Sprintf("- New: **%d**", results.Summary.New),
 		fmt.Sprintf("- Removed: **%d**", results.Summary.Removed),
 		fmt.Sprintf("- Unchanged (omitted): %d", results.Summary.Unchanged),
+		fmt.Sprintf("- Not compared: **%d**", results.Summary.NotCompared),
 		fmt.Sprintf("- [Visual diff report](%s) (`web-screenshot-diff` artifact → `index.html`)", reportURL),
 	}
 	if galleryURL != "" {
 		lines = append(lines, fmt.Sprintf("- [Browse screenshot gallery](%s)", galleryURL))
 	}
 	lines = append(lines, "")
-	if len(results.Changed) == 0 && len(results.NewScreenshots) == 0 && len(results.Removed) == 0 {
-		lines = append(lines, "No visual screenshot changes detected.", "")
+	if noComparedChanges(results) {
+		if len(results.NotCompared) > 0 {
+			lines = append(lines, "No compared screenshot changes detected; some screenshots were not compared.", "")
+		} else {
+			lines = append(lines, "No visual screenshot changes detected.", "")
+		}
 		return strings.Join(lines, "\n") + "\n"
 	}
+	lines = appendComparisonSections(lines, results, reportURL)
+	return strings.Join(lines, "\n") + "\n"
+}
+
+func noComparedChanges(results Results) bool {
+	return len(results.Changed) == 0 && len(results.NewScreenshots) == 0 && len(results.Removed) == 0
+}
+
+func appendComparisonSections(lines []string, results Results, reportURL string) []string {
 	if len(results.Changed) > 0 {
 		lines = appendChangedSummary(lines, results.Changed, reportURL)
 	}
-	if len(results.NewScreenshots) > 0 {
-		lines = append(lines,
-			"#### New screenshots",
-			"",
-			"| App | Device | State | Details |",
-			"| --- | --- | --- | --- |",
-		)
-		for _, entry := range results.NewScreenshots {
-			lines = append(lines, fmt.Sprintf("| %s | %s | %s | [screenshot](%s) |", entry.App, entry.Device, entry.State, reportURL))
-		}
-		lines = append(lines, "")
+	lines = appendScreenshotSummary(lines, results.NewScreenshots, "New screenshots", "screenshot", reportURL)
+	lines = appendScreenshotSummary(lines, results.Removed, "Removed screenshots", "previous screenshot", reportURL)
+	return appendNotComparedSummary(lines, results.NotCompared)
+}
+
+func appendScreenshotSummary(lines []string, entries []ScreenshotEntry, heading, linkLabel, reportURL string) []string {
+	if len(entries) == 0 {
+		return lines
 	}
-	if len(results.Removed) > 0 {
-		lines = append(lines,
-			"#### Removed screenshots",
-			"",
-			"| App | Device | State | Details |",
-			"| --- | --- | --- | --- |",
-		)
-		for _, entry := range results.Removed {
-			lines = append(lines, fmt.Sprintf("| %s | %s | %s | [previous screenshot](%s) |", entry.App, entry.Device, entry.State, reportURL))
-		}
-		lines = append(lines, "")
+	lines = append(lines,
+		"#### "+heading,
+		"",
+		"| App | Device | State | Details |",
+		"| --- | --- | --- | --- |",
+	)
+	for _, entry := range entries {
+		lines = append(lines, fmt.Sprintf("| %s | %s | %s | [%s](%s) |", entry.App, entry.Device, entry.State, linkLabel, reportURL))
 	}
-	return strings.Join(lines, "\n") + "\n"
+	return append(lines, "")
+}
+
+func appendNotComparedSummary(lines []string, entries []NotComparedEntry) []string {
+	if len(entries) == 0 {
+		return lines
+	}
+	lines = append(lines,
+		"#### Not compared screenshots",
+		"",
+		"| App | Device | State | Status | Reason |",
+		"| --- | --- | --- | --- | --- |",
+	)
+	for _, entry := range entries {
+		lines = append(lines, fmt.Sprintf("| %s | %s | %s | %s | %s |", entry.App, entry.Device, entry.State, entry.Status, entry.Reason))
+	}
+	return append(lines, "")
 }
 
 func appendChangedSummary(lines []string, entries []ChangedEntry, reportURL string) []string {

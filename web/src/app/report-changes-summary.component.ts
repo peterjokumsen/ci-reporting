@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { formatInteger } from './report-display';
 
 @Component({
@@ -15,9 +15,12 @@ import { formatInteger } from './report-display';
         <span class="changes-breakdown">
           {{ format(changedCount()) }} changed · {{ format(newCount()) }} new ·
           {{ format(removedCount()) }} removed
+          @if (notComparedCount() > 0) {
+            · {{ format(notComparedCount()) }} not compared
+          }
         </span>
       </p>
-      @if (unchangedCount() > 0) {
+      @if (unchangedCount() + notComparedCount() > 0) {
         <button
           type="button"
           class="reset-button unchanged-toggle"
@@ -26,8 +29,7 @@ import { formatInteger } from './report-display';
           aria-controls="changes-unchanged"
           (click)="toggleUnchanged.emit()"
         >
-          {{ showUnchanged() ? 'Hide' : 'Show' }}
-          {{ format(unchangedCount()) }} unchanged screenshot{{ unchangedCount() === 1 ? '' : 's' }}
+          {{ showUnchanged() ? 'Hide' : 'Show' }} {{ hiddenLabel() }}
         </button>
       }
     </section>
@@ -67,10 +69,25 @@ import { formatInteger } from './report-display';
 export class ReportChangesSummaryComponent {
   readonly changeCount = input.required<number>();
   readonly unchangedCount = input.required<number>();
+  readonly notComparedCount = input(0);
   readonly changedCount = input(0);
   readonly newCount = input(0);
   readonly removedCount = input(0);
   readonly showUnchanged = input.required<boolean>();
   readonly toggleUnchanged = output<void>();
   readonly format = formatInteger;
+  readonly hiddenLabel = computed(() => {
+    const parts: string[] = [];
+    const unchanged = this.unchangedCount();
+    const notCompared = this.notComparedCount();
+    if (unchanged > 0) {
+      parts.push(`${formatInteger(unchanged)} unchanged screenshot${unchanged === 1 ? '' : 's'}`);
+    }
+    if (notCompared > 0) {
+      parts.push(
+        `${formatInteger(notCompared)} not compared screenshot${notCompared === 1 ? '' : 's'}`,
+      );
+    }
+    return parts.join(' and ');
+  });
 }

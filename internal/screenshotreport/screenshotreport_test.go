@@ -131,6 +131,46 @@ func TestManifestValidate(t *testing.T) {
 		"changed pixel counts": func(m *Manifest) {
 			m.Entries[0].DiffPixels = 0
 		},
+		"not compared without status": func(m *Manifest) {
+			m.Entries[0].Status = StatusNotCompared
+			m.Entries[0].ComparisonStatus = ""
+			m.Entries[0].ComparisonReason = "missing baseline"
+			m.Entries[0].Images = Images{Current: m.Entries[0].Images.Current}
+			m.Summary = SummaryForEntries(m.Entries)
+		},
+		"not compared without reason": func(m *Manifest) {
+			m.Entries[0].Status = StatusNotCompared
+			m.Entries[0].ComparisonStatus = "awaiting-baseline"
+			m.Entries[0].ComparisonReason = ""
+			m.Entries[0].Images = Images{Current: m.Entries[0].Images.Current}
+			m.Summary = SummaryForEntries(m.Entries)
+		},
+		"not compared with diff asset": func(m *Manifest) {
+			m.Entries[0].Status = StatusNotCompared
+			m.Entries[0].ComparisonStatus = "unavailable"
+			m.Entries[0].ComparisonReason = "baseline-unavailable"
+			m.Entries[0].DiffPixels = 0
+			m.Entries[0].ComparisonPixels = 0
+			m.Summary = SummaryForEntries(m.Entries)
+		},
+		"unchanged with comparison state": func(m *Manifest) {
+			m.Entries[0].Status = StatusUnchanged
+			m.Entries[0].ComparisonStatus = "awaiting-baseline"
+			m.Entries[0].ComparisonReason = "no-prior-baseline"
+			m.Entries[0].DiffPixels = 0
+			m.Entries[0].ComparisonPixels = 0
+			m.Entries[0].Images = Images{Current: m.Entries[0].Images.Current}
+			m.Summary = SummaryForEntries(m.Entries)
+		},
+		"not compared with diff pixels": func(m *Manifest) {
+			m.Entries[0].Status = StatusNotCompared
+			m.Entries[0].ComparisonStatus = "unavailable"
+			m.Entries[0].ComparisonReason = "baseline-unavailable"
+			m.Entries[0].DiffPixels = 1
+			m.Entries[0].ComparisonPixels = 100
+			m.Entries[0].Images = Images{Current: m.Entries[0].Images.Current}
+			m.Summary = SummaryForEntries(m.Entries)
+		},
 	}
 	for name, mutate := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -237,7 +277,7 @@ func TestBuildWebReportEndToEnd(t *testing.T) {
 	}
 }
 
-func TestBuildWebReportWithoutResultsMarksUnchanged(t *testing.T) {
+func TestBuildWebReportWithoutResultsMarksNotCompared(t *testing.T) {
 	root := t.TempDir()
 	current := filepath.Join(root, "current")
 	writePNG(t, filepath.Join(current, "consumer-shell", "pixel-7", "ready.png"), testWhite)
@@ -249,8 +289,16 @@ func TestBuildWebReportWithoutResultsMarksUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(manifest.Entries) != 1 || manifest.Entries[0].Status != StatusUnchanged {
+	if len(manifest.Entries) != 1 || manifest.Entries[0].Status != StatusNotCompared ||
+		manifest.Entries[0].ComparisonStatus != "awaiting-baseline" ||
+		manifest.Entries[0].ComparisonReason != "no-prior-baseline" {
 		t.Fatalf("entries = %+v", manifest.Entries)
+	}
+	if manifest.Summary.Unchanged != 0 || manifest.Summary.NotCompared != 1 {
+		t.Fatalf("summary = %+v", manifest.Summary)
+	}
+	if manifest.Entries[0].Images.Previous != "" || manifest.Entries[0].Images.Diff != "" {
+		t.Fatalf("not-compared entry fabricated comparison assets: %+v", manifest.Entries[0])
 	}
 	if manifest.Baseline.Label != "none (no baseline found)" {
 		t.Fatalf("baseline = %+v", manifest.Baseline)
@@ -558,6 +606,29 @@ func TestBuildWebReportIncludesOptionalProvenance(t *testing.T) {
 	}
 	if loaded.Current == nil || loaded.Capture == nil || loaded.Comparison == nil {
 		t.Fatalf("loaded manifest missing provenance: %+v", loaded)
+	}
+}
+
+func TestBuildWebReportEmptyCaptureDowngradesCompleteComparison(t *testing.T) {
+	root := t.TempDir()
+	complete := true
+	manifest, err := BuildWebReport(BuildOptions{
+		Current: filepath.Join(root, "empty-current"),
+		Output:  filepath.Join(root, "report"),
+		Comparison: &ComparisonInfo{
+			Status:   "compared",
+			Complete: &complete,
+			Reason:   "claimed-complete",
+		},
+		GeneratedAt: time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Comparison == nil || manifest.Comparison.Status != "not-run" ||
+		manifest.Comparison.Complete == nil || *manifest.Comparison.Complete ||
+		manifest.Comparison.Reason != "no-current-screenshots" {
+		t.Fatalf("empty capture comparison = %+v", manifest.Comparison)
 	}
 }
 
@@ -1026,3 +1097,113 @@ func TestAssembleSiteAddsRootThemeAssetsToRestoredSite(t *testing.T) {
 }
 
 // (cross-repo theme sync assertion removed; theme assets are canonical here)
+
+func TestBuildWebReportUsesActualComparisonStateForMixedBaselines(t *testing.T) {
+	root := t.TempDir()
+	baseline := filepath.Join(root, "baseline")
+	current := filepath.Join(root, "current")
+	diffOutput := filepath.Join(root, "diff")
+	resultsFile := filepath.Join(diffOutput, "results.json")
+	writePNG(t, filepath.Join(baseline, "alpha", "desktop", "ready.png"), testWhite)
+	writePNG(t, filepath.Join(current, "alpha", "desktop", "ready.png"), testWhite)
+	writePNG(t, filepath.Join(current, "beta", "desktop", "ready.png"), testWhite)
+	if err := visualdiff.Compare(visualdiff.CompareOptions{
+		Current:        current,
+		Baseline:       baseline,
+		Output:         diffOutput,
+		Results:        resultsFile,
+		BaselineLabel:  "per-project baselines",
+		BaselineStatus: "available",
+		BaselineProjectStates: []visualdiff.BaselineProjectState{
+			{App: "alpha", Status: "available", Reason: "available"},
+			{App: "beta", Status: "awaiting-baseline", Reason: "no-prior-baseline"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(root, "report")
+	manifest, err := BuildWebReport(BuildOptions{
+		Current: current, DiffDir: diffOutput, Results: resultsFile, Output: output,
+		Metadata: &ReportMetadata{
+			Baseline: &Baseline{Label: "per-project baselines", Reason: "partial-compatible-baselines", Projects: []ProjectBaseline{
+				{App: "alpha", Status: BaselineStatusAvailable, Label: "ci.yml run #1"},
+				{App: "beta", Status: BaselineStatusAwaiting, Label: "none (no compatible baseline for beta)", Reason: BaselineReasonNoBaseline},
+			}},
+			Comparison: &ComparisonInfo{Status: "compared", Complete: boolPointer(false)},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Summary.Unchanged != 1 || manifest.Summary.NotCompared != 1 ||
+		manifest.Summary.Changed != 0 || manifest.Summary.New != 0 || manifest.Summary.Removed != 0 {
+		t.Fatalf("summary = %+v", manifest.Summary)
+	}
+	entries := map[string]Entry{}
+	for _, entry := range manifest.Entries {
+		entries[entry.App] = entry
+	}
+	if entries["alpha"].Status != StatusUnchanged {
+		t.Fatalf("alpha = %+v", entries["alpha"])
+	}
+	beta := entries["beta"]
+	if beta.Status != StatusNotCompared || beta.ComparisonStatus != "awaiting-baseline" ||
+		beta.ComparisonReason != "no-prior-baseline" || beta.Images.Current == "" ||
+		beta.Images.Previous != "" || beta.Images.Diff != "" {
+		t.Fatalf("beta = %+v", beta)
+	}
+	loaded, err := LoadManifest(filepath.Join(output, ManifestFileName))
+	if err != nil {
+		t.Fatalf("manifest did not validate: %v", err)
+	}
+	if loaded.Summary.NotCompared != 1 {
+		t.Fatalf("loaded summary = %+v", loaded.Summary)
+	}
+	if _, err := os.Stat(filepath.Join(output, filepath.FromSlash(beta.Images.Current))); err != nil {
+		t.Fatalf("current-only beta image missing: %v", err)
+	}
+}
+
+func TestBuildWebReportLegacyResultsDoNotInferOutOfScopeProjectsUnchanged(t *testing.T) {
+	root := t.TempDir()
+	current := filepath.Join(root, "current")
+	writePNG(t, filepath.Join(current, "alpha", "desktop", "ready.png"), testWhite)
+	writePNG(t, filepath.Join(current, "beta", "desktop", "ready.png"), testWhite)
+	resultsPath := filepath.Join(root, "results.json")
+	if err := os.WriteFile(resultsPath, []byte(`{
+		"baseline": {"label": "legacy scoped baseline", "directory": null, "screenshotCount": 1},
+		"current": {"directory": "current", "screenshotCount": 1},
+		"scope": {"apps": ["alpha"]},
+		"summary": {"changed": 0, "new": 0, "removed": 0, "unchanged": 1, "current": 1, "baseline": 1},
+		"changed": [],
+		"newScreenshots": [],
+		"removed": []
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := BuildWebReport(BuildOptions{
+		Current: current, Results: resultsPath, Output: filepath.Join(root, "report"),
+		Metadata: &ReportMetadata{
+			Baseline: &Baseline{Label: "legacy scoped baseline", Projects: []ProjectBaseline{
+				{App: "alpha", Status: BaselineStatusAvailable, Label: "legacy scoped baseline"},
+				{App: "beta", Status: BaselineStatusAwaiting, Label: "none (no compatible baseline for beta)", Reason: BaselineReasonNoBaseline},
+			}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := map[string]Entry{}
+	for _, entry := range manifest.Entries {
+		entries[entry.App] = entry
+	}
+	if entries["alpha"].Status != StatusUnchanged {
+		t.Fatalf("alpha = %+v", entries["alpha"])
+	}
+	if entries["beta"].Status != StatusNotCompared || entries["beta"].ComparisonStatus != "awaiting-baseline" {
+		t.Fatalf("beta = %+v", entries["beta"])
+	}
+	if manifest.Summary.Unchanged != 1 || manifest.Summary.NotCompared != 1 {
+		t.Fatalf("summary = %+v", manifest.Summary)
+	}
+}

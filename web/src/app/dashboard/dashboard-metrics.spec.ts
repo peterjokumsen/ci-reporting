@@ -242,3 +242,35 @@ describe('buildDashboardSummary', () => {
     expect(zero.coverage.groups[0].branch?.detail).toBe('0 / 4 branches covered');
   });
 });
+
+describe('dashboard not-compared counts', () => {
+  it('includes not-compared screenshots in visual summary totals and warning tone', () => {
+    const report = makeDashboardFixture({
+      visual: {
+        status: 'compared',
+        reason: null,
+        baseline: {
+          status: 'valid',
+          label: 'per-project baselines',
+          reason: null,
+          provenance: null,
+          projects: [],
+        },
+        capture: { status: 'succeeded', scope: 'affected', complete: true },
+        comparison: {
+          status: 'compared',
+          complete: false,
+          comparable: true,
+          reason: 'some projects were not compared',
+          counts: { changed: 1, new: 0, removed: 0, unchanged: 1, notCompared: 2 },
+        },
+        counts: { changed: 1, new: 0, removed: 0, unchanged: 1, notCompared: 2 },
+      },
+    });
+    const summary = buildDashboardSummary(report);
+    expect(summary.visual.availability).toBe('comparable');
+    expect(summary.visual.tone).toBe('warning');
+    expect(summary.visual.detail).toContain('2 not compared');
+    expect(summary.visual.detail).toContain('4 total screenshots');
+  });
+});

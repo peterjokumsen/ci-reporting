@@ -2003,6 +2003,17 @@ func updateDashboardVisualRetention(path string, manifest Manifest) error {
 	}
 	visual["projects"] = projects
 	visual["retention"] = dashboardRetention(manifest.Retention)
+	counts := map[string]any{
+		"changed": manifest.Summary.Changed, "new": manifest.Summary.New,
+		"removed": manifest.Summary.Removed, "unchanged": manifest.Summary.Unchanged,
+	}
+	if manifest.Summary.NotCompared > 0 {
+		counts["notCompared"] = manifest.Summary.NotCompared
+	}
+	visual["counts"] = counts
+	if comparison, ok := visual["comparison"].(map[string]any); ok {
+		comparison["counts"] = counts
+	}
 	document["visual"] = visual
 	data, err := json.MarshalIndent(document, "", "  ")
 	if err != nil {

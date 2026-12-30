@@ -121,10 +121,15 @@ export class ReportStateService {
   );
   readonly visibleEntries = computed(() => sortEntries(this.filteredEntries(), this.sortKey()));
   readonly changeEntries = computed(() =>
-    this.visibleEntries().filter((entry) => entry.status !== 'unchanged'),
+    this.visibleEntries().filter(
+      (entry) => entry.status !== 'unchanged' && entry.status !== 'not-compared',
+    ),
   );
   readonly unchangedEntries = computed(() =>
     this.visibleEntries().filter((entry) => entry.status === 'unchanged'),
+  );
+  readonly notComparedEntries = computed(() =>
+    this.visibleEntries().filter((entry) => entry.status === 'not-compared'),
   );
   readonly viewEntries = computed(() =>
     this.reportView() === 'changes' && !this.showUnchangedInChanges()
@@ -350,6 +355,10 @@ export class ReportStateService {
       case 'changes':
         return 'Changes';
     }
+  }
+
+  hiddenNoChangeCount(): number {
+    return this.unchangedEntries().length + this.notComparedEntries().length;
   }
 
   toggleStatusFilter(status: ScreenshotStatus): void {

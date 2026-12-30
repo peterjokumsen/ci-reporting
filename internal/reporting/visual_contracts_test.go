@@ -206,3 +206,63 @@ func TestDashboardRetentionDefaultsAndEmptyRetainedLists(t *testing.T) {
 		t.Fatalf("default retention mapping = %+v", report.Visual.Retention)
 	}
 }
+
+func TestDashboardMapsNotComparedEntriesAndCounts(t *testing.T) {
+	dir := t.TempDir()
+	manifestPath := filepath.Join(dir, "manifest.json")
+	writeFixtureJSON(t, manifestPath, map[string]any{
+		"schemaVersion": 1,
+		"generatedAt":   "2026-12-28T10:05:00Z",
+		"baseline": map[string]any{
+			"label": "per-project baselines", "reason": "partial-compatible-baselines",
+			"projects": []any{
+				map[string]any{"app": "alpha", "status": "available", "label": "ci.yml run #400"},
+				map[string]any{"app": "beta", "status": "awaiting-baseline", "label": "none (no compatible baseline for beta)", "reason": "no-prior-baseline"},
+			},
+		},
+		"capture":    map[string]any{"status": "succeeded", "scope": "affected", "complete": true},
+		"comparison": map[string]any{"status": "compared", "complete": false, "reason": "some projects were not compared"},
+		"summary": map[string]any{
+			"changed": 0, "new": 0, "removed": 0, "unchanged": 1, "notCompared": 1, "total": 2,
+		},
+		"entries": []any{
+			map[string]any{
+				"platform": "web", "app": "alpha", "device": "desktop", "state": "ready",
+				"status": "unchanged",
+				"images": map[string]any{"current": "images/current/alpha/desktop/ready.png"},
+			},
+			map[string]any{
+				"platform": "web", "app": "beta", "device": "desktop", "state": "ready",
+				"status": "not-compared", "comparisonStatus": "awaiting-baseline",
+				"comparisonReason": "no-prior-baseline",
+				"images":           map[string]any{"current": "images/current/beta/desktop/ready.png"},
+			},
+		},
+	})
+	evidenceDir := filepath.Join(dir, "evidence")
+	writeFixtureJSON(t, filepath.Join(evidenceDir, "run.json"), map[string]any{
+		"id": 500, "run_attempt": 1, "status": "completed", "conclusion": "success",
+		"head_sha": strings.Repeat("a", 40), "head_branch": "main",
+		"html_url": "https://github.com/acme/widgets/actions/runs/500", "name": "ci",
+	})
+	config, err := NormalizeConfig(Config{Visual: &VisualConfig{ArtifactName: "shots", Workflows: []string{"ci.yml"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := GenerateDashboard(DashboardOptions{
+		EvidenceDir: evidenceDir, ManifestPath: manifestPath, Repository: "acme/widgets", Config: &config,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Visual.Comparison.Counts == nil || report.Visual.Comparison.Counts.NotCompared != 1 ||
+		report.Visual.Comparison.Counts.Unchanged != 1 || report.Visual.Counts == nil ||
+		report.Visual.Counts.NotCompared != 1 {
+		t.Fatalf("visual counts = %+v / %+v", report.Visual.Comparison.Counts, report.Visual.Counts)
+	}
+	if report.Visual.Comparison.Complete == nil || *report.Visual.Comparison.Complete ||
+		report.Visual.Comparison.Reason == nil ||
+		!strings.Contains(*report.Visual.Comparison.Reason, "not compared") {
+		t.Fatalf("comparison state = %+v", report.Visual.Comparison)
+	}
+}

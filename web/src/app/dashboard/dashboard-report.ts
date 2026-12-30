@@ -300,6 +300,7 @@ export interface DashboardVisualCounts {
   new: number;
   removed: number;
   unchanged: number;
+  notCompared?: number;
 }
 
 export interface DashboardRunProvenance {
@@ -1235,6 +1236,9 @@ function validateCounts(value: unknown, prefix: string, errors: string[]): void 
   }
   for (const key of ['changed', 'new', 'removed', 'unchanged']) {
     if (!isCountOrNull(value[key])) errors.push(`${prefix}.${key} must be a non-negative integer`);
+  }
+  if (value['notCompared'] !== undefined && !isCountOrNull(value['notCompared'])) {
+    errors.push(`${prefix}.notCompared must be a non-negative integer`);
   }
 }
 

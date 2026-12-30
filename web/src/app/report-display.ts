@@ -10,6 +10,8 @@ export function statusIcon(status: string): string {
       return '−';
     case 'unchanged':
       return '=';
+    case 'not-compared':
+      return '◌';
     case 'expected-missing':
     case 'missing':
       return '?';

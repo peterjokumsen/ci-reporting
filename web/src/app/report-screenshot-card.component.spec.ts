@@ -126,3 +126,30 @@ describe('ReportScreenshotCardComponent', () => {
     expect(images.length).toBe(3);
   });
 });
+
+describe('ReportScreenshotCardComponent not-compared evidence', () => {
+  it('renders current-only evidence with explicit baseline state and no comparison assets', async () => {
+    const entry: ScreenshotManifestEntry = {
+      ...changed,
+      app: 'beta-app',
+      status: 'not-compared',
+      comparisonStatus: 'awaiting-baseline',
+      comparisonReason: 'no-prior-baseline',
+      images: { current: 'images/current/beta-app/desktop-chrome/populated.png' },
+      diffPixels: undefined,
+      comparisonPixels: undefined,
+    };
+    const fixture = await render(entry);
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelectorAll('.compare-figure')).toHaveLength(0);
+    expect(element.querySelector('.status-badge')?.textContent).toContain('not compared');
+    expect(element.querySelector('[data-testid="not-compared-reason"]')?.textContent).toContain(
+      'awaiting-baseline',
+    );
+    expect(element.querySelector('[data-testid="not-compared-reason"]')?.textContent).toContain(
+      'Only the current screenshot is available',
+    );
+    expect(element.querySelector('img')?.getAttribute('src')).toContain('current/');
+    expect(element.querySelector('img')?.getAttribute('src')).not.toContain('diff/');
+  });
+});

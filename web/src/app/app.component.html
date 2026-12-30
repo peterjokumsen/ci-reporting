@@ -75,6 +75,11 @@
             ? state.unchangedEntries().length
             : 0
         "
+        [hiddenNotComparedCount]="
+          reportView() === 'changes' && !state.showUnchangedInChanges()
+            ? state.notComparedEntries().length
+            : 0
+        "
         [changeCount]="state.changeEntries().length"
         [options]="state.options()"
         [filters]="filters()"
@@ -134,6 +139,7 @@
           [reportView]="reportView()"
           [changeCount]="state.changeEntries().length"
           [unchangedCount]="state.unchangedEntries().length"
+          [notComparedCount]="state.notComparedEntries().length"
           [showUnchangedInChanges]="state.showUnchangedInChanges()"
           [projects]="manifest()?.projects ?? []"
           (toggleUnchanged)="state.toggleUnchangedInChanges()"

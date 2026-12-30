@@ -791,13 +791,18 @@ func writeReportCardAttempt(builder *strings.Builder, attempt int) {
 
 func writeReportCardScreenshots(builder *strings.Builder, meta ReportMeta) {
 	if meta.HasScreenshots {
+		notCompared := ""
+		if meta.Summary.NotCompared > 0 {
+			notCompared = fmt.Sprintf(" · %d not compared", meta.Summary.NotCompared)
+		}
 		fmt.Fprintf(
 			builder,
-			"        <span class=\"meta-item\"><span class=\"meta-label\">Screenshots</span> %d changed · %d new · %d removed · %d unchanged · %d total</span>\n",
+			"        <span class=\"meta-item\"><span class=\"meta-label\">Screenshots</span> %d changed · %d new · %d removed · %d unchanged%s · %d total</span>\n",
 			meta.Summary.Changed,
 			meta.Summary.New,
 			meta.Summary.Removed,
 			meta.Summary.Unchanged,
+			notCompared,
 			meta.Summary.Total,
 		)
 		return

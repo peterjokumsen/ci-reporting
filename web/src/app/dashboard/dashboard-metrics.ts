@@ -95,7 +95,6 @@ export function areVisualCountsComparable(report: DashboardReport): boolean {
   return (
     visual.baseline.status === 'valid' &&
     visual.comparison.status === 'compared' &&
-    visual.comparison.complete === true &&
     visual.comparison.comparable === true &&
     visual.comparison.counts !== null
   );
@@ -268,13 +267,14 @@ function summarizeVisual(report: DashboardReport): SummaryVisual {
   const visual = report.visual;
   if (areVisualCountsComparable(report) && visual.comparison.counts) {
     const counts = visual.comparison.counts;
-    const total = counts.changed + counts.new + counts.removed + counts.unchanged;
+    const notCompared = counts.notCompared ?? 0;
+    const total = counts.changed + counts.new + counts.removed + counts.unchanged + notCompared;
     const actionable = counts.changed + counts.new + counts.removed;
     return {
       availability: 'comparable',
-      tone: actionable > 0 ? 'warning' : 'success',
+      tone: actionable > 0 || notCompared > 0 ? 'warning' : 'success',
       value: `${formatCount(counts.changed)} changed · ${formatCount(counts.new)} new · ${formatCount(counts.removed)} removed`,
-      detail: `${formatCount(counts.unchanged)} unchanged · ${formatCount(total)} total comparable screenshots.`,
+      detail: `${formatCount(counts.unchanged)} unchanged · ${formatCount(notCompared)} not compared · ${formatCount(total)} total screenshots.`,
     };
   }
   const status = visual.comparison.status;

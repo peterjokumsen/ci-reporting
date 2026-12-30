@@ -1696,3 +1696,398 @@ test('retains per-project visual evidence A/B/C/D/E while publishing latest dash
   expect(errors).toEqual([]);
   await context.close();
 });
+
+interface ComparedProjectSpec {
+  app: string;
+  baselineStatus: 'available' | 'awaiting-baseline' | 'unavailable';
+  baselineReason: string;
+  baselineRun?: number;
+}
+
+interface ComparedRunSpec {
+  runId: number;
+  attempt: number;
+  sha: string;
+  captureStatus: string;
+  captureScope: string;
+  complete: boolean;
+  projects: ComparedProjectSpec[];
+  baselineStatus: string;
+  baselineReason: string;
+  captureResult: string;
+  compareResult: string;
+  currentApps: string[];
+  baselineApps: string[];
+}
+
+function buildComparedRun(
+  root: string,
+  name: string,
+  spec: ComparedRunSpec,
+  previousSite: string,
+  kind: 'pr' | 'nightly' = 'nightly',
+): string {
+  const work = join(root, `compared-${name}`);
+  const currentDir = join(work, 'current');
+  const baselineDir = join(work, 'baseline');
+  const diffDir = join(work, 'diff');
+  const resultsPath = join(diffDir, 'results.json');
+  const selectionPath = join(work, 'baseline.json');
+  const metadataPath = join(work, 'metadata.json');
+  const evidenceDir = join(work, 'evidence');
+  const visualEvidencePath = join(evidenceDir, 'visual-evidence.json');
+  const reportDir = join(work, 'report');
+  const configPath = join(work, 'config.json');
+  const runUrl = `https://github.com/acme/widgets/actions/runs/${spec.runId}`;
+  const png = makePng(640, 480);
+  mkdirSync(work, { recursive: true });
+  mkdirSync(currentDir, { recursive: true });
+  mkdirSync(baselineDir, { recursive: true });
+  mkdirSync(evidenceDir, { recursive: true });
+  for (const app of spec.currentApps) {
+    mkdirSync(join(currentDir, app, 'desktop'), { recursive: true });
+    writeFileSync(join(currentDir, app, 'desktop', 'ready.png'), png);
+  }
+  for (const app of spec.baselineApps) {
+    mkdirSync(join(baselineDir, app, 'desktop'), { recursive: true });
+    writeFileSync(join(baselineDir, app, 'desktop', 'ready.png'), png);
+  }
+  const capturedAt = `2026-12-28T10:${String(spec.runId % 60).padStart(2, '0')}:00Z`;
+  const selection: Record<string, unknown> = {
+    status: spec.baselineStatus,
+    label: spec.projects.length > 1 ? 'per-project baselines' : `ci.yml run #${spec.projects[0]?.baselineRun ?? 1}`,
+    reason: spec.baselineReason,
+    projects: spec.projects.map((project) => ({
+      app: project.app,
+      status: project.baselineStatus,
+      label:
+        project.baselineStatus === 'available'
+          ? `ci.yml run #${project.baselineRun ?? 1}`
+          : project.baselineStatus === 'awaiting-baseline'
+            ? `none (no compatible baseline for ${project.app})`
+            : `unavailable (baseline artifact for ${project.app})`,
+      reason: project.baselineReason,
+      ...(project.baselineStatus === 'available'
+        ? {
+            workflow: 'ci.yml',
+            artifactName: 'screenshots',
+            artifactId: (project.baselineRun ?? 1) * 10,
+            run: {
+              runId: project.baselineRun ?? 1,
+              attempt: 1,
+              runUrl: `https://github.com/acme/widgets/actions/runs/${project.baselineRun ?? 1}`,
+              commit: spec.sha,
+              branch: 'main',
+              capturedAt,
+              status: 'succeeded',
+              scope: 'full',
+            },
+          }
+        : {}),
+    })),
+  };
+  writeFileSync(selectionPath, JSON.stringify(selection, null, 2));
+  writeFileSync(
+    configPath,
+    JSON.stringify({ visual: { artifactName: 'screenshots', workflows: ['ci.yml'] } }, null, 2),
+  );
+  writeFileSync(
+    join(evidenceDir, 'run.json'),
+    JSON.stringify({
+      id: spec.runId,
+      run_attempt: spec.attempt,
+      html_url: runUrl,
+      event: 'push',
+      name: 'ci',
+      status: 'completed',
+      conclusion: 'success',
+      head_sha: spec.sha,
+      head_branch: 'main',
+      run_started_at: capturedAt,
+      updated_at: capturedAt,
+    }),
+  );
+  writeFileSync(
+    join(evidenceDir, 'jobs.json'),
+    JSON.stringify({
+      jobs: [
+        {
+          id: 1,
+          name: 'e2e',
+          status: 'completed',
+          conclusion: spec.captureResult === 'success' ? 'success' : 'skipped',
+          started_at: capturedAt,
+          completed_at: capturedAt,
+        },
+      ],
+    }),
+  );
+  writeFileSync(
+    join(evidenceDir, 'context.json'),
+    JSON.stringify({
+      repository: 'acme/widgets',
+      event: 'push',
+      ref: 'main',
+      headSha: spec.sha,
+      runId: spec.runId,
+      attempt: spec.attempt,
+      runUrl,
+      conclusion: 'success',
+    }),
+  );
+
+  if (spec.compareResult === 'success' || spec.compareResult === 'failure') {
+    const available = spec.projects.filter((p) => p.baselineStatus === 'available').map((p) => p.app);
+    const compareArgs = [
+      'run', './cmd/ci-report', 'compare',
+      '--current', currentDir,
+      '--baseline', baselineDir,
+      '--baseline-selection', selectionPath,
+      '--output', diffDir,
+      '--results', resultsPath,
+      '--baseline-label', String(selection['label']),
+    ];
+    if (available.length > 0) compareArgs.push('--baseline-projects', available.join(','));
+    run('go', compareArgs);
+  }
+
+  run('go', [
+    'run', './cmd/ci-report', 'visual',
+    '--baseline-selection', selectionPath,
+    '--screenshots', currentDir,
+    '--context', join(evidenceDir, 'context.json'),
+    '--jobs', join(evidenceDir, 'jobs.json'),
+    '--capture-result', spec.captureResult,
+    '--compare-result', spec.compareResult,
+    '--scope', spec.captureScope === 'affected' ? 'affected' : 'full',
+    '--metadata-output', metadataPath,
+    '--evidence-output', visualEvidencePath,
+  ]);
+
+  const buildArgs = [
+    'run', './cmd/ci-report', 'build',
+    '--current', currentDir,
+    '--app-dir', join(repoRoot, 'web', 'dist', 'browser'),
+    '--metadata', metadataPath,
+    '--output', reportDir,
+  ];
+  if (spec.compareResult === 'success' || spec.compareResult === 'failure') {
+    buildArgs.push('--results', resultsPath, '--diff-dir', diffDir);
+  }
+  run('go', buildArgs);
+
+  run('go', [
+    'run', './cmd/ci-report', 'dashboard',
+    '--evidence', evidenceDir,
+    '--manifest', join(reportDir, 'manifest.json'),
+    '--config', configPath,
+    '--output', join(reportDir, 'dashboard.json'),
+    '--repository', 'acme/widgets',
+    '--generated-at', capturedAt,
+  ]);
+
+  const site = join(work, 'site');
+  if (kind === 'pr') {
+    run('go', [
+      'run', './cmd/ci-report', 'assemble',
+      '--report', reportDir,
+      '--output', site,
+      '--kind', 'pr',
+      '--pr-number', String(spec.runId),
+      '--run-url', runUrl,
+      '--updated-at', capturedAt,
+    ]);
+  } else {
+    const assembleArgs = [
+      'run', './cmd/ci-report', 'assemble',
+      '--report', reportDir,
+      '--output', site,
+      '--kind', 'nightly',
+      '--run-url', runUrl,
+      '--updated-at', capturedAt,
+      '--retain-visual',
+      '--max-retained-projects', '50',
+      '--max-retained-age-days', '30',
+    ];
+    if (previousSite) assembleArgs.push('--site', previousSite);
+    run('go', assembleArgs);
+  }
+  return site;
+}
+
+test('distinguishes not-compared screenshots from unchanged and new through compare, assembly, retention and browser UI', async () => {
+  const root = join(tempRoot, 'not-compared-sequence');
+  const sha = (char: string) => char.repeat(40);
+  const siteA = buildComparedRun(root, 'a', {
+    runId: 200,
+    attempt: 1,
+    sha: sha('a'),
+    captureStatus: 'succeeded',
+    captureScope: 'full',
+    complete: true,
+    baselineStatus: 'available',
+    baselineReason: 'available',
+    captureResult: 'success',
+    compareResult: 'success',
+    currentApps: ['alpha'],
+    baselineApps: ['alpha'],
+    projects: [{ app: 'alpha', baselineStatus: 'available', baselineReason: 'available', baselineRun: 100 }],
+  }, '');
+  const siteB = buildComparedRun(root, 'b', {
+    runId: 201,
+    attempt: 1,
+    sha: sha('b'),
+    captureStatus: 'succeeded',
+    captureScope: 'full',
+    complete: true,
+    baselineStatus: 'available',
+    baselineReason: 'partial-compatible-baselines',
+    captureResult: 'success',
+    compareResult: 'success',
+    currentApps: ['alpha', 'beta'],
+    baselineApps: ['alpha'],
+    projects: [
+      { app: 'alpha', baselineStatus: 'available', baselineReason: 'available', baselineRun: 100 },
+      { app: 'beta', baselineStatus: 'awaiting-baseline', baselineReason: 'no-prior-baseline' },
+    ],
+  }, siteA);
+  const siteC = buildComparedRun(root, 'c', {
+    runId: 202,
+    attempt: 1,
+    sha: sha('c'),
+    captureStatus: 'not-run',
+    captureScope: 'unknown',
+    complete: false,
+    baselineStatus: 'available',
+    baselineReason: 'partial-compatible-baselines',
+    captureResult: 'skipped',
+    compareResult: 'skipped',
+    currentApps: [],
+    baselineApps: ['alpha'],
+    projects: [
+      { app: 'alpha', baselineStatus: 'available', baselineReason: 'available', baselineRun: 100 },
+      { app: 'beta', baselineStatus: 'awaiting-baseline', baselineReason: 'no-prior-baseline' },
+    ],
+  }, siteB);
+  const unavailableSite = buildComparedRun(root, 'unavailable', {
+    runId: 48,
+    attempt: 1,
+    sha: sha('d'),
+    captureStatus: 'succeeded',
+    captureScope: 'full',
+    complete: true,
+    baselineStatus: 'awaiting-baseline',
+    baselineReason: 'no-prior-baseline',
+    captureResult: 'success',
+    compareResult: 'success',
+    currentApps: ['alpha', 'beta'],
+    baselineApps: [],
+    projects: [
+      { app: 'alpha', baselineStatus: 'awaiting-baseline', baselineReason: 'no-prior-baseline' },
+      { app: 'beta', baselineStatus: 'awaiting-baseline', baselineReason: 'no-prior-baseline' },
+    ],
+  }, '', 'pr');
+  cpSync(siteB, join(siteDir, 'not-compared-b'), { recursive: true });
+  cpSync(siteC, join(siteDir, 'not-compared-c'), { recursive: true });
+  cpSync(unavailableSite, join(siteDir, 'not-compared-unavailable'), { recursive: true });
+
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const local = await context.newPage();
+  const errors: string[] = [];
+  local.on('pageerror', (error) => errors.push(error.message));
+
+  // Mixed baseline run: alpha is genuinely unchanged; beta is current-only not compared.
+  await local.goto(`${baseUrl}/not-compared-b/nightly/`);
+  await local.waitForSelector('#dashboard-overview-title');
+  await expect(local.locator('[data-testid="summary-visual"]')).toContainText('0 changed · 0 new');
+  await expect(local.locator('[data-testid="summary-visual"]')).toContainText('1 unchanged');
+  await expect(local.locator('[data-testid="summary-visual"]')).toContainText('1 not compared');
+  await local.locator('[data-testid="nav-quality"]').click();
+  await local.waitForSelector('#dashboard-quality-title');
+  await expect(local.locator('.visual-counts')).toContainText('1 unchanged');
+  await expect(local.locator('.visual-counts')).toContainText('1 not compared');
+  await local.locator('[data-testid="nav-screenshots"]').click();
+  await local.waitForSelector('[data-testid="filter-toolbar"]');
+  const betaCard = local
+    .locator('.report-group')
+    .filter({ has: local.locator('.group-toggle', { hasText: 'beta' }) })
+    .locator('.entry-card')
+    .first();
+  await expect(betaCard).toHaveAttribute('data-status', 'not-compared');
+  await expect(betaCard).toContainText('not compared');
+  await expect(betaCard.locator('[data-testid="not-compared-reason"]')).toContainText(
+    'awaiting-baseline',
+  );
+  await expect(betaCard.locator('.compare-figure')).toHaveCount(0);
+  await expect
+    .poll(() =>
+      betaCard.locator('img').evaluate((image) => (image as HTMLImageElement).naturalWidth),
+    )
+    .toBeGreaterThan(0);
+  await expect(local.locator('.entry-card[data-status="unchanged"]')).toHaveCount(1);
+  await expect(local.locator('.entry-card[data-status="new"]')).toHaveCount(0);
+  await local.goto(`${baseUrl}/not-compared-b/nightly/?section=screenshots&view=gallery&status=not-compared`);
+  await local.waitForSelector('[data-testid="filter-toolbar"]');
+  await expect(local.locator('.entry-card')).toHaveCount(1);
+  await expect(local.locator('.entry-card')).toHaveAttribute('data-status', 'not-compared');
+  await local.locator('.entry-card .image-button').click();
+  await local.waitForSelector('[data-testid="lightbox"]');
+  const dialog = local.locator('[data-testid="lightbox"]');
+  await expect(dialog.locator('[data-testid="not-compared-note"]')).toContainText(
+    'Not compared — baseline awaiting-baseline (no-prior-baseline)',
+  );
+  await expect(dialog.locator('.viewer-image')).toHaveAttribute('src', /current\/beta/);
+  for (const label of ['Side by side', 'Overlay slider', 'Pixel diff', 'Baseline only']) {
+    await expect(dialog.getByRole('button', { name: label, exact: true })).toBeDisabled();
+  }
+  await expect(dialog.getByRole('button', { name: 'Current only', exact: true })).toBeEnabled();
+  await expect(dialog.locator('.viewer-downloads a')).toHaveCount(1);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+
+  // Skipped capture retains both projects, preserving beta's not-compared contract.
+  await local.goto(`${baseUrl}/not-compared-c/nightly/`);
+  await local.waitForSelector('#dashboard-overview-title');
+  await expect(local.locator('[data-testid="summary-visual"]')).toContainText('Not run');
+  await local.locator('[data-testid="nav-quality"]').click();
+  await local.waitForSelector('#dashboard-quality-title');
+  await expect(local.locator('.visual-counts')).toContainText('unavailable');
+  await local.locator('[data-testid="nav-screenshots"]').click();
+  await local.waitForSelector('[data-testid="project-evidence"]');
+  await local.waitForSelector('[data-testid="project-card"]');
+  await expect(local.locator('[data-testid="project-card"][data-project="beta"]')).toContainText(
+    'Retained evidence',
+  );
+  const retainedBeta = local
+    .locator('.report-group')
+    .filter({ has: local.locator('.group-toggle', { hasText: 'beta' }) })
+    .locator('.entry-card')
+    .first();
+  await expect(retainedBeta).toHaveAttribute('data-status', 'not-compared');
+  await expect(retainedBeta.locator('[data-testid="entry-retained"]')).toHaveText('Retained');
+  await expect(retainedBeta.locator('[data-testid="not-compared-reason"]')).toContainText(
+    'awaiting-baseline',
+  );
+  await expect(retainedBeta.locator('.compare-figure')).toHaveCount(0);
+
+  // All baselines unavailable: never presented as new or unchanged.
+  await local.goto(`${baseUrl}/not-compared-unavailable/pr/48/`);
+  await local.waitForSelector('#dashboard-overview-title');
+  await local.locator('[data-testid="nav-screenshots"]').click();
+  await local.waitForSelector('[data-testid="filter-toolbar"]');
+  await expect(local.locator('[data-testid="header-summary"]').or(local.locator('.report-header'))).toContainText('Not compared');
+  await expect(local.locator('.entry-card')).toHaveCount(2);
+  await expect(local.locator('.entry-card[data-status="not-compared"]')).toHaveCount(2);
+  await expect(local.locator('.entry-card[data-status="new"]')).toHaveCount(0);
+  await expect(local.locator('.entry-card[data-status="unchanged"]')).toHaveCount(0);
+  await local.locator('[data-testid="view-changes"]').click();
+  await local.waitForSelector('.changes-summary');
+  await expect(local.locator('.changes-summary')).toContainText('2 not compared');
+  await expect(local.locator('.entry-card')).toHaveCount(0);
+  await expect(local.locator('[data-testid="unchanged-toggle"]')).toContainText(
+    'Show 2 not compared screenshots',
+  );
+  await local.locator('[data-testid="unchanged-toggle"]').click();
+  await expect(local.locator('.entry-card[data-status="not-compared"]')).toHaveCount(2);
+  expect(errors).toEqual([]);
+  await context.close();
+});

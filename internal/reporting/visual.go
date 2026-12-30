@@ -85,14 +85,16 @@ type manifestDocument struct {
 	Comparison struct {
 		Status   string `json:"status"`
 		Complete *bool  `json:"complete"`
+		Reason   string `json:"reason"`
 	} `json:"comparison"`
 	Projects  []manifestProject  `json:"projects"`
 	Retention *manifestRetention `json:"retention"`
 	Summary   struct {
-		Changed   int `json:"changed"`
-		New       int `json:"new"`
-		Removed   int `json:"removed"`
-		Unchanged int `json:"unchanged"`
+		Changed     int `json:"changed"`
+		New         int `json:"new"`
+		Removed     int `json:"removed"`
+		Unchanged   int `json:"unchanged"`
+		NotCompared int `json:"notCompared"`
 	} `json:"summary"`
 }
 
@@ -203,10 +205,11 @@ func visualFromEvidence(evidence VisualEvidence) Visual {
 
 func applyVisualCounts(visual *Visual, manifest manifestDocument) {
 	counts := &VisualCounts{
-		Changed:   manifest.Summary.Changed,
-		New:       manifest.Summary.New,
-		Removed:   manifest.Summary.Removed,
-		Unchanged: manifest.Summary.Unchanged,
+		Changed:     manifest.Summary.Changed,
+		New:         manifest.Summary.New,
+		Removed:     manifest.Summary.Removed,
+		Unchanged:   manifest.Summary.Unchanged,
+		NotCompared: manifest.Summary.NotCompared,
 	}
 	visual.Counts = counts
 	visual.Comparison.Counts = counts
@@ -412,6 +415,7 @@ func visualFromManifest(manifest manifestDocument) Visual {
 			Status:     comparisonStatus,
 			Complete:   manifest.Comparison.Complete,
 			Comparable: boolPtr(isComparable),
+			Reason:     optionalString(manifest.Comparison.Reason),
 		},
 	}
 }

@@ -302,6 +302,34 @@ func TestGenerateVisualMetadataComparisonAndCaptureFailures(t *testing.T) {
 	}
 }
 
+func TestGenerateVisualMetadataEmptyCaptureNeverReportsCompleteComparison(t *testing.T) {
+	for _, expectedAvailable := range []bool{false, true} {
+		t.Run(map[bool]string{false: "without-expected", true: "with-expected"}[expectedAvailable], func(t *testing.T) {
+			dir, opts := baseVisualFixture(t)
+			opts.ScreenshotsDir = filepath.Join(dir, "empty-screenshots")
+			if err := os.MkdirAll(opts.ScreenshotsDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if !expectedAvailable {
+				opts.ExpectedCoveragePath = ""
+			}
+			evidence, metadata, err := GenerateVisualMetadata(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if evidence.Comparison.Status != "not-run" || evidence.Comparison.Complete == nil ||
+				*evidence.Comparison.Complete || evidence.Comparison.Comparable == nil || *evidence.Comparison.Comparable ||
+				evidence.Comparison.Reason == nil || *evidence.Comparison.Reason != "no-current-screenshots" {
+				t.Fatalf("evidence comparison = %+v", evidence.Comparison)
+			}
+			if metadata.Comparison == nil || metadata.Comparison.Status != "not-run" || metadata.Comparison.Complete == nil ||
+				*metadata.Comparison.Complete || metadata.Comparison.Reason != "no-current-screenshots" {
+				t.Fatalf("metadata comparison = %+v", metadata.Comparison)
+			}
+		})
+	}
+}
+
 func TestGenerateVisualMetadataInferredCaptureAndErrors(t *testing.T) {
 	_, opts := baseVisualFixture(t)
 	dir := filepath.Dir(opts.BaselineSelectionPath)

@@ -58,6 +58,7 @@ export const MATRIX_OUTCOME_DISPLAY: Record<
   new: { label: 'New', cssClass: 'status-new' },
   removed: { label: 'Removed', cssClass: 'status-removed' },
   unchanged: { label: 'Unchanged', cssClass: 'status-unchanged' },
+  'not-compared': { label: 'Not compared', cssClass: 'status-not-compared' },
   'expected-missing': { label: 'Missing', cssClass: 'matrix-status-missing' },
   failed: { label: 'Failed capture', cssClass: 'matrix-status-failed' },
   'not-run': { label: 'Not run', cssClass: 'matrix-status-not-run' },

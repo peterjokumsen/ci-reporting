@@ -205,7 +205,7 @@ for arg in "$@"; do
       echo "legacy CLI rejected unsupported baseline flag: $arg" >&2
       exit 2
       ;;
-    compare:--baseline-projects|compare:--expected-coverage)
+    compare:--baseline-projects|compare:--baseline-selection|compare:--expected-coverage)
       echo "legacy CLI rejected unsupported compare flag: $arg" >&2
       exit 2
       ;;
@@ -338,6 +338,22 @@ func comparisonSummary(t *testing.T, path string) (newCount, removedCount, chang
 	return results.Summary.New, results.Summary.Removed, results.Summary.Changed, results.Summary.Unchanged
 }
 
+func comparisonNotComparedCount(t *testing.T, path string) int {
+	t.Helper()
+	var results struct {
+		Summary struct {
+			NotCompared int `json:"notCompared"`
+		} `json:"summary"`
+		NotCompared []struct {
+			App    string `json:"app"`
+			Status string `json:"status"`
+			Reason string `json:"reason"`
+		} `json:"notCompared"`
+	}
+	readWorkflowJSON(t, path, &results)
+	return results.Summary.NotCompared
+}
+
 func TestReusableReportVisualWorkflowActualCLI(t *testing.T) {
 	cliBinary := filepath.Join(t.TempDir(), "ci-report")
 	buildWorkflowTestBinary(t, "./cmd/ci-report", cliBinary, "v9.9.9")
@@ -465,6 +481,93 @@ func TestReusableReportVisualWorkflowActualCLI(t *testing.T) {
 		newCount, removedCount, changedCount, unchanged := comparisonSummary(t, filepath.Join(root, "evidence", "visual-results.json"))
 		if newCount != 0 || removedCount != 0 || changedCount != 0 || unchanged != 1 {
 			t.Fatalf("mixed baseline summary = new:%d removed:%d changed:%d unchanged:%d\n%s", newCount, removedCount, changedCount, unchanged, output)
+		}
+		if notCompared := comparisonNotComparedCount(t, filepath.Join(root, "evidence", "visual-results.json")); notCompared != 1 {
+			t.Fatalf("mixed baseline not compared = %d, want 1\n%s", notCompared, output)
+		}
+		build := exec.Command(cliBinary,
+			"build",
+			"--current", filepath.Join(root, "evidence", "shots"),
+			"--results", filepath.Join(root, "evidence", "visual-results.json"),
+			"--diff-dir", filepath.Join(root, "evidence", "visual-diff"),
+			"--metadata", filepath.Join(root, "evidence", "visual-metadata.json"),
+			"--output", filepath.Join(root, "report"),
+		)
+		if buildOutput, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("build mixed report failed: %v\n%s", err, buildOutput)
+		}
+		var manifest struct {
+			Summary struct {
+				Unchanged   int `json:"unchanged"`
+				NotCompared int `json:"notCompared"`
+				New         int `json:"new"`
+			} `json:"summary"`
+			Entries []struct {
+				App              string `json:"app"`
+				Status           string `json:"status"`
+				ComparisonStatus string `json:"comparisonStatus"`
+				ComparisonReason string `json:"comparisonReason"`
+			} `json:"entries"`
+		}
+		readWorkflowJSON(t, filepath.Join(root, "report", "manifest.json"), &manifest)
+		if manifest.Summary.Unchanged != 1 || manifest.Summary.NotCompared != 1 || manifest.Summary.New != 0 {
+			t.Fatalf("mixed manifest summary = %+v", manifest.Summary)
+		}
+		for _, entry := range manifest.Entries {
+			if entry.App == "beta" && (entry.Status != "not-compared" ||
+				entry.ComparisonStatus != "awaiting-baseline" || entry.ComparisonReason != "no-prior-baseline") {
+				t.Fatalf("beta manifest entry = %+v", entry)
+			}
+		}
+	})
+
+	t.Run("all baselines unavailable never produce new, unchanged, or compared entries", func(t *testing.T) {
+		root := t.TempDir()
+		expected := expectedCoverageDocument(workflowExpectedScenario{"alpha", "ready"})
+		env := setupReusableVisualIntegration(t, root, cliBinary, "shots", "500", "2026-12-28T10:00:00Z", expected, nil,
+			map[string][]byte{"alpha/desktop/ready.png": png})
+		outputs, output, err := runWorkflowStep(t, script, root, env)
+		if err != nil || outputs["baseline_status"] != "awaiting-baseline" || outputs["visual_status"] != "awaiting-baseline" {
+			t.Fatalf("visual step = %v err=%v\n%s", outputs, err, output)
+		}
+		resultsPath := filepath.Join(root, "evidence", "visual-results.json")
+		if newCount, removedCount, changedCount, unchanged := comparisonSummary(t, resultsPath); newCount != 0 || removedCount != 0 || changedCount != 0 || unchanged != 0 {
+			t.Fatalf("unavailable baseline summary = new:%d removed:%d changed:%d unchanged:%d", newCount, removedCount, changedCount, unchanged)
+		}
+		if notCompared := comparisonNotComparedCount(t, resultsPath); notCompared != 1 {
+			t.Fatalf("unavailable baseline notCompared = %d, want 1", notCompared)
+		}
+		build := exec.Command(cliBinary,
+			"build",
+			"--current", filepath.Join(root, "evidence", "shots"),
+			"--results", resultsPath,
+			"--diff-dir", filepath.Join(root, "evidence", "visual-diff"),
+			"--metadata", filepath.Join(root, "evidence", "visual-metadata.json"),
+			"--output", filepath.Join(root, "report"),
+		)
+		if buildOutput, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("build unavailable-baseline report failed: %v\n%s", err, buildOutput)
+		}
+		var manifest struct {
+			Summary struct {
+				Unchanged   int `json:"unchanged"`
+				NotCompared int `json:"notCompared"`
+				New         int `json:"new"`
+			} `json:"summary"`
+			Entries []struct {
+				Status           string `json:"status"`
+				ComparisonStatus string `json:"comparisonStatus"`
+				ComparisonReason string `json:"comparisonReason"`
+			} `json:"entries"`
+		}
+		readWorkflowJSON(t, filepath.Join(root, "report", "manifest.json"), &manifest)
+		if manifest.Summary.New != 0 || manifest.Summary.Unchanged != 0 || manifest.Summary.NotCompared != 1 {
+			t.Fatalf("manifest summary = %+v", manifest.Summary)
+		}
+		if len(manifest.Entries) != 1 || manifest.Entries[0].Status != "not-compared" ||
+			manifest.Entries[0].ComparisonStatus != "awaiting-baseline" ||
+			manifest.Entries[0].ComparisonReason != "no-prior-baseline" {
+			t.Fatalf("manifest entries = %+v", manifest.Entries)
 		}
 	})
 

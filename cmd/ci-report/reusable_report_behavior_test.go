@@ -767,7 +767,7 @@ set -euo pipefail
 if [[ "${2:-}" == "--help" ]]; then
   case "${1:-}" in
     baseline) printf '%s\n' "Usage of baseline:" "  -current string" "  -expected-coverage string" "  -source-created-at string" "  -source-run-id int" ;;
-    compare) printf '%s\n' "Usage of compare:" "  -baseline-projects string" "  -expected-coverage string" ;;
+    compare) printf '%s\n' "Usage of compare:" "  -baseline-projects string" "  -baseline-selection string" "  -expected-coverage string" ;;
     visual) printf '%s\n' "Usage of visual:" "  -expected-coverage string" "  -scope string" ;;
   esac
   exit 0
@@ -836,8 +836,8 @@ esac
 	for _, want := range []string{
 		"baseline", "--branch main", "--exclude-run-id 500", "--current evidence/shots",
 		"--source-run-id 500", "--source-created-at 2026-12-28T10:00:00Z",
-		"--expected-coverage evidence/expected.json", "compare", "--baseline-projects alpha",
-		"--expected-coverage evidence/expected.json", "visual", "--capture-job e2e",
+		"--expected-coverage evidence/expected.json", "compare", "--baseline-selection evidence/baseline.json",
+		"--baseline-projects alpha", "--expected-coverage evidence/expected.json", "visual", "--capture-job e2e",
 		"--compare-result success", "--scope full",
 	} {
 		if !strings.Contains(calls, want) {

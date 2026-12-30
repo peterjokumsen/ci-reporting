@@ -518,3 +518,44 @@ describe('ComparisonViewerComponent', () => {
     expect(requestFullscreen.mock.contexts[0]).toBe(dialog.querySelector('.lightbox-content'));
   });
 });
+
+describe('ComparisonViewerComponent not-compared evidence', () => {
+  it('keeps the current image accessible and disables baseline/diff comparison modes', async () => {
+    const notCompared: ScreenshotManifestEntry = {
+      platform: 'web',
+      app: 'beta-app',
+      device: 'desktop-chrome',
+      state: 'ready',
+      status: 'not-compared',
+      comparisonStatus: 'unavailable',
+      comparisonReason: 'artifact-expired',
+      images: { current: 'images/current/beta-app/desktop-chrome/ready.png' },
+    };
+    const fixture = await render({
+      entry: notCompared,
+      entries: [notCompared],
+      mode: 'side-by-side',
+    });
+    const dialog = (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>(
+      '[data-testid="lightbox"]',
+    )!;
+    expect(dialog.querySelector('[data-testid="not-compared-note"]')?.textContent).toContain(
+      'Not compared — baseline unavailable (artifact-expired)',
+    );
+    expect(dialog.querySelector('[data-testid="not-compared-note"]')?.textContent).toContain(
+      'baseline and pixel-diff modes are disabled',
+    );
+    expect(dialog.querySelector('.viewer-image')?.getAttribute('src')).toContain('current/');
+    for (const label of ['Side by side', 'Overlay slider', 'Pixel diff', 'Baseline only']) {
+      const button = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button')).find(
+        (candidate) => candidate.textContent?.trim() === label,
+      );
+      expect(button?.disabled, label).toBe(true);
+    }
+    const currentButton = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button')).find(
+      (candidate) => candidate.textContent?.trim() === 'Current only',
+    );
+    expect(currentButton?.disabled).toBe(false);
+    expect(dialog.querySelectorAll('.viewer-downloads a')).toHaveLength(1);
+  });
+});
