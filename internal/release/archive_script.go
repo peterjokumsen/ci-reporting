@@ -15,8 +15,6 @@ import (
 //go:embed assets/archive-verification.sh
 var archiveVerificationScript []byte
 
-const archiveVerificationPath = "/usr/local/bin:/usr/bin:/bin"
-
 func runArchiveScript(ctx context.Context, args ...string) ([]byte, error) {
 	tempDir, err := os.MkdirTemp("", "ci-release-archive-script-*")
 	if err != nil {
@@ -28,7 +26,7 @@ func runArchiveScript(ctx context.Context, args ...string) ([]byte, error) {
 		return nil, fmt.Errorf("write archive verification helper: %w", err)
 	}
 	command := exec.CommandContext(ctx, "bash", append([]string{scriptPath}, args...)...)
-	command.Env = []string{"PATH=" + archiveVerificationPath, "HOME=" + tempDir, "TMPDIR=" + tempDir, "LC_ALL=C"}
+	command.Env = []string{"HOME=" + tempDir, "TMPDIR=" + tempDir, "LC_ALL=C"}
 	output, err := command.CombinedOutput()
 	if err != nil {
 		message := strings.TrimSpace(ghapi.Redact(string(output)))
