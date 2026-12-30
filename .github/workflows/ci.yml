@@ -31,10 +31,7 @@ jobs:
           mkdir -p dist/candidate
           go build -o dist/candidate/ci-report ./cmd/ci-report
       - name: Test with coverage
-        shell: bash
-        run: |
-          set -o pipefail
-          go test ./... -json -covermode=atomic -coverprofile=coverage.out | tee go-test.json
+        run: ./scripts/prepare-go-coverage.sh coverage.out go-test.json
       - run: go tool cover -func=coverage.out
       - run: go vet ./...
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -90,11 +87,7 @@ jobs:
         working-directory: web
         run: pnpm install --frozen-lockfile
       - name: Test with coverage
-        working-directory: web
-        run: pnpm test:coverage --watch=false
-      - name: Copy coverage report
-        if: always()
-        run: cp web/coverage/ci-dashboard/lcov.info coverage-web.info
+        run: ./scripts/prepare-web-coverage.sh coverage-web.info
       - name: Build
         if: always()
         working-directory: web
@@ -146,6 +139,8 @@ jobs:
       - name: SonarCloud analysis
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         with:
+          # Kept in sync with config/sonar-scanner.json by contract tests.
+          scannerVersion: 8.5.0.16571
           args: >
             -Dsonar.organization=${{ steps.auth.outputs.organization }}
             -Dsonar.projectKey=${{ steps.auth.outputs.project-key }}
