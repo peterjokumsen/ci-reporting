@@ -87,7 +87,7 @@ describe('validateManifest', () => {
           ...makeManifest([makeEntry()]),
           entries: [{ ...makeEntry(), status: 'unknown' }],
         },
-        error: 'status must be changed, new, removed, or unchanged',
+        error: 'status must be changed, new, removed, unchanged, or not-compared',
       },
       {
         name: 'unsafe path',
@@ -609,6 +609,51 @@ describe('validateManifest', () => {
         ...makeManifest([makeEntry()]),
         expected: invalid,
       });
+      expect(result.valid).toBe(false);
+      expect(result.errors.length).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('validateManifest not-compared contract', () => {
+  const notCompared: ScreenshotManifestEntry = {
+    platform: 'web',
+    app: 'beta-app',
+    device: 'desktop',
+    state: 'ready',
+    status: 'not-compared',
+    comparisonStatus: 'awaiting-baseline',
+    comparisonReason: 'no-prior-baseline',
+    images: { current: 'images/current/beta-app/desktop/ready.png' },
+  };
+
+  it('accepts explicit not-compared entries and summary counts', () => {
+    const manifest = makeManifest([makeEntry(), notCompared]);
+    const result = validateManifest(manifest);
+    expect(result.valid, result.errors.join('; ')).toBe(true);
+    expect(result.summary).toMatchObject({ unchanged: 0, notCompared: 1, total: 2 });
+    expect(result.manifest?.entries[1]).toMatchObject({
+      status: 'not-compared',
+      comparisonStatus: 'awaiting-baseline',
+      comparisonReason: 'no-prior-baseline',
+    });
+  });
+
+  it('rejects malformed not-compared states and fictitious comparison assets', () => {
+    const valid = {
+      ...makeManifest([notCompared]),
+    };
+    const invalid: unknown[] = [
+      { ...makeManifest([]), entries: [{ ...notCompared, comparisonStatus: undefined }], summary: summarizeEntries([{ ...notCompared, comparisonStatus: undefined }]) },
+      { ...makeManifest([]), entries: [{ ...notCompared, comparisonStatus: 'compared' as never }], summary: summarizeEntries([{ ...notCompared, comparisonStatus: 'compared' as never }]) },
+      { ...makeManifest([]), entries: [{ ...notCompared, comparisonReason: '' }], summary: summarizeEntries([{ ...notCompared, comparisonReason: '' }]) },
+      { ...makeManifest([]), entries: [{ ...notCompared, images: { current: 'images/current/beta-app/desktop/ready.png', previous: 'images/previous/x.png', diff: 'images/diff/x.png' } }], summary: summarizeEntries([notCompared]) },
+      { ...makeManifest([]), entries: [{ ...notCompared, diffPixels: 1, comparisonPixels: 100 }], summary: summarizeEntries([notCompared]) },
+      { ...valid, summary: { changed: 0, new: 0, removed: 0, unchanged: 0, notCompared: 0, total: 1 } },
+      { ...makeManifest([{ ...makeEntry(), comparisonStatus: 'awaiting-baseline', comparisonReason: 'x' }]) },
+    ];
+    for (const value of invalid) {
+      const result = validateManifest(value);
       expect(result.valid).toBe(false);
       expect(result.errors.length).toBeGreaterThan(0);
     }

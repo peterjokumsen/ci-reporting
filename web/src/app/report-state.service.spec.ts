@@ -407,3 +407,32 @@ describe('ReportStateService viewer, links and URL state', () => {
     focused.remove();
   });
 });
+
+describe('ReportStateService not-compared entries', () => {
+  it('keeps not-compared screenshots out of changed counts and exposes them through the collapse toggle', async () => {
+    const notCompared: ScreenshotManifestEntry = {
+      platform: 'web',
+      app: 'beta-app',
+      device: 'desktop',
+      state: 'ready',
+      status: 'not-compared',
+      comparisonStatus: 'awaiting-baseline',
+      comparisonReason: 'no-prior-baseline',
+      images: { current: 'images/current/beta-app/desktop/ready.png' },
+    };
+    const service = create(async () => makeManifest({ entries: [changed, unchanged, notCompared] }));
+    await service.load();
+    expect(service.changeEntries().map((entry) => entry.status)).toEqual(['changed']);
+    expect(service.unchangedEntries()).toHaveLength(1);
+    expect(service.notComparedEntries()).toHaveLength(1);
+    expect(service.hiddenNoChangeCount()).toBe(2);
+    expect(service.options().apps).toContain('beta-app');
+    service.updateFilter('status', 'not-compared');
+    expect(service.filteredEntries()).toHaveLength(1);
+    expect(service.changeEntries()).toHaveLength(0);
+    service.toggleUnchangedInChanges();
+    expect(service.showUnchangedInChanges()).toBe(true);
+    service.updateView('changes');
+    expect(service.viewEntries().map((entry) => entry.status)).toEqual(['not-compared']);
+  });
+});

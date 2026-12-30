@@ -1,8 +1,23 @@
 export const SCREENSHOT_PLATFORMS = ['web', 'mobile'] as const;
 export type ScreenshotPlatform = (typeof SCREENSHOT_PLATFORMS)[number];
 
-export const SCREENSHOT_STATUSES = ['changed', 'new', 'removed', 'unchanged'] as const;
+export const SCREENSHOT_STATUSES = [
+  'changed',
+  'new',
+  'removed',
+  'unchanged',
+  'not-compared',
+] as const;
 export type ScreenshotStatus = (typeof SCREENSHOT_STATUSES)[number];
+
+export const NOT_COMPARED_STATUSES = [
+  'awaiting-baseline',
+  'unavailable',
+  'not-run',
+  'failed',
+  'unknown',
+] as const;
+export type NotComparedStatus = (typeof NOT_COMPARED_STATUSES)[number];
 
 export const CAPTURE_STATUSES = [
   'succeeded',
@@ -56,6 +71,7 @@ export interface ScreenshotCaptureInfo {
 export interface ScreenshotComparisonInfo {
   status?: ComparisonStatus;
   complete?: boolean;
+  reason?: string;
   run?: ScreenshotRunProvenance;
 }
 
@@ -153,6 +169,8 @@ export interface ScreenshotManifestEntry {
   device: string;
   state: string;
   status: ScreenshotStatus;
+  comparisonStatus?: NotComparedStatus;
+  comparisonReason?: string;
   images: ScreenshotImages;
   diffPixels?: number;
   comparisonPixels?: number;
@@ -163,6 +181,7 @@ export interface ScreenshotManifestSummary {
   new: number;
   removed: number;
   unchanged: number;
+  notCompared?: number;
   total: number;
 }
 
@@ -196,7 +215,11 @@ export function summarizeEntries(
 ): ScreenshotManifestSummary {
   const summary = emptySummary();
   for (const entry of entries) {
-    summary[entry.status] += 1;
+    if (entry.status === 'not-compared') {
+      summary.notCompared = (summary.notCompared ?? 0) + 1;
+    } else {
+      summary[entry.status] += 1;
+    }
   }
   summary.total = entries.length;
   return summary;
@@ -265,10 +288,14 @@ function validateImages(
   const required: Array<[keyof ScreenshotImages, string]> = [];
   if (status === 'changed') {
     required.push(['current', 'changed'], ['previous', 'changed'], ['diff', 'changed']);
-  } else if (status === 'new' || status === 'unchanged') {
+  } else if (status === 'new' || status === 'unchanged' || status === 'not-compared') {
     required.push(['current', status]);
   } else {
     required.push(['previous', status]);
+  }
+  if (status === 'not-compared' && (result.previous || result.diff)) {
+    errors.push(`${prefix}.images.previous/diff must be absent for not-compared entries`);
+    valid = false;
   }
   for (const [field, label] of required) {
     if (!result[field]) {
@@ -298,6 +325,35 @@ function validateEntryIdentity(
   return valid;
 }
 
+function validateEntryComparison(
+  prefix: string,
+  value: Record<string, unknown>,
+  status: ScreenshotStatus,
+  errors: string[],
+): boolean {
+  let valid = true;
+  const comparisonStatus = value['comparisonStatus'];
+  const comparisonReason = value['comparisonReason'];
+  if (status === 'not-compared') {
+    if (!isAllowedValue(comparisonStatus, NOT_COMPARED_STATUSES)) {
+      errors.push(
+        `${prefix}.comparisonStatus must be awaiting-baseline, unavailable, not-run, failed, or unknown for not-compared entries`,
+      );
+      valid = false;
+    }
+    if (!isNonEmptyString(comparisonReason)) {
+      errors.push(`${prefix}.comparisonReason is required for not-compared entries`);
+      valid = false;
+    }
+    return valid;
+  }
+  if (comparisonStatus !== undefined || comparisonReason !== undefined) {
+    errors.push(`${prefix}.comparisonStatus/comparisonReason are only valid for not-compared entries`);
+    return false;
+  }
+  return valid;
+}
+
 function validatePixelFields(
   prefix: string,
   value: Record<string, unknown>,
@@ -310,6 +366,10 @@ function validatePixelFields(
       errors.push(`${prefix}.${field} must be a non-negative integer`);
       valid = false;
     }
+  }
+  if (status === 'not-compared' && (value['diffPixels'] !== undefined || value['comparisonPixels'] !== undefined)) {
+    errors.push(`${prefix} pixel comparison metrics must be absent for not-compared entries`);
+    valid = false;
   }
   if (status !== 'changed') {
     return valid;
@@ -336,6 +396,10 @@ function toEntry(
     status,
     images,
   };
+  if (status === 'not-compared') {
+    entry.comparisonStatus = value['comparisonStatus'] as NotComparedStatus;
+    entry.comparisonReason = value['comparisonReason'] as string;
+  }
   for (const field of ['diffPixels', 'comparisonPixels'] as const) {
     const count = value[field];
     if (typeof count === 'number') {
@@ -359,8 +423,11 @@ function validateEntry(
   let valid = validateEntryIdentity(prefix, value, errors);
   const status = value['status'];
   if (!isStatus(status)) {
-    errors.push(`${prefix}.status must be changed, new, removed, or unchanged`);
+    errors.push(`${prefix}.status must be changed, new, removed, unchanged, or not-compared`);
     return null;
+  }
+  if (!validateEntryComparison(prefix, value, status, errors)) {
+    valid = false;
   }
   if (!isRecord(value['images'])) {
     errors.push(`${prefix}.images must be an object`);
@@ -402,6 +469,10 @@ function validateSummary(
       return expected;
     }
   }
+  if (value['notCompared'] !== undefined && !isCount(value['notCompared'])) {
+    errors.push('summary.notCompared must be a non-negative integer');
+    return expected;
+  }
   const summary: ScreenshotManifestSummary = {
     changed: value['changed'] as number,
     new: value['new'] as number,
@@ -409,11 +480,15 @@ function validateSummary(
     unchanged: value['unchanged'] as number,
     total: value['total'] as number,
   };
+  if (value['notCompared'] !== undefined) {
+    summary.notCompared = value['notCompared'] as number;
+  }
   if (
     summary.changed !== expected.changed ||
     summary.new !== expected.new ||
     summary.removed !== expected.removed ||
     summary.unchanged !== expected.unchanged ||
+    (summary.notCompared ?? 0) !== (expected.notCompared ?? 0) ||
     summary.total !== expected.total
   ) {
     errors.push('summary counts do not match entries');
@@ -658,6 +733,15 @@ function validateComparisonInfo(value: unknown, errors: string[]): ScreenshotCom
     errors,
   );
   if (complete !== undefined) result.complete = complete;
+  const reason = readOptional(
+    value,
+    'reason',
+    'comparison',
+    isNonEmptyString,
+    'reason must be a non-empty string',
+    errors,
+  );
+  if (reason !== undefined) result.reason = reason;
   if (value['run'] !== undefined) {
     const run = validateRunProvenance('comparison.run', value['run'], errors);
     if (run) result.run = run;

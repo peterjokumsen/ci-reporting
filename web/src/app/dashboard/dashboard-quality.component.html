@@ -314,6 +314,9 @@
         @if (visualCountsComparable() && report().visual.comparison.counts; as counts) {
           {{ counts.changed }} changed · {{ counts.new }} new · {{ counts.removed }} removed ·
           {{ counts.unchanged }} unchanged
+          @if ((counts.notCompared ?? 0) > 0) {
+            · {{ counts.notCompared }} not compared
+          }
         } @else {
           unavailable — no valid comparable baseline/comparison result
         }

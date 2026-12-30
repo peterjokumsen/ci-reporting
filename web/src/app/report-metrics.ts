@@ -69,6 +69,8 @@ export function metricLabel(entry: ScreenshotManifestEntry): string {
       return 'Removed screenshot — baseline only';
     case 'unchanged':
       return 'No visual change detected';
+    case 'not-compared':
+      return `Not compared — ${entry.comparisonReason ?? entry.comparisonStatus ?? 'baseline unavailable'}`;
   }
 }
 
@@ -77,6 +79,7 @@ const STATUS_ORDER: Record<ScreenshotManifestEntry['status'], number> = {
   unchanged: 1,
   new: 2,
   removed: 3,
+  'not-compared': 4,
 };
 
 function baseCompare(left: ScreenshotManifestEntry, right: ScreenshotManifestEntry): number {

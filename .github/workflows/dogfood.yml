@@ -184,12 +184,14 @@ jobs:
             baseline_supports_source_created=false
             baseline_supports_expected=false
             compare_supports_baseline_projects=false
+            compare_supports_baseline_selection=false
             compare_supports_expected=false
             if has_flag "$baseline_help" "current"; then baseline_supports_current=true; fi
             if has_flag "$baseline_help" "source-run-id"; then baseline_supports_source_run=true; fi
             if has_flag "$baseline_help" "source-created-at"; then baseline_supports_source_created=true; fi
             if has_flag "$baseline_help" "expected-coverage"; then baseline_supports_expected=true; fi
             if has_flag "$compare_help" "baseline-projects"; then compare_supports_baseline_projects=true; fi
+            if has_flag "$compare_help" "baseline-selection"; then compare_supports_baseline_selection=true; fi
             if has_flag "$compare_help" "expected-coverage"; then compare_supports_expected=true; fi
             if [[ "$baseline_supports_current" != "true" || "$baseline_supports_source_run" != "true" || "$baseline_supports_source_created" != "true" ]]; then
               echo "::warning::ci-report baseline CLI lacks scoped/source-window safeguards; using explicit legacy-compatible baseline invocation."
@@ -256,6 +258,9 @@ jobs:
                 --results evidence/visual-results.json
                 --baseline-label "$baseline_label"
               )
+              if [[ "$compare_supports_baseline_selection" == "true" && -f evidence/baseline.json ]]; then
+                compare_args+=(--baseline-selection evidence/baseline.json)
+              fi
               if [[ "$compare_supports_baseline_projects" == "true" && -n "$baseline_projects" ]]; then
                 compare_args+=(--baseline-projects "$baseline_projects")
               fi
@@ -815,12 +820,14 @@ jobs:
           baseline_supports_source_created=false
           baseline_supports_expected=false
           compare_supports_baseline_projects=false
+          compare_supports_baseline_selection=false
           compare_supports_expected=false
           if has_flag "$baseline_help" "current"; then baseline_supports_current=true; fi
           if has_flag "$baseline_help" "source-run-id"; then baseline_supports_source_run=true; fi
           if has_flag "$baseline_help" "source-created-at"; then baseline_supports_source_created=true; fi
           if has_flag "$baseline_help" "expected-coverage"; then baseline_supports_expected=true; fi
           if has_flag "$compare_help" "baseline-projects"; then compare_supports_baseline_projects=true; fi
+          if has_flag "$compare_help" "baseline-selection"; then compare_supports_baseline_selection=true; fi
           if has_flag "$compare_help" "expected-coverage"; then compare_supports_expected=true; fi
           if [[ "$baseline_supports_current" != "true" || "$baseline_supports_source_run" != "true" || "$baseline_supports_source_created" != "true" ]]; then
             echo "::warning::ci-report baseline CLI lacks scoped/source-window safeguards; using explicit legacy-compatible baseline invocation."
@@ -885,6 +892,9 @@ jobs:
               --results evidence/visual-results.json
               --baseline-label "$baseline_label"
             )
+            if [[ "$compare_supports_baseline_selection" == "true" && -f evidence/baseline.json ]]; then
+              compare_args+=(--baseline-selection evidence/baseline.json)
+            fi
             if [[ "$compare_supports_baseline_projects" == "true" && -n "$baseline_projects" ]]; then
               compare_args+=(--baseline-projects "$baseline_projects")
             fi

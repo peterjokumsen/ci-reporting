@@ -4,7 +4,7 @@
     <h3>{{ shot.state }}</h3>
     <span [class]="'status-badge status-' + shot.status">
       <span class="status-icon" aria-hidden="true">{{ statusIcon(shot.status) }}</span>
-      {{ shot.status }}
+      {{ shot.status === 'not-compared' ? 'not compared' : shot.status }}
     </span>
   </header>
 
@@ -103,5 +103,11 @@
       </button>
     }
     <p class="diff-stats">{{ metricText(shot) }}</p>
+    @if (shot.status === 'not-compared') {
+      <p class="diff-stats not-compared-reason" data-testid="not-compared-reason">
+        Baseline state: {{ shot.comparisonStatus }}. Only the current screenshot is available; no
+        comparison or pixel-diff asset was generated.
+      </p>
+    }
   }
 </article>

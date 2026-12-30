@@ -62,6 +62,13 @@ func TestGenerateVisualMetadataProjectsAndMixedBaselines(t *testing.T) {
 	if evidence.Status != "partial" || evidence.Capture.Status != "partial" {
 		t.Fatalf("evidence = %+v", evidence)
 	}
+	if evidence.Comparison.Status != "compared" || evidence.Comparison.Complete == nil || *evidence.Comparison.Complete ||
+		evidence.Comparison.Reason == nil || !strings.Contains(*evidence.Comparison.Reason, "not compared") {
+		t.Fatalf("comparison should be explicitly incomplete for unavailable project baseline: %+v", evidence.Comparison)
+	}
+	if metadata.Comparison == nil || metadata.Comparison.Reason == "" {
+		t.Fatalf("metadata comparison reason missing: %+v", metadata.Comparison)
+	}
 	if evidence.Baseline.Status != "valid" || len(evidence.Baseline.Projects) != 2 {
 		t.Fatalf("baseline projects = %+v", evidence.Baseline)
 	}

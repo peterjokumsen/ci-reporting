@@ -850,6 +850,7 @@ jobs:
             baseline_supports_source_created=false
             baseline_supports_expected=false
             compare_supports_baseline_projects=false
+            compare_supports_baseline_selection=false
             compare_supports_expected=false
             visual_supports_scope=false
             visual_supports_expected=false
@@ -858,6 +859,7 @@ jobs:
             if has_flag "$baseline_help" "source-created-at"; then baseline_supports_source_created=true; fi
             if has_flag "$baseline_help" "expected-coverage"; then baseline_supports_expected=true; fi
             if has_flag "$compare_help" "baseline-projects"; then compare_supports_baseline_projects=true; fi
+            if has_flag "$compare_help" "baseline-selection"; then compare_supports_baseline_selection=true; fi
             if has_flag "$compare_help" "expected-coverage"; then compare_supports_expected=true; fi
             if has_flag "$visual_help" "scope"; then visual_supports_scope=true; fi
             if has_flag "$visual_help" "expected-coverage"; then visual_supports_expected=true; fi
@@ -869,6 +871,9 @@ jobs:
             fi
             if [[ "$compare_supports_baseline_projects" != "true" || "$compare_supports_expected" != "true" ]]; then
               echo "::warning::ci-report compare CLI lacks mixed-baseline or incomplete-capture safeguards; using explicit legacy-compatible comparison invocation."
+            fi
+            if [[ "$compare_supports_baseline_selection" != "true" ]]; then
+              echo "::warning::ci-report compare CLI lacks explicit baseline-selection evidence; unavailable baselines may be classified by legacy rules."
             fi
             if [[ "$visual_scope" != "full" && "$visual_supports_scope" != "true" ]]; then
               echo "ci-report visual CLI lacks --scope support required for configured scope ${visual_scope}." >&2
@@ -926,6 +931,9 @@ jobs:
               --results evidence/visual-results.json
               --baseline-label "$baseline_label"
             )
+            if [[ "$compare_supports_baseline_selection" == "true" && -f "$baseline_json" ]]; then
+              compare_args+=(--baseline-selection "$baseline_json")
+            fi
             if [[ "$compare_supports_baseline_projects" == "true" && -n "$baseline_projects" ]]; then
               compare_args+=(--baseline-projects "$baseline_projects")
             fi

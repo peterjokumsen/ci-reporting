@@ -259,10 +259,11 @@ type Sonar struct {
 }
 
 type VisualCounts struct {
-	Changed   int `json:"changed"`
-	New       int `json:"new"`
-	Removed   int `json:"removed"`
-	Unchanged int `json:"unchanged"`
+	Changed     int `json:"changed"`
+	New         int `json:"new"`
+	Removed     int `json:"removed"`
+	Unchanged   int `json:"unchanged"`
+	NotCompared int `json:"notCompared,omitempty"`
 }
 
 type VisualProvenance struct {

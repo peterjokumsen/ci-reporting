@@ -71,8 +71,10 @@ func BuildWebReport(opts BuildOptions) (Manifest, error) {
 	if err != nil {
 		return Manifest{}, err
 	}
-	changed, newScreenshots, removed := indexResults(results)
-	entries, err := buildWebEntries(outputDir, currentFiles, changed, newScreenshots, removed, resultsDir)
+	comparisonIndex := indexResults(results)
+	entries, err := buildWebEntriesWithComparison(
+		outputDir, currentFiles, comparisonIndex, results, opts, resultsDir,
+	)
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -112,11 +114,12 @@ func BuildWebReport(opts BuildOptions) (Manifest, error) {
 	if opts.Out != nil {
 		fmt.Fprintf(
 			opts.Out,
-			"Screenshot report manifest written: %d changed, %d new, %d removed, %d unchanged.\nReport: %s\nManifest: %s\n",
+			"Screenshot report manifest written: %d changed, %d new, %d removed, %d unchanged, %d not compared.\nReport: %s\nManifest: %s\n",
 			manifest.Summary.Changed,
 			manifest.Summary.New,
 			manifest.Summary.Removed,
 			manifest.Summary.Unchanged,
+			manifest.Summary.NotCompared,
 			outputDir,
 			filepath.Join(outputDir, ManifestFileName),
 		)
@@ -163,6 +166,12 @@ func resolveBuildProvenance(
 		current:        opts.CurrentRun,
 		capture:        opts.Capture,
 		comparison:     opts.Comparison,
+	}
+	if results != nil && results.Comparison != nil && provenance.comparison == nil {
+		complete := results.Comparison.Complete
+		provenance.comparison = &ComparisonInfo{
+			Status: results.Comparison.Status, Complete: &complete, Reason: results.Comparison.Reason,
+		}
 	}
 	if opts.Metadata != nil {
 		if provenance.current == nil {
@@ -273,19 +282,50 @@ func absOptional(value string) (string, error) {
 	return filepath.Abs(value)
 }
 
-func indexResults(results *visualdiff.Results) (map[string]visualdiff.ChangedEntry, map[string]bool, []visualdiff.ScreenshotEntry) {
-	changed := map[string]visualdiff.ChangedEntry{}
-	newScreenshots := map[string]bool{}
+type comparisonIndex struct {
+	changed        map[string]visualdiff.ChangedEntry
+	newScreenshots map[string]bool
+	unchanged      map[string]bool
+	notCompared    map[string]visualdiff.NotComparedEntry
+	removed        []visualdiff.ScreenshotEntry
+	scopeApps      map[string]bool
+	explicit       bool
+	legacy         bool
+}
+
+func indexResults(results *visualdiff.Results) comparisonIndex {
+	index := comparisonIndex{
+		changed:        map[string]visualdiff.ChangedEntry{},
+		newScreenshots: map[string]bool{},
+		unchanged:      map[string]bool{},
+		notCompared:    map[string]visualdiff.NotComparedEntry{},
+		scopeApps:      map[string]bool{},
+	}
 	if results == nil {
-		return changed, newScreenshots, nil
+		return index
 	}
 	for _, entry := range results.Changed {
-		changed[entryKey(entry.App, entry.Device, entry.State)] = entry
+		index.changed[entryKey(entry.App, entry.Device, entry.State)] = entry
 	}
 	for _, entry := range results.NewScreenshots {
-		newScreenshots[entryKey(entry.App, entry.Device, entry.State)] = true
+		index.newScreenshots[entryKey(entry.App, entry.Device, entry.State)] = true
 	}
-	return changed, newScreenshots, results.Removed
+	index.removed = results.Removed
+	for _, app := range results.Scope.Apps {
+		index.scopeApps[app] = true
+	}
+	if results.Comparison != nil {
+		index.explicit = true
+		for _, entry := range results.Unchanged {
+			index.unchanged[entryKey(entry.App, entry.Device, entry.State)] = true
+		}
+		for _, entry := range results.NotCompared {
+			index.notCompared[entryKey(entry.App, entry.Device, entry.State)] = entry
+		}
+	} else {
+		index.legacy = true
+	}
+	return index
 }
 
 func entryKey(app, device, state string) string {
@@ -332,26 +372,28 @@ func collectScreenshotFiles(root string) (map[string]screenshotFile, error) {
 	return files, nil
 }
 
-func buildWebEntries(
+func buildWebEntriesWithComparison(
 	outputDir string,
 	currentFiles map[string]screenshotFile,
-	changed map[string]visualdiff.ChangedEntry,
-	newScreenshots map[string]bool,
-	removed []visualdiff.ScreenshotEntry,
+	index comparisonIndex,
+	results *visualdiff.Results,
+	opts BuildOptions,
 	resultsDir string,
 ) ([]Entry, error) {
-	entries := make([]Entry, 0, len(currentFiles)+len(removed))
+	entries := make([]Entry, 0, len(currentFiles)+len(index.removed))
 	seen := map[string]bool{}
+	legacyUnchanged := legacyUnchangedEligibility(currentFiles, index, results)
 	for _, key := range sortedKeys(currentFiles) {
 		file := currentFiles[key]
-		entry, err := buildCurrentEntry(outputDir, file, changed[key], newScreenshots[key], resultsDir)
+		classification := classifyCurrentEntry(file, key, index, results, legacyUnchanged, opts)
+		entry, err := buildCurrentEntry(outputDir, file, classification, resultsDir)
 		if err != nil {
 			return nil, err
 		}
 		entries = append(entries, entry)
 		seen[key] = true
 	}
-	for _, previous := range removed {
+	for _, previous := range index.removed {
 		key := entryKey(previous.App, previous.Device, previous.State)
 		if seen[key] {
 			continue
@@ -366,11 +408,167 @@ func buildWebEntries(
 	return entries, nil
 }
 
+func legacyUnchangedEligibility(
+	currentFiles map[string]screenshotFile,
+	index comparisonIndex,
+	results *visualdiff.Results,
+) map[string]bool {
+	eligible := map[string]bool{}
+	if results == nil || !index.legacy {
+		return eligible
+	}
+	for key, file := range currentFiles {
+		if index.changed[key].App != "" || index.newScreenshots[key] {
+			continue
+		}
+		if len(index.scopeApps) > 0 && !index.scopeApps[file.app] {
+			continue
+		}
+		eligible[key] = true
+	}
+	if len(eligible) != results.Summary.Unchanged {
+		return map[string]bool{}
+	}
+	return eligible
+}
+
+type entryComparison struct {
+	status            string
+	changed           visualdiff.ChangedEntry
+	isNew             bool
+	notComparedStatus string
+	notComparedReason string
+}
+
+func classifyCurrentEntry(
+	file screenshotFile,
+	key string,
+	index comparisonIndex,
+	results *visualdiff.Results,
+	legacyUnchanged map[string]bool,
+	opts BuildOptions,
+) entryComparison {
+	if changed, ok := index.changed[key]; ok && changed.App != "" {
+		return entryComparison{status: StatusChanged, changed: changed}
+	}
+	if index.newScreenshots[key] {
+		return entryComparison{status: StatusNew, isNew: true}
+	}
+	if results == nil {
+		status, reason := metadataNotComparedState(opts.Metadata, opts.BaselineLabel, file.app)
+		return entryComparison{status: StatusNotCompared, notComparedStatus: status, notComparedReason: reason}
+	}
+	if index.explicit {
+		if index.unchanged[key] {
+			return entryComparison{status: StatusUnchanged}
+		}
+		if entry, ok := index.notCompared[key]; ok {
+			status := normalizeNotComparedStatus(entry.Status)
+			reason := strings.TrimSpace(entry.Reason)
+			if reason == "" {
+				reason = defaultNotComparedReason(status)
+			}
+			return entryComparison{status: StatusNotCompared, notComparedStatus: status, notComparedReason: reason}
+		}
+		return entryComparison{
+			status: StatusNotCompared, notComparedStatus: "unavailable", notComparedReason: "comparison-evidence-missing",
+		}
+	}
+	// Legacy results files only listed changed/new/removed entries. Only project
+	// apps in results.scope.apps were compared; any other app is explicitly not
+	// compared rather than inferred unchanged.
+	if len(index.scopeApps) > 0 && !index.scopeApps[file.app] {
+		status, reason := metadataNotComparedState(opts.Metadata, opts.BaselineLabel, file.app)
+		return entryComparison{status: StatusNotCompared, notComparedStatus: status, notComparedReason: reason}
+	}
+	if legacyUnchanged[key] {
+		return entryComparison{status: StatusUnchanged}
+	}
+	status, reason := metadataNotComparedState(opts.Metadata, opts.BaselineLabel, file.app)
+	if results.Summary.Unchanged > 0 {
+		status, reason = "unavailable", "comparison-evidence-incomplete"
+	}
+	return entryComparison{status: StatusNotCompared, notComparedStatus: status, notComparedReason: reason}
+}
+
+func normalizeNotComparedStatus(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "awaiting-baseline", "unavailable", "not-run", "failed", "unknown":
+		return strings.ToLower(strings.TrimSpace(value))
+	default:
+		return "unavailable"
+	}
+}
+
+func defaultNotComparedReason(status string) string {
+	switch status {
+	case "awaiting-baseline":
+		return "no-prior-baseline"
+	case "not-run":
+		return "comparison-not-run"
+	case "failed":
+		return "comparison-failed"
+	case "unknown":
+		return "comparison-status-unknown"
+	default:
+		return "baseline-unavailable"
+	}
+}
+
+func metadataNotComparedState(metadata *ReportMetadata, baselineLabel, app string) (string, string) {
+	if metadata != nil {
+		if metadata.Comparison != nil && metadata.Comparison.Status != "compared" {
+			status := normalizeNotComparedStatus(metadata.Comparison.Status)
+			if status == "unavailable" && metadata.Comparison.Status == "awaiting-baseline" {
+				status = "awaiting-baseline"
+			}
+			reason := strings.TrimSpace(metadata.Comparison.Reason)
+			if reason == "" {
+				reason = defaultNotComparedReason(status)
+			}
+			return status, reason
+		}
+		for _, project := range metadata.Projects {
+			if project.App != app || project.Baseline == nil {
+				continue
+			}
+			return notComparedStateFromBaseline(project.Baseline.Label, project.Baseline.Reason)
+		}
+		if metadata.Baseline != nil {
+			for _, project := range metadata.Baseline.Projects {
+				if project.App != app {
+					continue
+				}
+				return notComparedStateFromBaseline(project.Label, project.Reason)
+			}
+			return notComparedStateFromBaseline(metadata.Baseline.Label, metadata.Baseline.Reason)
+		}
+	}
+	return notComparedStateFromBaseline(baselineLabel, "")
+}
+
+func notComparedStateFromBaseline(label, reason string) (string, string) {
+	trimmed := strings.TrimSpace(label)
+	switch {
+	case trimmed == "" || strings.HasPrefix(trimmed, "none"):
+		if strings.TrimSpace(reason) == "" {
+			reason = "no-prior-baseline"
+		}
+		return "awaiting-baseline", reason
+	case strings.HasPrefix(trimmed, "unavailable"):
+		if strings.TrimSpace(reason) == "" {
+			reason = "baseline-unavailable"
+		}
+		return "unavailable", reason
+	default:
+		return "unavailable", "comparison-results-unavailable"
+	}
+}
+
 func buildCurrentEntry(
 	outputDir string,
 	file screenshotFile,
-	changed visualdiff.ChangedEntry,
-	isNew bool,
+	classification entryComparison,
 	resultsDir string,
 ) (Entry, error) {
 	entry := Entry{
@@ -378,16 +576,16 @@ func buildCurrentEntry(
 		App:      file.app,
 		Device:   file.device,
 		State:    file.state,
-		Status:   StatusUnchanged,
+		Status:   classification.status,
 	}
 	currentAsset := path.Join("images", "current", file.app, file.device, file.state+".png")
 	if err := copyFile(file.path, filepath.Join(outputDir, filepath.FromSlash(currentAsset))); err != nil {
 		return Entry{}, err
 	}
 	entry.Images.Current = currentAsset
-	switch {
-	case changed.App != "":
-		entry.Status = StatusChanged
+	switch classification.status {
+	case StatusChanged:
+		changed := classification.changed
 		entry.DiffPixels = changed.DiffPixels
 		entry.ComparisonPixels = changed.ComparisonPixels
 		previousAsset, err := copyResultAsset(outputDir, resultsDir, changed.Assets.Previous, "previous", file)
@@ -400,8 +598,9 @@ func buildCurrentEntry(
 		}
 		entry.Images.Previous = previousAsset
 		entry.Images.Diff = diffAsset
-	case isNew:
-		entry.Status = StatusNew
+	case StatusNotCompared:
+		entry.ComparisonStatus = classification.notComparedStatus
+		entry.ComparisonReason = classification.notComparedReason
 	}
 	return entry, nil
 }

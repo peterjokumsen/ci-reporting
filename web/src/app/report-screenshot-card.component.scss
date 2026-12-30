@@ -33,6 +33,16 @@
   border-color: var(--report-status-new-border);
 }
 
+.entry-card[data-status='not-compared'] {
+  border-color: var(--report-notice-warning-border);
+}
+
+.entry-card[data-status='not-compared'] .status-badge {
+  border-color: var(--report-notice-warning-border);
+  background: var(--report-notice-warning-bg);
+  color: var(--report-notice-warning-fg);
+}
+
 .entry-card[data-status='removed'] {
   border-color: var(--report-status-removed-border);
 }

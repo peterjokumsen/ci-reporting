@@ -1011,6 +1011,19 @@ func (outcomes baselineOutcomes) unavailableReason() (string, string) {
 	}
 }
 
+// LoadBaselineSelection reads a baseline selection JSON report.
+func LoadBaselineSelection(path string) (BaselineSelection, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return BaselineSelection{}, fmt.Errorf("read baseline selection: %w", err)
+	}
+	var selection BaselineSelection
+	if err := json.Unmarshal(data, &selection); err != nil {
+		return BaselineSelection{}, fmt.Errorf("parse baseline selection: %w", err)
+	}
+	return selection, nil
+}
+
 // WriteBaselineSelection writes a baseline selection JSON report.
 func WriteBaselineSelection(path string, selection BaselineSelection) error {
 	data, err := json.MarshalIndent(selection, "", "  ")

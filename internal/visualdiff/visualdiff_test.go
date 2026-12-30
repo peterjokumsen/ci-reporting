@@ -277,7 +277,7 @@ func TestCompareEndToEnd(t *testing.T) {
 	if !strings.Contains(string(summary), "Changed: **1**") {
 		t.Fatalf("summary = %s", summary)
 	}
-	if !strings.Contains(stdout.String(), "Visual comparison complete: 1 changed, 2 new, 1 removed, 1 unchanged.") {
+	if !strings.Contains(stdout.String(), "Visual comparison complete: 1 changed, 2 new, 1 removed, 1 unchanged, 0 not compared.") {
 		t.Fatalf("stdout = %q", stdout.String())
 	}
 }
@@ -427,7 +427,7 @@ func TestHelpers(t *testing.T) {
 		removed:        []ScreenshotEntry{},
 	}
 	applyComparisonResult(&collection, nil)
-	if collection.unchanged != 0 {
+	if len(collection.unchanged) != 0 {
 		t.Fatalf("nil result changed collection: %+v", collection)
 	}
 }
@@ -540,5 +540,123 @@ func TestCompareSuppressesFalseRemovedEntriesForIncompleteCurrentCapture(t *test
 	}
 	if results.Summary.Removed != 1 {
 		t.Fatalf("complete capture should report genuine removal: %+v", results.Summary)
+	}
+}
+
+func TestCompareDistinguishesNotComparedFromUnchangedAndNew(t *testing.T) {
+	root := t.TempDir()
+	baseline := filepath.Join(root, "baseline")
+	current := filepath.Join(root, "current")
+	output := filepath.Join(root, "out")
+	resultsFile := filepath.Join(output, "results.json")
+	writeTestPNG(t, filepath.Join(baseline, "alpha", "desktop", "ready.png"), 2, 2, white, nil)
+	writeTestPNG(t, filepath.Join(current, "alpha", "desktop", "ready.png"), 2, 2, white, nil)
+	writeTestPNG(t, filepath.Join(current, "alpha", "desktop", "new-state.png"), 2, 2, white, nil)
+	writeTestPNG(t, filepath.Join(current, "beta", "desktop", "ready.png"), 2, 2, white, nil)
+
+	err := Compare(CompareOptions{
+		Current:        current,
+		Baseline:       baseline,
+		Output:         output,
+		Results:        resultsFile,
+		BaselineLabel:  "per-project baselines",
+		BaselineStatus: "available",
+		BaselineProjectStates: []BaselineProjectState{
+			{App: "alpha", Status: "available", Reason: "available"},
+			{App: "beta", Status: "awaiting-baseline", Reason: "no-prior-baseline"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var results Results
+	data, err := os.ReadFile(resultsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &results); err != nil {
+		t.Fatal(err)
+	}
+	if results.Summary.Unchanged != 1 || results.Summary.New != 1 ||
+		results.Summary.NotCompared != 1 || results.Summary.Changed != 0 || results.Summary.Removed != 0 {
+		t.Fatalf("summary = %+v", results.Summary)
+	}
+	if len(results.Unchanged) != 1 || results.Unchanged[0].App != "alpha" || results.Unchanged[0].State != "ready" {
+		t.Fatalf("unchanged = %+v", results.Unchanged)
+	}
+	if len(results.NewScreenshots) != 1 || results.NewScreenshots[0].App != "alpha" || results.NewScreenshots[0].State != "new-state" {
+		t.Fatalf("new = %+v", results.NewScreenshots)
+	}
+	if len(results.NotCompared) != 1 || results.NotCompared[0].App != "beta" ||
+		results.NotCompared[0].Status != "awaiting-baseline" || results.NotCompared[0].Reason != "no-prior-baseline" {
+		t.Fatalf("not compared = %+v", results.NotCompared)
+	}
+	if results.Comparison == nil || results.Comparison.Complete || results.Comparison.Status != "compared" {
+		t.Fatalf("comparison outcome = %+v", results.Comparison)
+	}
+	projects := map[string]ProjectComparison{}
+	for _, project := range results.Comparison.Projects {
+		projects[project.App] = project
+	}
+	if projects["alpha"].Unchanged != 1 || projects["alpha"].New != 1 || projects["alpha"].Status != "compared" {
+		t.Fatalf("alpha project = %+v", projects["alpha"])
+	}
+	if projects["beta"].NotCompared != 1 || projects["beta"].Status != "awaiting-baseline" ||
+		projects["beta"].Reason != "no-prior-baseline" {
+		t.Fatalf("beta project = %+v", projects["beta"])
+	}
+	summary := RenderSummary(results, "index.html")
+	if !strings.Contains(summary, "Not compared: **1**") || !strings.Contains(summary, "beta") {
+		t.Fatalf("summary = %s", summary)
+	}
+}
+
+func TestCompareAllBaselinesUnavailableNeverCreatesNewEntries(t *testing.T) {
+	for _, status := range []string{"awaiting-baseline", "unavailable"} {
+		t.Run(status, func(t *testing.T) {
+			root := t.TempDir()
+			current := filepath.Join(root, "current")
+			output := filepath.Join(root, "out")
+			resultsFile := filepath.Join(output, "results.json")
+			writeTestPNG(t, filepath.Join(current, "alpha", "desktop", "ready.png"), 2, 2, white, nil)
+			writeTestPNG(t, filepath.Join(current, "beta", "desktop", "ready.png"), 2, 2, white, nil)
+
+			err := Compare(CompareOptions{
+				Current:        current,
+				Baseline:       filepath.Join(root, "missing-baseline"),
+				Output:         output,
+				Results:        resultsFile,
+				BaselineLabel:  "none (first run)",
+				BaselineStatus: status,
+				BaselineReason: "no-prior-baseline",
+				BaselineProjectStates: []BaselineProjectState{
+					{App: "alpha", Status: status, Reason: "no-prior-baseline"},
+					{App: "beta", Status: status, Reason: "no-prior-baseline"},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var results Results
+			data, err := os.ReadFile(resultsFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(data, &results); err != nil {
+				t.Fatal(err)
+			}
+			if results.Summary.New != 0 || results.Summary.Changed != 0 || results.Summary.Removed != 0 ||
+				results.Summary.Unchanged != 0 || results.Summary.NotCompared != 2 {
+				t.Fatalf("summary = %+v", results.Summary)
+			}
+			if results.Comparison == nil || results.Comparison.Status != status || results.Comparison.Complete {
+				t.Fatalf("comparison = %+v", results.Comparison)
+			}
+			for _, entry := range results.NotCompared {
+				if entry.Status != status || entry.Reason != "no-prior-baseline" {
+					t.Fatalf("not compared entry = %+v", entry)
+				}
+			}
+		})
 	}
 }

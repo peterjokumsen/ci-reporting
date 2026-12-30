@@ -47,6 +47,18 @@
         <span class="summary-label">Unchanged</span>
         <span class="summary-value">{{ format(info.unchanged) }}</span>
       </button>
+      @if ((info.notCompared ?? 0) > 0) {
+        <button
+          type="button"
+          class="summary-item summary-not-compared"
+          [class.is-active]="isStatusSelected('not-compared')"
+          [attr.aria-pressed]="isStatusSelected('not-compared')"
+          (click)="statusToggle.emit('not-compared')"
+        >
+          <span class="summary-label">Not compared</span>
+          <span class="summary-value">{{ format(info.notCompared ?? 0) }}</span>
+        </button>
+      }
       <button
         type="button"
         class="summary-item"

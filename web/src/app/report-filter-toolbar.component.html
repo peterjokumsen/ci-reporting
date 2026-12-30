@@ -51,11 +51,16 @@
     </label>
     <div class="filter-actions">
       <p class="result-count" data-testid="result-count" aria-live="polite">
-        @if (reportView() === 'changes' && hiddenUnchangedCount() > 0) {
+        @if (reportView() === 'changes' && (hiddenUnchangedCount() > 0 || hiddenNotComparedCount() > 0)) {
           Showing {{ format(visibleLabel()) }} changed/new/removed of
           {{ format(displayedCount()) }} matching screenshots
           <span class="result-detail">
-            · {{ format(hiddenUnchangedCount()) }} unchanged hidden in Changes view
+            @if (hiddenUnchangedCount() > 0) {
+              · {{ format(hiddenUnchangedCount()) }} unchanged hidden in Changes view
+            }
+            @if (hiddenNotComparedCount() > 0) {
+              · {{ format(hiddenNotComparedCount()) }} not compared hidden in Changes view
+            }
           </span>
         } @else {
           Showing {{ format(visibleLabel()) }} of {{ format(entriesCount()) }} screenshots

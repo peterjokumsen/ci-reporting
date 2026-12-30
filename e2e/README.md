@@ -28,3 +28,9 @@ Playwright end-to-end validation for the real publication pipeline:
    retained vs current labels and original run/attempt/SHA/baseline provenance,
    intact current/previous/diff assets and working side-by-side/overlay/pixel
    diff/comparison modes without broken images.
+8. Exercise mixed-baseline and all-baselines-unavailable comparison through real
+   `compare`, `build`, `dashboard`, retention `assemble` and the production
+   browser: unchanged screenshots stay distinct from current-only
+   `not-compared` evidence (never new), retained not-compared evidence stays
+   current-only with explicit reasons, aggregate/dashboard counts include
+   not-compared totals, and viewer mode controls stay truthful.

@@ -173,6 +173,7 @@ func runCompare(args []string) {
 	results := fs.String("results", "", "visual diff results JSON output path")
 	baselineLabel := fs.String("baseline-label", "", "baseline label")
 	baselineProjects := fs.String("baseline-projects", "", "comma-separated project/app identities with a compatible baseline")
+	baselineSelection := fs.String("baseline-selection", "", "baseline selection JSON from ci-report baseline for explicit per-project availability")
 	expectedCoverage := fs.String(expectedCoverageFlag, "", "expected screenshot coverage JSON for incomplete-capture suppression")
 	fs.Parse(args)
 	var projects []string
@@ -196,15 +197,37 @@ func runCompare(args []string) {
 			})
 		}
 	}
+	var baselineStatus, baselineReason string
+	var baselineStates []visualdiff.BaselineProjectState
+	if strings.TrimSpace(*baselineSelection) != "" {
+		selection, err := screenshotreport.LoadBaselineSelection(*baselineSelection)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		baselineStatus = selection.Status
+		baselineReason = selection.Reason
+		for _, project := range selection.Projects {
+			baselineStates = append(baselineStates, visualdiff.BaselineProjectState{
+				App: project.App, Status: project.Status, Reason: project.Reason,
+			})
+		}
+		if *baselineLabel == "" {
+			*baselineLabel = selection.Label
+		}
+	}
 	err := visualdiff.Compare(visualdiff.CompareOptions{
-		Current:          *current,
-		Baseline:         *baseline,
-		Output:           *output,
-		Results:          *results,
-		BaselineLabel:    *baselineLabel,
-		BaselineProjects: projects,
-		ExpectedCoverage: expected,
-		Out:              os.Stdout,
+		Current:               *current,
+		Baseline:              *baseline,
+		Output:                *output,
+		Results:               *results,
+		BaselineLabel:         *baselineLabel,
+		BaselineProjects:      projects,
+		BaselineStatus:        baselineStatus,
+		BaselineReason:        baselineReason,
+		BaselineProjectStates: baselineStates,
+		ExpectedCoverage:      expected,
+		Out:                   os.Stdout,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

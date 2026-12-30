@@ -182,6 +182,13 @@ function comparisonNotices(
       body: 'Comparison completeness is reported separately from capture completeness.',
     });
   }
+  if (manifest.entries.some((entry) => entry.status === 'not-compared')) {
+    notices.push({
+      tone: 'warning',
+      title: 'Some screenshots were not compared',
+      body: 'Current screenshots without a compatible baseline remain available as current-only evidence and are not counted as unchanged or new.',
+    });
+  }
   return notices;
 }
 

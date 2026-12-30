@@ -22,10 +22,11 @@ const (
 	PlatformWeb    = "web"
 	PlatformMobile = "mobile"
 
-	StatusChanged   = "changed"
-	StatusNew       = "new"
-	StatusRemoved   = "removed"
-	StatusUnchanged = "unchanged"
+	StatusChanged     = "changed"
+	StatusNew         = "new"
+	StatusRemoved     = "removed"
+	StatusUnchanged   = "unchanged"
+	StatusNotCompared = "not-compared"
 
 	statusNotRun = "not-run"
 
@@ -154,16 +155,18 @@ type CaptureInfo struct {
 type ComparisonInfo struct {
 	Status   string         `json:"status,omitempty"`
 	Complete *bool          `json:"complete,omitempty"`
+	Reason   string         `json:"reason,omitempty"`
 	Run      *RunProvenance `json:"run,omitempty"`
 }
 
 // Summary counts entries by status.
 type Summary struct {
-	Changed   int `json:"changed"`
-	New       int `json:"new"`
-	Removed   int `json:"removed"`
-	Unchanged int `json:"unchanged"`
-	Total     int `json:"total"`
+	Changed     int `json:"changed"`
+	New         int `json:"new"`
+	Removed     int `json:"removed"`
+	Unchanged   int `json:"unchanged"`
+	NotCompared int `json:"notCompared,omitempty"`
+	Total       int `json:"total"`
 }
 
 // Images holds relative paths to the images for one screenshot entry.
@@ -180,6 +183,8 @@ type Entry struct {
 	Device           string `json:"device"`
 	State            string `json:"state"`
 	Status           string `json:"status"`
+	ComparisonStatus string `json:"comparisonStatus,omitempty"`
+	ComparisonReason string `json:"comparisonReason,omitempty"`
 	Images           Images `json:"images"`
 	DiffPixels       int    `json:"diffPixels,omitempty"`
 	ComparisonPixels int    `json:"comparisonPixels,omitempty"`
@@ -237,6 +242,8 @@ func SummaryForEntries(entries []Entry) Summary {
 			summary.Removed++
 		case StatusUnchanged:
 			summary.Unchanged++
+		case StatusNotCompared:
+			summary.NotCompared++
 		}
 	}
 	summary.Total = len(entries)
@@ -307,9 +314,10 @@ func manifestEntryProblems(index int, entry Entry, seen map[string]bool, add fun
 		seen[key] = true
 	}
 	if !validStatus(entry.Status) {
-		add("%s.status must be changed, new, removed, or unchanged", prefix)
+		add("%s.status must be changed, new, removed, unchanged, or not-compared", prefix)
 		return
 	}
+	validateEntryComparison(prefix, entry, add)
 	validateImages(prefix, entry, add)
 	if entry.Status == StatusChanged {
 		if entry.DiffPixels <= 0 {
@@ -600,20 +608,47 @@ func validateExpectedScenarios(scenarios []ExpectedScenario, add func(string, ..
 
 func validStatus(status string) bool {
 	switch status {
-	case StatusChanged, StatusNew, StatusRemoved, StatusUnchanged:
+	case StatusChanged, StatusNew, StatusRemoved, StatusUnchanged, StatusNotCompared:
 		return true
 	default:
 		return false
 	}
 }
 
+var notComparedStatuses = map[string]bool{
+	"awaiting-baseline": true, "unavailable": true, "not-run": true, "failed": true, "unknown": true,
+}
+
+func validateEntryComparison(prefix string, entry Entry, add func(string, ...any)) {
+	if entry.Status == StatusNotCompared {
+		if !notComparedStatuses[entry.ComparisonStatus] {
+			add("%s.comparisonStatus must be awaiting-baseline, unavailable, not-run, failed, or unknown for not-compared entries", prefix)
+		}
+		if strings.TrimSpace(entry.ComparisonReason) == "" {
+			add("%s.comparisonReason is required for not-compared entries", prefix)
+		}
+		if entry.DiffPixels != 0 || entry.ComparisonPixels != 0 {
+			add("%s pixel comparison metrics must be absent for not-compared entries", prefix)
+		}
+		return
+	}
+	if entry.ComparisonStatus != "" || entry.ComparisonReason != "" {
+		add("%s.comparisonStatus/comparisonReason are only valid for not-compared entries", prefix)
+	}
+}
+
 func validateImages(prefix string, entry Entry, add func(string, ...any)) {
-	requireCurrent := entry.Status == StatusNew || entry.Status == StatusUnchanged
+	requireCurrent := entry.Status == StatusNew || entry.Status == StatusUnchanged || entry.Status == StatusNotCompared
 	requirePrevious := entry.Status == StatusRemoved
 	requireDiff := entry.Status == StatusChanged
 	requireCurrent = requireCurrent || entry.Status == StatusChanged
 	if requireCurrent && entry.Images.Current == "" {
 		add("%s.images.current is required for %s entries", prefix, entry.Status)
+	}
+	if entry.Status == StatusNotCompared {
+		if entry.Images.Previous != "" || entry.Images.Diff != "" {
+			add("%s.images.previous/diff must be absent for not-compared entries", prefix)
+		}
 	}
 	if requirePrevious && entry.Images.Previous == "" {
 		add("%s.images.previous is required for %s entries", prefix, entry.Status)

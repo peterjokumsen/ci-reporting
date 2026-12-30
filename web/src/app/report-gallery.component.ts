@@ -29,6 +29,7 @@ export class ReportGalleryComponent {
   readonly reportView = input.required<ReportView>();
   readonly changeCount = input.required<number>();
   readonly unchangedCount = input.required<number>();
+  readonly notComparedCount = input(0);
   readonly showUnchangedInChanges = input.required<boolean>();
   readonly projects = input<readonly ScreenshotProjectVisual[]>([]);
 

@@ -148,3 +148,17 @@ describe('sortEntries', () => {
     expect(sortEntries([], 'largest-change')).toEqual([]);
   });
 });
+
+describe('not-compared metric labels and ordering', () => {
+  it('labels not-compared entries with their baseline reason without change metrics', () => {
+    const nc = entry({
+      status: 'not-compared',
+      comparisonStatus: 'unavailable',
+      comparisonReason: 'artifact-expired',
+      diffPixels: undefined,
+      comparisonPixels: undefined,
+    });
+    expect(changePercent(nc)).toBeNull();
+    expect(metricLabel(nc)).toBe('Not compared — artifact-expired');
+  });
+});

@@ -2,6 +2,7 @@
   <ci-report-changes-summary
     [changeCount]="changeCount()"
     [unchangedCount]="unchangedCount()"
+    [notComparedCount]="notComparedCount()"
     [changedCount]="changeBreakdown().changed"
     [newCount]="changeBreakdown().new"
     [removedCount]="changeBreakdown().removed"
@@ -13,7 +14,7 @@
   <p class="state-message">
     {{
       reportView() === 'changes'
-        ? 'No changed, new or removed screenshots match the current filters. Unchanged matches stay collapsed above.'
+        ? 'No changed, new or removed screenshots match the current filters. Unchanged and not-compared matches stay collapsed above.'
         : 'No screenshots match the current filters.'
     }}
   </p>

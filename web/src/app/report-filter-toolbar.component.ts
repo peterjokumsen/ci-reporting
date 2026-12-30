@@ -40,6 +40,7 @@ export class ReportFilterToolbarComponent {
   readonly displayedCount = input.required<number>();
   readonly visibleCount = input<number | null>(null);
   readonly hiddenUnchangedCount = input(0);
+  readonly hiddenNotComparedCount = input(0);
   readonly changeCount = input<number | null>(null);
   readonly options = input.required<FilterOptions>();
   readonly filters = input.required<ReportFilters>();

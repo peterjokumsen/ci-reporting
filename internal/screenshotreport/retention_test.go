@@ -85,6 +85,9 @@ func writeRetentionReport(t *testing.T, dir string, fixture retentionReportFixtu
 			entry.ComparisonPixels = 100
 			writePNG(t, filepath.Join(dir, filepath.FromSlash(entry.Images.Previous)), testWhite)
 			writePNG(t, filepath.Join(dir, filepath.FromSlash(entry.Images.Diff)), testBlack)
+		case StatusNotCompared:
+			entry.ComparisonStatus = "awaiting-baseline"
+			entry.ComparisonReason = "no-prior-baseline"
 		case StatusNew:
 			// current only
 		}
@@ -105,6 +108,12 @@ func writeRetentionReport(t *testing.T, dir string, fixture retentionReportFixtu
 				Scope:      fixture.captureScope,
 			},
 		}
+		if project.entryStatus == StatusNotCompared {
+			baseline = &Baseline{
+				Label:  fmt.Sprintf("none (no compatible baseline for %s)", project.app),
+				Reason: BaselineReasonNoBaseline,
+			}
+		}
 		manifest.Projects = append(manifest.Projects, ProjectVisual{
 			App: project.app,
 			Capture: ProjectCaptureInfo{
@@ -123,9 +132,15 @@ func writeRetentionReport(t *testing.T, dir string, fixture retentionReportFixtu
 	} else if len(manifest.Projects) > 1 {
 		projects := make([]ProjectBaseline, 0, len(manifest.Projects))
 		for _, project := range manifest.Projects {
+			status := BaselineStatusAvailable
+			if project.Baseline != nil && project.Baseline.Run == nil &&
+				strings.HasPrefix(project.Baseline.Label, "none ") {
+				status = BaselineStatusAwaiting
+			}
 			projects = append(projects, ProjectBaseline{
-				App: project.App, Status: BaselineStatusAvailable,
-				Label: project.Baseline.Label, Workflow: project.Baseline.Workflow,
+				App: project.App, Status: status,
+				Label: project.Baseline.Label, Reason: project.Baseline.Reason,
+				Workflow:     project.Baseline.Workflow,
 				ArtifactName: project.Baseline.ArtifactName, ArtifactID: project.Baseline.ArtifactID,
 				Run: project.Baseline.Run,
 			})
@@ -910,4 +925,48 @@ func TestRetentionInvalidPreviousStatePersistsFreshEvidenceRecovery(t *testing.T
 	if manifest.Retention.Status != RetentionStatusApplied || len(manifest.Retention.RetainedProjects) != 1 || manifest.Retention.RetainedProjects[0] != "beta" {
 		t.Fatalf("skipped retention = %+v", manifest.Retention)
 	}
+}
+
+func TestRetentionPreservesNotComparedEvidenceAndDashboardCounts(t *testing.T) {
+	root := t.TempDir()
+	siteA, _ := assembleRetention(t, root, "", retentionReportFixture{
+		runID: 100, attempt: 1, sha: strings.Repeat("a", 40),
+		captureStatus: "succeeded", captureScope: "full", captureComplete: true,
+		projects: []retentionProjectFixture{{app: "beta", entryStatus: StatusNotCompared}},
+	}, nil)
+	assertRetainedNotCompared := func(site string) {
+		t.Helper()
+		manifest, err := LoadManifest(filepath.Join(site, "nightly", ManifestFileName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if manifest.Summary.NotCompared != 1 || manifest.Summary.Unchanged != 0 || manifest.Summary.New != 0 {
+			t.Fatalf("summary = %+v", manifest.Summary)
+		}
+		if len(manifest.Entries) != 1 || manifest.Entries[0].Status != StatusNotCompared ||
+			manifest.Entries[0].ComparisonStatus != "awaiting-baseline" ||
+			manifest.Entries[0].ComparisonReason != "no-prior-baseline" {
+			t.Fatalf("entries = %+v", manifest.Entries)
+		}
+		document, ok := readDashboardDocument(filepath.Join(site, "nightly", DashboardFileName))
+		if !ok {
+			t.Fatal("assembled dashboard missing or invalid")
+		}
+		visual, _ := document["visual"].(map[string]any)
+		counts, _ := visual["counts"].(map[string]any)
+		if counts["notCompared"] != float64(1) || counts["unchanged"] != float64(0) {
+			t.Fatalf("dashboard counts = %+v", counts)
+		}
+		comparison, _ := visual["comparison"].(map[string]any)
+		comparisonCounts, _ := comparison["counts"].(map[string]any)
+		if comparisonCounts["notCompared"] != float64(1) {
+			t.Fatalf("dashboard comparison counts = %+v", comparisonCounts)
+		}
+	}
+	assertRetainedNotCompared(siteA)
+	siteB, _ := assembleRetention(t, root, siteA, retentionReportFixture{
+		runID: 101, attempt: 1, sha: strings.Repeat("b", 40),
+		captureStatus: "not-run", captureScope: "unknown", captureComplete: false,
+	}, nil)
+	assertRetainedNotCompared(siteB)
 }

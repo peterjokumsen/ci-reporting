@@ -55,11 +55,21 @@ Top-level fields:
 | `entries` | yes | Array of screenshot entries. |
 
 Entry fields: `platform` (`web`/`mobile`), `app`, `device`, `state`, `status`
-(`changed`/`new`/`removed`/`unchanged`), `images` (`current`/`previous`/`diff`
-safe relative paths inside the report), `diffPixels` and `comparisonPixels`
-(required positive for changed entries). Asset paths reject absolute paths,
+(`changed`/`new`/`removed`/`unchanged`/`not-compared`), `comparisonStatus` and
+`comparisonReason` (required for `not-compared` entries with status
+`awaiting-baseline`/`unavailable`/`not-run`/`failed`/`unknown`), `images`
+(`current`/`previous`/`diff` safe relative paths inside the report),
+`diffPixels` and `comparisonPixels` (required positive for changed entries;
+absent for not-compared entries). `not-compared` entries require a current-only
+image and must not reference previous/diff assets; their result counts appear
+in `summary.notCompared` rather than `unchanged` or `new`. Legacy manifests
+without the new status/field remain valid. Asset paths reject absolute paths,
 backslashes, colons, percent-encoded input, `.`/`..` segments and encoded
 traversal.
+
+Not-compared cards and viewer/dashboard states show their baseline status and
+reason, stay available in gallery/filter views and the Changes toggle, and
+disable baseline/diff modes without inventing comparison assets.
 
 ### Per-project visual evidence and retention (manifest schema v1, backward compatible)
 
