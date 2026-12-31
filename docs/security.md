@@ -72,8 +72,13 @@ screenshots or production secrets.
   `sonar-local` coverage subprocesses receive only the documented fail-closed
   noncredential runtime/toolchain allowlist; arbitrary parent variables and
   credential-bearing names or values (connection strings, credential-bearing
-  URLs, SAS/storage keys, provider credentials and tokens) are never forwarded,
-  and `SONAR_TOKEN` is reserved for the explicit scanner submission path.
+  URLs, SAS/storage keys, provider credentials and tokens) are never forwarded.
+  Structured and argument-like values (`NX_TASKS_RUNNER_OPTIONS`,
+  `PYTEST_ADDOPTS`, `NODE_OPTIONS`, `GOFLAGS`) receive conservative
+  per-variable validation that rejects malformed input, quoted/nested credential
+  keys and separate credential arguments; `NX_NO_CLOUD` is only forwarded for
+  validated `true`/`false` values. `SONAR_TOKEN` is reserved for the explicit
+  scanner submission path.
 - **Quotas and resource bounds:** GitHub API reads use bounded pagination and
   retries (≤5 attempts), artifact downloads are bounded, snapshot discovery is
   bounded (5 pages × 50 runs, 10 artifact/job pages), retention defaults to

@@ -1,6 +1,8 @@
 package sonarlocal
 
 import (
+	"encoding/json"
+	"io"
 	"os"
 	"regexp"
 	"runtime"
@@ -40,8 +42,19 @@ var allowedCoverageEnvKeys = map[string]struct{}{
 	"NPM_CONFIG_PREFIX": {}, "NPM_CONFIG_OFFLINE": {}, "NPM_CONFIG_PREFER_OFFLINE": {},
 	"NPM_CONFIG_FUND": {}, "NPM_CONFIG_AUDIT": {},
 	"PNPM_HOME": {}, "PNPM_STORE_DIR": {}, "PNPM_CACHE_DIR": {}, "COREPACK_HOME": {},
-	"NX_DAEMON": {}, "NX_SKIP_NX_CACHE": {}, "NX_CACHE_DIRECTORY": {}, "NX_PARALLEL": {},
+	"NX_DAEMON": {}, "NX_NO_CLOUD": {}, "NX_SKIP_NX_CACHE": {}, "NX_CACHE_DIRECTORY": {}, "NX_PARALLEL": {},
 	"NX_MAX_PARALLEL": {}, "NX_TASKS_RUNNER_OPTIONS": {}, "NX_VERBOSE_LOGGING": {}, "NX_DRY_RUN": {},
+}
+
+// coverageEnvValueValidators constrain free-form, structured or argument-like
+// allowlisted variables. Validation is fail-closed: malformed or unsupported
+// values are dropped rather than forwarded to coverage subprocesses.
+var coverageEnvValueValidators = map[string]func(string) bool{
+	"GOFLAGS":                 validArgumentEnvironmentValue,
+	"NODE_OPTIONS":            validArgumentEnvironmentValue,
+	"PYTEST_ADDOPTS":          validArgumentEnvironmentValue,
+	"NX_NO_CLOUD":             validBooleanEnvironmentValue,
+	"NX_TASKS_RUNNER_OPTIONS": validNXRunnerOptionsEnvironmentValue,
 }
 
 // Lowercase aliases recognized by relevant Unix tools.
@@ -56,7 +69,7 @@ var (
 	urlCredentialPattern = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://[^\s/?#@]*@`)
 	// credentialValuePattern catches assignments found in connection strings,
 	// URLs (SAS signatures), headers and common provider credential values.
-	credentialValuePattern = regexp.MustCompile(`(?i)(?:^|[\s;&?,:"'(\[=])[a-z0-9_.-]*(?:token|secret|password|passwd|credential|authorization|auth|signature|sas|sig|account[_-]?key|access[_-]?key|api[_-]?key|storage[_-]?key|private[_-]?key|shared[_-]?access[_-]?key)[a-z0-9_.-]*\s*[:=]\s*[^\s;&,"']+`)
+	credentialValuePattern = regexp.MustCompile(`(?i)(?:^|[\s;&?,:"'(\[=])["']?[a-z0-9_.-]*(?:token|secret|password|passwd|passphrase|credential|authorization|auth|signature|sas|sig|account[_-]?key|access[_-]?key|api[_-]?key|storage[_-]?key|private[_-]?key|shared[_-]?access[_-]?key)[a-z0-9_.-]*["']?\s*[:=]\s*["']?[^\s;&,"']+`)
 	providerTokenPattern   = regexp.MustCompile(`(?i)\b(?:gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}|akia[0-9a-z]{16}|asia[0-9a-z]{16}|xox[baprs]-[a-z0-9-]{10,}|aiza[0-9a-z_-]{35})\b`)
 	privateKeyValuePattern = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`)
 	storageKeyValuePattern = regexp.MustCompile(`^[A-Za-z0-9+/]{86}==$`)
@@ -82,7 +95,7 @@ func safeSubprocessEnvironmentFor(environ []string, goos string) []string {
 		if !found || key == "" || (caseInsensitive && strings.HasPrefix(key, "=")) {
 			continue
 		}
-		if !coverageEnvKeyAllowed(key, caseInsensitive) || isSensitiveEnvKey(key) || isSensitiveEnvValue(value) {
+		if !coverageEnvKeyAllowed(key, caseInsensitive) || isSensitiveEnvKey(key) || !coverageEnvValueAllowed(key, value) {
 			continue
 		}
 		lookupKey := key
@@ -115,6 +128,185 @@ func coverageEnvKeyAllowed(key string, caseInsensitive bool) bool {
 	return ok
 }
 
+func coverageEnvValueAllowed(key, value string) bool {
+	if validator, ok := coverageEnvValueValidators[strings.ToUpper(key)]; ok && !validator(value) {
+		return false
+	}
+	return !isSensitiveEnvValue(value)
+}
+
+func validBooleanEnvironmentValue(value string) bool {
+	return value == "true" || value == "false"
+}
+
+func validNXRunnerOptionsEnvironmentValue(value string) bool {
+	trimmed := strings.TrimSpace(value)
+	if !strings.HasPrefix(trimmed, "{") {
+		return false
+	}
+	return validStructuredJSONValue(trimmed, 0)
+}
+
+func validStructuredJSONValue(value string, depth int) bool {
+	if depth > 32 {
+		return false
+	}
+	decoder := json.NewDecoder(strings.NewReader(value))
+	decoder.UseNumber()
+	var payload any
+	if err := decoder.Decode(&payload); err != nil {
+		return false
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return false
+	}
+	return structuredJSONValueSafe(payload, depth)
+}
+
+func structuredJSONValueSafe(value any, depth int) bool {
+	switch typed := value.(type) {
+	case map[string]any:
+		for key, nested := range typed {
+			if strings.TrimSpace(key) == "" || isSensitiveEnvKey(key) || !structuredJSONValueSafe(nested, depth) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		for _, nested := range typed {
+			if !structuredJSONValueSafe(nested, depth) {
+				return false
+			}
+		}
+		return true
+	case string:
+		return structuredJSONStringSafe(typed, depth)
+	case json.Number, bool, nil:
+		return true
+	default:
+		return false
+	}
+}
+
+func structuredJSONStringSafe(value string, depth int) bool {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return true
+	}
+	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+		if !validStructuredJSONValue(trimmed, depth+1) {
+			return false
+		}
+	}
+	if isSensitiveEnvValue(value) {
+		return false
+	}
+	if strings.HasPrefix(trimmed, "-") || strings.Contains(trimmed, " -") {
+		return validArgumentEnvironmentValue(value)
+	}
+	return true
+}
+
+func validArgumentEnvironmentValue(value string) bool {
+	tokens, ok := splitEnvironmentArguments(value)
+	if !ok {
+		return false
+	}
+	return environmentArgumentsSafe(tokens)
+}
+
+func splitEnvironmentArguments(value string) ([]string, bool) {
+	var tokens []string
+	var current strings.Builder
+	started := false
+	var quote byte
+	for index := 0; index < len(value); index++ {
+		character := value[index]
+		if character == 0 {
+			return nil, false
+		}
+		switch {
+		case quote == 0 && (character == ' ' || character == '\t' || character == '\n' || character == '\r'):
+			if started {
+				tokens = append(tokens, current.String())
+				current.Reset()
+				started = false
+			}
+		case quote == 0 && (character == '\'' || character == '"'):
+			quote = character
+			started = true
+		case quote != 0 && character == quote:
+			quote = 0
+		case character == '\\' && quote != '\'':
+			if index+1 >= len(value) {
+				return nil, false
+			}
+			index++
+			current.WriteByte(value[index])
+			started = true
+		default:
+			current.WriteByte(character)
+			started = true
+		}
+	}
+	if quote != 0 {
+		return nil, false
+	}
+	if started {
+		tokens = append(tokens, current.String())
+	}
+	return tokens, true
+}
+
+func environmentArgumentsSafe(tokens []string) bool {
+	for _, token := range tokens {
+		if isSensitiveEnvValue(token) {
+			return false
+		}
+		if strings.HasPrefix(token, "-") && isSensitiveOptionName(token) {
+			return false
+		}
+		separator := strings.IndexByte(token, '=')
+		if separator < 0 {
+			continue
+		}
+		key, value := token[:separator], token[separator+1:]
+		if isSensitiveOptionName(key) || isSensitiveEnvValue(value) {
+			return false
+		}
+		if value != token && (strings.HasPrefix(value, "-") || strings.Contains(value, " -") || strings.Contains(value, "--")) {
+			if !validArgumentEnvironmentValue(value) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isSensitiveOptionName(name string) bool {
+	trimmed := strings.TrimLeft(name, "-")
+	if separator := strings.IndexAny(trimmed, "=:"); separator >= 0 {
+		trimmed = trimmed[:separator]
+	}
+	if trimmed == "" {
+		return false
+	}
+	if isSensitiveEnvKey(trimmed) {
+		return true
+	}
+	fields := strings.FieldsFunc(trimmed, func(r rune) bool {
+		return !((r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'))
+	})
+	for _, field := range fields {
+		switch strings.ToUpper(field) {
+		case "PASS", "PW", "PWD", "PASSPHRASE":
+			return true
+		}
+	}
+	return false
+}
+
 // isSensitiveEnvKey identifies credential-bearing environment names,
 // including connection strings, credential-bearing URLs, SAS values, storage
 // keys and conventional provider credentials.
@@ -125,7 +317,7 @@ func isSensitiveEnvKey(key string) bool {
 	}
 	normalized := strings.NewReplacer("_", "", "-", "", ".", "", " ", "").Replace(upper)
 	for _, fragment := range []string{
-		"TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL",
+		"TOKEN", "SECRET", "PASSWORD", "PASSWD", "PASSPHRASE", "CREDENTIAL",
 		"PRIVATEKEY", "APIKEY", "ACCESSKEY", "ACCOUNTKEY", "STORAGEKEY",
 		"SHAREDACCESS", "CONNECTIONSTRING", "CONNSTR", "AUTHORIZATION",
 	} {

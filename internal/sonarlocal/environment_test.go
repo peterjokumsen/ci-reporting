@@ -28,6 +28,7 @@ func TestCoverageEnvironmentPolicyIsAllowlistFailClosed(t *testing.T) {
 		"NPM_CONFIG_USERCONFIG=/home/developer/.npmrc",
 		"PNPM_HOME=/home/developer/.local/share/pnpm",
 		"NX_DAEMON=false",
+		"NX_NO_CLOUD=true",
 		"NX_SKIP_NX_CACHE=true",
 		"HTTP_PROXY=http://proxy.example:8080",
 		"NO_PROXY=localhost,.internal",
@@ -89,6 +90,7 @@ func TestCoverageEnvironmentPolicyIsAllowlistFailClosed(t *testing.T) {
 		"NPM_CONFIG_USERCONFIG": "/home/developer/.npmrc",
 		"PNPM_HOME":             "/home/developer/.local/share/pnpm",
 		"NX_DAEMON":             "false",
+		"NX_NO_CLOUD":           "true",
 		"NX_SKIP_NX_CACHE":      "true",
 		"HTTP_PROXY":            "http://proxy.example:8080",
 		"NO_PROXY":              "localhost,.internal",
@@ -120,6 +122,8 @@ func TestCoverageEnvironmentPolicyIsAllowlistFailClosed(t *testing.T) {
 		"TEMP=C:\\Temp",
 		"TMP=C:\\Temp",
 		"NX_DAEMON=false",
+		"nx_no_cloud=true",
+		"NX_NO_CLOUD=maybe",
 		"=C:=C:\\workspace",
 		"AZURE_STORAGE_KEY=sentinel-windows-key",
 		"Database_Url=postgres://user:pass@db.example/app",
@@ -130,10 +134,13 @@ func TestCoverageEnvironmentPolicyIsAllowlistFailClosed(t *testing.T) {
 		key, value, _ := strings.Cut(entry, "=")
 		windowsGot[strings.ToUpper(key)] = value
 	}
-	for _, key := range []string{"PATH", "SYSTEMROOT", "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "NX_DAEMON"} {
+	for _, key := range []string{"PATH", "SYSTEMROOT", "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "NX_DAEMON", "NX_NO_CLOUD"} {
 		if _, ok := windowsGot[key]; !ok {
 			t.Errorf("Windows environment missing allowlisted %s: %v", key, windowsGot)
 		}
+	}
+	if windowsGot["NX_NO_CLOUD"] != "true" {
+		t.Errorf("Windows environment NX_NO_CLOUD = %q, want true", windowsGot["NX_NO_CLOUD"])
 	}
 	for _, key := range []string{"AZURE_STORAGE_KEY", "DATABASE_URL", "GOPROXY", "=C:"} {
 		if _, ok := windowsGot[key]; ok {
@@ -161,7 +168,7 @@ func TestSensitiveEnvironmentKeyAndValueDetection(t *testing.T) {
 			t.Errorf("isSensitiveEnvKey(%q) = false, want true", key)
 		}
 	}
-	safeKeys := []string{"PATH", "HOME", "GOCACHE", "NODE_OPTIONS", "NX_DAEMON", "GIT_AUTHOR_NAME", "PWD", "LANG", "TMPDIR"}
+	safeKeys := []string{"PATH", "HOME", "GOCACHE", "NODE_OPTIONS", "NX_DAEMON", "NX_NO_CLOUD", "GIT_AUTHOR_NAME", "PWD", "LANG", "TMPDIR"}
 	for _, key := range safeKeys {
 		if isSensitiveEnvKey(key) {
 			t.Errorf("isSensitiveEnvKey(%q) = true, want false", key)
@@ -177,6 +184,9 @@ func TestSensitiveEnvironmentKeyAndValueDetection(t *testing.T) {
 		"Server=db;User Id=app;Password=sentinel;",
 		"Authorization: Bearer sentinel",
 		"NODE_OPTIONS=--token=sentinel",
+		`--password=sentinel`,
+		`{"accessToken":"sentinel"}`,
+		`{"nested":{"clientSecret": "sentinel"}}`,
 		"ghp_0123456789abcdefghijklmnopqrstuvwxyz",
 		"AKIAIOSFODNN7EXAMPLE",
 		"-----BEGIN RSA PRIVATE KEY-----",
@@ -196,11 +206,133 @@ func TestSensitiveEnvironmentKeyAndValueDetection(t *testing.T) {
 		"localhost,.internal",
 		"true",
 		"C:\\Windows\\System32",
+		`{"parallel":3}`,
 		"",
 	}
 	for _, value := range safeValues {
 		if isSensitiveEnvValue(value) {
 			t.Errorf("isSensitiveEnvValue(%q) = true, want false", value)
+		}
+	}
+}
+
+func TestCoverageEnvironmentPerVariableValueValidation(t *testing.T) {
+	cases := []struct {
+		name  string
+		key   string
+		value string
+		want  bool
+	}{
+		{"nx no cloud true", "NX_NO_CLOUD", "true", true},
+		{"nx no cloud false", "NX_NO_CLOUD", "false", true},
+		{"nx no cloud malformed", "NX_NO_CLOUD", "1", false},
+		{"nx no cloud injection", "NX_NO_CLOUD", "true;sentinel", false},
+		{"nx options empty", "NX_TASKS_RUNNER_OPTIONS", "", false},
+		{"nx options malformed", "NX_TASKS_RUNNER_OPTIONS", `{"parallel":`, false},
+		{"nx options trailing", "NX_TASKS_RUNNER_OPTIONS", `{"parallel":1}{"parallel":2}`, false},
+		{"nx options non-object", "NX_TASKS_RUNNER_OPTIONS", `[1,2]`, false},
+		{"nx options safe", "NX_TASKS_RUNNER_OPTIONS", `{"parallel":3}`, true},
+		{"nx options nested safe", "NX_TASKS_RUNNER_OPTIONS", `{"runnerOptions":{"batch":true,"maxParallel":2},"args":["--verbose","--maxWorkers=2"]}`, true},
+		{"nx options quoted credential key", "NX_TASKS_RUNNER_OPTIONS", `{"accessToken":"sentinel-audit"}`, false},
+		{"nx options nested credential key", "NX_TASKS_RUNNER_OPTIONS", `{"runnerOptions":{"clientSecret":"sentinel-audit"}}`, false},
+		{"nx options nested argument flag", "NX_TASKS_RUNNER_OPTIONS", `{"args":["--password","sentinel-audit"]}`, false},
+		{"nx options nested json string", "NX_TASKS_RUNNER_OPTIONS", `{"config":"{\"accessToken\":\"sentinel-audit\"}"}`, false},
+		{"nx options malformed nested json string", "NX_TASKS_RUNNER_OPTIONS", `{"config":"{bad}"}`, false},
+		{"nx options credential url", "NX_TASKS_RUNNER_OPTIONS", `{"registry":"https://user:pass@registry.invalid"}`, false},
+		{"pytest safe", "PYTEST_ADDOPTS", `-q --maxfail=1 --cov=src --cov-report=xml:coverage.xml -k "not integration"`, true},
+		{"pytest separate password", "PYTEST_ADDOPTS", "--password sentinel-audit", false},
+		{"pytest equals password", "PYTEST_ADDOPTS", "--password=sentinel-audit", false},
+		{"pytest passwd", "PYTEST_ADDOPTS", "--passwd sentinel-audit", false},
+		{"pytest pass", "PYTEST_ADDOPTS", "--pass sentinel-audit", false},
+		{"pytest pw", "PYTEST_ADDOPTS", "--pw sentinel-audit", false},
+		{"pytest pwd", "PYTEST_ADDOPTS", "--pwd sentinel-audit", false},
+		{"pytest passphrase", "PYTEST_ADDOPTS", "--passphrase sentinel-audit", false},
+		{"pytest quoted flag", "PYTEST_ADDOPTS", `"--password" sentinel-audit`, false},
+		{"pytest token", "PYTEST_ADDOPTS", "--token sentinel-audit", false},
+		{"pytest api key", "PYTEST_ADDOPTS", "--api-key sentinel-audit", false},
+		{"pytest access token", "PYTEST_ADDOPTS", "--access-token sentinel-audit", false},
+		{"pytest authorization", "PYTEST_ADDOPTS", "--authorization 'Bearer sentinel-audit'", false},
+		{"pytest override nested flag", "PYTEST_ADDOPTS", "-o addopts=--password=sentinel-audit", false},
+		{"pytest credential url", "PYTEST_ADDOPTS", "--endpoint=postgres://user:pass@db.invalid/app", false},
+		{"pytest provider token", "PYTEST_ADDOPTS", "--value=ghp_0123456789abcdefghijklmnopqrstuvwxyz", false},
+		{"pytest malformed quote", "PYTEST_ADDOPTS", `-k "unterminated`, false},
+		{"pytest trailing escape", "PYTEST_ADDOPTS", `-k foo\`, false},
+		{"node options safe", "NODE_OPTIONS", "--max-old-space-size=4096 --enable-source-maps", true},
+		{"node options separate credential flag", "NODE_OPTIONS", "--token sentinel-audit", false},
+		{"go flags safe", "GOFLAGS", "-mod=readonly -trimpath", true},
+		{"go flags credential assignment", "GOFLAGS", "-ldflags=-X=main.token=sentinel-audit", false},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			env := safeSubprocessEnvironmentFor([]string{testCase.key + "=" + testCase.value}, "linux")
+			accepted := len(env) == 1 && env[0] == testCase.key+"="+testCase.value
+			if accepted != testCase.want {
+				t.Fatalf("safeSubprocessEnvironmentFor(%s=%q) = %v, want accepted=%v", testCase.key, testCase.value, env, testCase.want)
+			}
+		})
+	}
+}
+
+func TestCoverageSubprocessPreservesValidatedNxAndArgumentOptions(t *testing.T) {
+	repo := t.TempDir()
+	bin := t.TempDir()
+	writeCoverageFixtureScripts(t, bin)
+	configJSON := `{
+  "schemaVersion": 1,
+  "hostUrl": "https://sonarcloud.io",
+  "coverage": {
+    "commands": [
+      {"id":"nx","argv":["pnpm","nx","run-many","-t","test","--coverage"],"workingDirectory":".","reports":[{"path":"coverage/nx-lcov.info","format":"lcov","language":"javascript"}]}
+    ]
+  },
+  "local":{"targetNamespacePrefix":"local-","defaultResultPath":"dist/sonar-local/result.json","toolCacheDir":".cache/sonar-scanner"}
+}`
+	properties := "sonar.projectKey=options_fixture\nsonar.organization=example\nsonar.javascript.lcov.reportPaths=coverage/nx-lcov.info\n"
+	if err := os.WriteFile(filepath.Join(repo, DefaultConfigPath), []byte(configJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ProjectPropertiesPath), []byte(properties), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	config, err := LoadConfig(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	safeOptions := map[string]string{
+		"NX_NO_CLOUD":             "true",
+		"NX_TASKS_RUNNER_OPTIONS": `{"parallel":2,"runnerOptions":{"batch":true},"args":["--verbose","--maxWorkers=2"]}`,
+		"PYTEST_ADDOPTS":          `-q --maxfail=1 --cov=src --cov-report=xml:coverage.xml -k "not integration"`,
+		"NODE_OPTIONS":            "--max-old-space-size=4096",
+		"GOFLAGS":                 "-mod=readonly",
+	}
+	for key, value := range safeOptions {
+		t.Setenv(key, value)
+	}
+	t.Setenv("NX_CLOUD_ACCESS_TOKEN", "sentinel-nx-cloud-token")
+	t.Setenv("GOPROXY", "https://user:sentinel-proxy-pass@proxy.invalid")
+	t.Setenv("GOCACHE", t.TempDir())
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	evidence, err := (CommandCoveragePreparer{}).Prepare(context.Background(), repo, config)
+	if err != nil {
+		t.Fatalf("validated coverage options execution failed: %v", err)
+	}
+	if ComputeCoverageStatus(evidence.Reports) != CoverageFull {
+		t.Fatalf("unexpected coverage evidence: %+v", evidence.Reports)
+	}
+	data, err := os.ReadFile(filepath.Join(repo, "coverage", "env-nx.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(data)
+	for key, value := range safeOptions {
+		if !strings.Contains(content, key+"="+value+"\n") {
+			t.Fatalf("Nx coverage child missing validated %s:\n%s", key, content)
+		}
+	}
+	for _, forbidden := range []string{"NX_CLOUD_ACCESS_TOKEN=", "sentinel", "GOPROXY="} {
+		if strings.Contains(content, forbidden) {
+			t.Fatalf("Nx coverage child leaked %q:\n%s", forbidden, content)
 		}
 	}
 }
@@ -259,7 +391,8 @@ func syntheticCredentialEnvironment() (map[string]string, map[string]string) {
 		"UNRECOGNIZED_MIXED_Case":         "sentinel-unrecognized-mixed",
 		"GOPROXY":                         "https://user:sentinel-proxy-pass@proxy.invalid",
 		"HTTPS_PROXY":                     "https://sentinel-proxy-token@proxy.invalid",
-		"PYTEST_ADDOPTS":                  "--token=sentinel-pytest-token",
+		"PYTEST_ADDOPTS":                  "--password sentinel-pytest-password",
+		"NX_TASKS_RUNNER_OPTIONS":         `{"runnerOptions":{"accessToken":"sentinel-nx-json-token"},"args":["--password","sentinel-nx-arg-password"]}`,
 	}
 	safe := map[string]string{
 		"TMPDIR":                os.TempDir(),
@@ -267,6 +400,7 @@ func syntheticCredentialEnvironment() (map[string]string, map[string]string) {
 		"NODE_OPTIONS":          "--max-old-space-size=4096",
 		"PNPM_HOME":             "/safe/pnpm",
 		"NX_DAEMON":             "false",
+		"NX_NO_CLOUD":           "true",
 		"NX_SKIP_NX_CACHE":      "true",
 		"NPM_CONFIG_REGISTRY":   "https://registry.npmjs.org/",
 		"NPM_CONFIG_USERCONFIG": "/safe/npmrc",
@@ -352,6 +486,7 @@ sonar.python.coverage.reportPaths=coverage/coverage.xml
 			"NODE_OPTIONS=--max-old-space-size=4096",
 			"PNPM_HOME=/safe/pnpm",
 			"NX_DAEMON=false",
+			"NX_NO_CLOUD=true",
 			"NX_SKIP_NX_CACHE=true",
 			"NPM_CONFIG_REGISTRY=https://registry.npmjs.org/",
 			"NPM_CONFIG_USERCONFIG=/safe/npmrc",

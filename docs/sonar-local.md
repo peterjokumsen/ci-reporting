@@ -308,10 +308,23 @@ Supported safe noncredential variables are:
   `NPM_CONFIG_REGISTRY`, `NPM_CONFIG_PREFIX`, `NPM_CONFIG_OFFLINE`,
   `NPM_CONFIG_PREFER_OFFLINE`, `NPM_CONFIG_FUND`, `NPM_CONFIG_AUDIT`,
   `PNPM_HOME`, `PNPM_STORE_DIR`, `PNPM_CACHE_DIR`, `COREPACK_HOME`,
-  `NX_DAEMON`, `NX_SKIP_NX_CACHE`, `NX_CACHE_DIRECTORY`, `NX_PARALLEL`,
-  `NX_MAX_PARALLEL`, `NX_TASKS_RUNNER_OPTIONS`, `NX_VERBOSE_LOGGING`,
-  `NX_DRY_RUN` (credential variables such as `NX_CLOUD_ACCESS_TOKEN` and npm
-  auth tokens are never forwarded).
+  `NX_DAEMON`, `NX_NO_CLOUD`, `NX_SKIP_NX_CACHE`, `NX_CACHE_DIRECTORY`,
+  `NX_PARALLEL`, `NX_MAX_PARALLEL`, `NX_TASKS_RUNNER_OPTIONS`,
+  `NX_VERBOSE_LOGGING`, `NX_DRY_RUN` (credential variables such as
+  `NX_CLOUD_ACCESS_TOKEN` and npm auth tokens are never forwarded).
+  `NX_NO_CLOUD` is limited to exact `true`/`false` values so validated
+  no-cloud/offline Nx coverage runs remain disabled as requested; malformed
+  values are dropped rather than forwarded.
+
+Free-form option variables are validated per variable rather than passed
+through: `NX_TASKS_RUNNER_OPTIONS` must be a JSON object (including nested
+objects/arrays) with noncredential keys and safe string values;
+`PYTEST_ADDOPTS`, `NODE_OPTIONS` and `GOFLAGS` are parsed as quoted argument
+lists with malformed quoting/escapes, credential-like option names (including
+separate argument values such as `--password value`) and credential-bearing
+values rejected. This is conservative validation for supported safe option
+forms, not universal secret detection; unsafe, malformed or unrecognized forms
+fail closed.
 
 This is subprocess environment isolation, not a sandbox for arbitrary
 repository code or credentials stored on disk; `SONAR_TOKEN` is never exposed
