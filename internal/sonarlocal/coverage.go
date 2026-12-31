@@ -240,7 +240,7 @@ func readReportAfterCommand(repoRoot string, spec CoverageReportSpec, start time
 	if err != nil {
 		return nil, CoverageStatusInvalid, fmt.Errorf("%s coverage report unavailable: %w", spec.Language, err)
 	}
-	info, _, statErr := fsRoot.lstat("coverage report", spec.Path)
+	info, _, statErr := fsRoot.lstat(coverageReportResource, spec.Path)
 	_ = fsRoot.Close()
 	if statErr != nil || !info.Mode().IsRegular() {
 		return nil, CoverageStatusMissing, fmt.Errorf("%s coverage report was not produced: %s", spec.Language, spec.Path)
@@ -267,7 +267,7 @@ func readValidatedReport(repoRoot, relative, format string) ([]byte, string) {
 		return nil, CoverageStatusInvalid
 	}
 	defer func() { _ = fsRoot.Close() }()
-	info, clean, err := fsRoot.lstat("coverage report", relative)
+	info, clean, err := fsRoot.lstat(coverageReportResource, relative)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, CoverageStatusMissing

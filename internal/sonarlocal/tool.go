@@ -111,7 +111,7 @@ func (c HTTPToolCache) Ensure(ctx context.Context, repoRoot string, config Confi
 }
 
 func (c HTTPToolCache) downloadAndCacheScanner(ctx context.Context, fsRoot *repoFS, layout scannerCacheLayout, config Config, flavor, binaryName, expectedDigest, expectedMarker string) error {
-	if err := fsRoot.removeAll("scanner cache", layout.rootRelative); err != nil {
+	if err := fsRoot.removeAll(scannerCacheResource, layout.rootRelative); err != nil {
 		return fmt.Errorf("clean invalid scanner cache: %w", err)
 	}
 	if layout.parentRelative != "." {
@@ -158,7 +158,7 @@ func extractAndInstallScanner(fsRoot *repoFS, layout scannerCacheLayout, archive
 		return fmt.Errorf("write scanner cache marker: %w", err)
 	}
 	cacheRootPath := filepath.Join(fsRoot.rootPath, layout.rootRelative)
-	if _, err := fsRoot.validateNoSymlinks("scanner cache", layout.rootRelative, true); err != nil {
+	if _, err := fsRoot.validateNoSymlinks(scannerCacheResource, layout.rootRelative, true); err != nil {
 		return err
 	}
 	if err := os.Rename(extractDir, cacheRootPath); err != nil {
