@@ -1,13 +1,13 @@
 package sonarlocal
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -110,6 +110,27 @@ func (r *repoFS) lstat(name, relative string) (os.FileInfo, string, error) {
 	clean, err := r.validateNoSymlinks(name, relative, false)
 	if err != nil {
 		return nil, "", err
+	}
+	info, err := r.root.Lstat(clean)
+	if err != nil {
+		return nil, "", err
+	}
+	return info, clean, nil
+}
+
+func (r *repoFS) lstatFinalAllowSymlink(name, relative string) (os.FileInfo, string, error) {
+	clean, err := cleanRepoRelativePath(name, relative)
+	if err != nil {
+		return nil, "", err
+	}
+	if clean == "." {
+		return nil, "", fmt.Errorf("%s %q is not a snapshot entry", name, relative)
+	}
+	parent := filepath.Dir(clean)
+	if parent != "." {
+		if _, err := r.validateNoSymlinks(name+" parent", filepath.ToSlash(parent), false); err != nil {
+			return nil, "", err
+		}
 	}
 	info, err := r.root.Lstat(clean)
 	if err != nil {
@@ -315,12 +336,10 @@ func gitTrackedOutput(rootPath, relative string) (string, error) {
 		}
 		return "", err
 	}
-	gitPath, err := resolveCommand("git")
+	command, err := newProvenanceGitCommand(context.Background(), rootPath, "ls-files", "-z", "--", filepath.ToSlash(relative))
 	if err != nil {
 		return "", err
 	}
-	command := exec.Command(gitPath, "-C", rootPath, "ls-files", "-z", "--", filepath.ToSlash(relative))
-	command.Env = nonSecretEnvironment()
 	var stdout, stderr strings.Builder
 	command.Stdout = &stdout
 	command.Stderr = &stderr

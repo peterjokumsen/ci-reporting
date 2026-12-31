@@ -34,6 +34,7 @@ type CoverageEvidence struct {
 // CoveragePreparer prepares and validates fresh full-scope coverage reports.
 type CoveragePreparer interface {
 	Prepare(ctx context.Context, repoRoot string, config Config) (CoverageEvidence, error)
+	Verify(ctx context.Context, repoRoot string, evidence CoverageEvidence) error
 }
 
 // ToolInfo identifies the verified invocation-owned scanner tool. Close
@@ -148,6 +149,8 @@ type Runner struct {
 	Tools     ToolProvider
 	Scanner   ScannerRunner
 	Server    SonarServer
+	Locker    TargetLocker
+	Snapshot  WorkspaceSnapshotter
 	Now       func() time.Time
 	Sleep     func(context.Context, time.Duration) error
 	RemoveAll func(string) error
@@ -167,12 +170,16 @@ func sleepContext(ctx context.Context, delay time.Duration) error {
 	}
 }
 
-const diagnosticAuthRejected = "auth-rejected"
+const (
+	diagnosticAuthRejected     = "auth-rejected"
+	diagnosticRunnerIncomplete = "runner-incomplete"
+)
 
 // Run executes read-only preflight by default and isolated cloud analysis only
 // when Submit is explicitly requested.
 func (r Runner) Run(ctx context.Context, request Request) Result {
 	state := r.newRunState(request)
+	defer state.cleanup()
 	if result, done := state.initialize(); done {
 		return result
 	}
@@ -183,6 +190,9 @@ func (r Runner) Run(ctx context.Context, request Request) Result {
 		return result
 	}
 	if result, done := state.prepareCoverage(ctx); done {
+		return result
+	}
+	if result, done := state.revalidateProvenance(ctx); done {
 		return result
 	}
 	if !request.Submit {
@@ -201,14 +211,81 @@ func (r Runner) Run(ctx context.Context, request Request) Result {
 }
 
 type runState struct {
-	runner   Runner
-	request  Request
-	result   Result
-	root     string
-	token    string
-	target   string
-	taskID   string
-	sanitize func(string) string
+	runner          Runner
+	request         Request
+	result          Result
+	root            string
+	token           string
+	target          string
+	taskID          string
+	sanitize        func(string) string
+	candidate       GitCandidate
+	coverage        CoverageEvidence
+	releaseLock     func() error
+	snapshot        CandidateSnapshot
+	snapshotOpen    bool
+	snapshotWorkDir string
+	scannerTool     *ToolInfo
+}
+
+func (s *runState) releaseScannerTool() {
+	if s.scannerTool != nil {
+		_ = s.scannerTool.Close()
+		s.scannerTool = nil
+	}
+}
+
+func (s *runState) cleanup() {
+	if s.snapshotOpen && s.runner.Snapshot != nil {
+		_ = s.runner.Snapshot.Remove(context.Background(), s.root, s.snapshot)
+		s.snapshotOpen = false
+	}
+	if s.releaseLock != nil {
+		_ = s.releaseLock()
+		s.releaseLock = nil
+	}
+}
+
+func normalizeCandidate(candidate GitCandidate) GitCandidate {
+	normalized := GitCandidate{
+		CommitSHA:      strings.TrimSpace(candidate.CommitSHA),
+		Branch:         strings.TrimSpace(candidate.Branch),
+		Clean:          candidate.Clean,
+		BaselineBranch: strings.TrimSpace(candidate.BaselineBranch),
+		BaselineSHA:    strings.TrimSpace(candidate.BaselineSHA),
+	}
+	if sha, ok := NormalizeSHA(normalized.CommitSHA); ok {
+		normalized.CommitSHA = sha
+	}
+	if sha, ok := NormalizeSHA(normalized.BaselineSHA); ok {
+		normalized.BaselineSHA = sha
+	}
+	return normalized
+}
+
+// CompareGitCandidate deterministically verifies that candidate provenance did not change.
+func CompareGitCandidate(expected, actual GitCandidate) error {
+	want := normalizeCandidate(expected)
+	got := normalizeCandidate(actual)
+	if want.CommitSHA == "" || want.Branch == "" || want.BaselineBranch == "" || want.BaselineSHA == "" {
+		return errors.New("expected candidate provenance is incomplete")
+	}
+	if !want.Clean {
+		return errors.New("expected candidate was not clean")
+	}
+	if got.CommitSHA != want.CommitSHA {
+		return fmt.Errorf("candidate HEAD changed from %s to %s", want.CommitSHA, got.CommitSHA)
+	}
+	if got.Branch != want.Branch {
+		return fmt.Errorf("candidate branch changed from %q to %q", want.Branch, got.Branch)
+	}
+	if !got.Clean {
+		return errors.New("candidate working tree became dirty")
+	}
+	if got.BaselineBranch != want.BaselineBranch || got.BaselineSHA != want.BaselineSHA {
+		return fmt.Errorf("candidate baseline changed from %s/%s to %s/%s", want.BaselineBranch, want.BaselineSHA, got.BaselineBranch, got.BaselineSHA)
+	}
+	return nil
 }
 
 func (r Runner) newRunState(request Request) *runState {
@@ -258,7 +335,10 @@ func (s *runState) initialize() (Result, bool) {
 	}
 	s.root = root
 	if s.runner.Git == nil || s.runner.Coverage == nil || s.runner.Tools == nil || s.runner.Scanner == nil || s.runner.Server == nil {
-		return s.fail(StatusInvalid, "runner-incomplete", "Local Sonar runner adapters are not configured."), true
+		return s.fail(StatusInvalid, diagnosticRunnerIncomplete, "Local Sonar runner adapters are not configured."), true
+	}
+	if s.request.Submit && s.runner.Snapshot == nil {
+		return s.fail(StatusInvalid, diagnosticRunnerIncomplete, "Isolated candidate snapshot adapter is required for cloud submission."), true
 	}
 	return Result{}, false
 }
@@ -287,6 +367,13 @@ func (s *runState) resolveCandidate(ctx context.Context) (Result, bool) {
 	}
 	s.result.Candidate.CommitSHA = cleanSHA
 	s.result.Candidate.Baseline.CommitSHA = baselineSHA
+	s.candidate = normalizeCandidate(GitCandidate{
+		CommitSHA:      cleanSHA,
+		Branch:         s.result.Candidate.Branch,
+		Clean:          true,
+		BaselineBranch: s.result.Candidate.Baseline.Branch,
+		BaselineSHA:    baselineSHA,
+	})
 	return Result{}, false
 }
 
@@ -343,6 +430,30 @@ func (s *runState) prepareCoverage(ctx context.Context) (Result, bool) {
 			return s.fail(StatusUnavailable, "coverage-invalid", s.sanitize(err.Error())), true
 		}
 	}
+	s.coverage = CoverageEvidence{Reports: append([]CoverageReport(nil), s.result.Scope.Reports...)}
+	return Result{}, false
+}
+
+func (s *runState) revalidateProvenance(ctx context.Context) (Result, bool) {
+	candidate, err := s.runner.Git.Inspect(ctx, s.root)
+	if err != nil {
+		return s.fail(StatusUnavailable, "candidate-recheck-failed", "Candidate provenance could not be revalidated: "+s.sanitize(err.Error())), true
+	}
+	if err := CompareGitCandidate(s.candidate, candidate); err != nil {
+		return s.fail(StatusUnavailable, "candidate-changed", "Candidate changed during execution; fail closed without claiming success: "+s.sanitize(err.Error())), true
+	}
+	if err := s.runner.Coverage.Verify(ctx, s.root, s.coverage); err != nil {
+		return s.fail(StatusUnavailable, "coverage-changed", "Coverage evidence changed or became invalid during execution; fail closed: "+s.sanitize(err.Error())), true
+	}
+	if s.snapshotOpen {
+		allowedGenerated := []string{}
+		if s.snapshotWorkDir != "" {
+			allowedGenerated = append(allowedGenerated, s.snapshotWorkDir)
+		}
+		if err := s.runner.Snapshot.Verify(ctx, s.root, s.snapshot, s.coverage.Reports, s.request.Config, allowedGenerated); err != nil {
+			return s.fail(StatusUnavailable, "snapshot-changed", "Isolated candidate snapshot changed or became invalid during execution; fail closed: "+s.sanitize(err.Error())), true
+		}
+	}
 	return Result{}, false
 }
 
@@ -376,9 +487,27 @@ func (s *runState) validateProject(ctx context.Context) (Result, bool) {
 }
 
 func (s *runState) validateTargetAvailability(ctx context.Context) (Result, bool) {
+	if s.releaseLock == nil {
+		locker := s.runner.Locker
+		if locker == nil {
+			locker = FileTargetLock{}
+		}
+		release, err := locker.Lock(ctx, s.root, s.target)
+		if err != nil {
+			if errors.Is(err, ErrTargetLocked) {
+				return s.fail(StatusBlocked, "target-in-use",
+					"Isolated target is already in use by another local submission; use a fresh unique target."), true
+			}
+			return s.fail(StatusUnavailable, "target-lock-failed", "Isolated target could not be locked: "+s.sanitize(err.Error())), true
+		}
+		s.releaseLock = release
+	}
 	branches, err := s.runner.Server.ListBranches(ctx, s.request.Config.Organization, s.request.Config.ProjectKey)
 	if err != nil {
 		return s.apiFailure("branch-list", err), true
+	}
+	if err := ValidateBranchList(branches); err != nil {
+		return s.fail(StatusUnavailable, "branch-list-invalid", "Sonar project branch list is malformed; target collision check cannot be trusted: "+s.sanitize(err.Error())), true
 	}
 	for _, branch := range branches {
 		if branch.Name == s.target {
@@ -407,6 +536,23 @@ func (s *runState) submit(ctx context.Context) Result {
 }
 
 func (s *runState) prepareScanner(ctx context.Context) (Result, bool) {
+	defer s.releaseScannerTool()
+	if result, done := s.ensureScannerTool(ctx); done {
+		return result, true
+	}
+	if result, done := s.revalidateProvenance(ctx); done {
+		return result, true
+	}
+	if result, done := s.validateTargetAvailability(ctx); done {
+		return result, true
+	}
+	if result, done := s.createScannerSnapshot(ctx); done {
+		return result, true
+	}
+	return s.executeScanner(ctx)
+}
+
+func (s *runState) ensureScannerTool(ctx context.Context) (Result, bool) {
 	toolTimeout := defaultDuration(s.request.ToolTimeout, 5*time.Minute)
 	toolCtx, cancelTool := context.WithTimeout(ctx, toolTimeout)
 	tool, toolErr := s.runner.Tools.Ensure(toolCtx, s.root, s.request.Config)
@@ -418,39 +564,54 @@ func (s *runState) prepareScanner(ctx context.Context) (Result, bool) {
 		_ = tool.Close()
 		return s.fail(StatusUnavailable, "tool-unavailable", "Pinned SonarScanner tool path is empty."), true
 	}
-	defer func() { _ = tool.Close() }()
-	workDir := filepath.Join(s.root, "dist", "sonar-local", "runs", s.target)
-	removeAll := s.runner.RemoveAll
-	if removeAll == nil {
-		removeAll = os.RemoveAll
+	s.scannerTool = &tool
+	return Result{}, false
+}
+
+func (s *runState) createScannerSnapshot(ctx context.Context) (Result, bool) {
+	if s.runner.Snapshot == nil {
+		return s.fail(StatusInvalid, diagnosticRunnerIncomplete, "Isolated candidate snapshot adapter is required for cloud submission."), true
 	}
-	_ = removeAll(workDir)
-	if err := os.MkdirAll(workDir, 0o755); err != nil {
+	snapshot, snapshotErr := s.runner.Snapshot.Create(ctx, s.root, s.result.Candidate.CommitSHA, s.coverage.Reports, s.request.Config)
+	if snapshotErr != nil {
+		return s.fail(StatusUnavailable, "snapshot-unavailable", "Isolated candidate snapshot could not be prepared: "+s.sanitize(snapshotErr.Error())), true
+	}
+	s.snapshot = snapshot
+	s.snapshotOpen = true
+	if result, done := s.revalidateProvenance(ctx); done {
+		return result, true
+	}
+	return Result{}, false
+}
+
+func (s *runState) executeScanner(ctx context.Context) (Result, bool) {
+	scanRoot := s.snapshot.Root
+	workDirRelative := filepath.ToSlash(filepath.Join("dist", "sonar-local", "runs", s.target))
+	if snapshotWorkDirConflict(s.snapshot, workDirRelative) {
+		return s.fail(StatusBlocked, "workdir-conflict", "Scanner working directory conflicts with committed or prepared snapshot evidence."), true
+	}
+	if err := prepareSnapshotWorkDir(scanRoot, workDirRelative, s.runner.RemoveAll); err != nil {
 		return s.fail(StatusUnavailable, "workdir-unavailable", "Scanner working directory could not be created: "+s.sanitize(err.Error())), true
 	}
-	defer func() { _ = removeAll(workDir) }()
-	metadataPath := filepath.Join(workDir, "report-task.txt")
-	args, err := s.request.Config.ScannerArgs(s.root, s.target, s.result.Candidate.Baseline.Branch, workDir, metadataPath)
+	s.snapshotWorkDir = workDirRelative
+	defer func() {
+		_ = removeSnapshotWorkDir(scanRoot, workDirRelative, s.runner.RemoveAll)
+		s.snapshotWorkDir = ""
+	}()
+	if result, done := s.revalidateProvenance(ctx); done {
+		return result, true
+	}
+	request, err := s.scannerRequest(scanRoot, workDirRelative)
 	if err != nil {
 		return s.fail(StatusInvalid, "scanner-args-invalid", s.sanitize(err.Error())), true
 	}
 	s.result.Submission.UploadAttempted = true
-	scanTimeout := defaultDuration(s.request.ScanTimeout, 10*time.Minute)
-	scanCtx, cancelScan := context.WithTimeout(ctx, scanTimeout)
-	outcome, scanErr := s.runner.Scanner.Run(scanCtx, ScanRequest{
-		RepoRoot:     s.root,
-		Executable:   tool.Path,
-		Args:         args,
-		Token:        s.token,
-		MetadataPath: metadataPath,
-	})
-	cancelScan()
+	outcome, scanErr := s.runScanner(ctx, request)
 	if scanErr != nil {
-		message := "SonarScanner failed: " + s.sanitize(scanErr.Error())
-		if strings.TrimSpace(outcome.OutputTail) != "" {
-			message += " output=" + s.sanitize(outcome.OutputTail)
-		}
-		return s.fail(StatusUnavailable, "scanner-failed", strings.TrimSpace(message)), true
+		return s.fail(StatusUnavailable, "scanner-failed", s.scannerFailureMessage(scanErr, outcome.OutputTail)), true
+	}
+	if result, done := s.revalidateProvenance(ctx); done {
+		return result, true
 	}
 	if err := ValidateScannerMetadata(outcome.Metadata, s.request.Config, s.target); err != nil {
 		return s.fail(StatusUnavailable, "scanner-metadata-invalid", "Scanner metadata validation failed: "+s.sanitize(err.Error())), true
@@ -459,14 +620,45 @@ func (s *runState) prepareScanner(ctx context.Context) (Result, bool) {
 	return Result{}, false
 }
 
+func (s *runState) scannerRequest(scanRoot, workDirRelative string) (ScanRequest, error) {
+	workDir := filepath.Join(scanRoot, filepath.FromSlash(workDirRelative))
+	metadataPath := filepath.Join(workDir, "report-task.txt")
+	args, err := s.request.Config.ScannerArgs(scanRoot, s.target, s.result.Candidate.Baseline.Branch, workDir, metadataPath)
+	if err != nil {
+		return ScanRequest{}, err
+	}
+	return ScanRequest{
+		RepoRoot:     scanRoot,
+		Executable:   s.scannerTool.Path,
+		Args:         args,
+		Token:        s.token,
+		MetadataPath: metadataPath,
+	}, nil
+}
+
+func (s *runState) runScanner(ctx context.Context, request ScanRequest) (ScanOutcome, error) {
+	scanTimeout := defaultDuration(s.request.ScanTimeout, 10*time.Minute)
+	scanCtx, cancelScan := context.WithTimeout(ctx, scanTimeout)
+	defer cancelScan()
+	return s.runner.Scanner.Run(scanCtx, request)
+}
+
+func (s *runState) scannerFailureMessage(scanErr error, outputTail string) string {
+	message := "SonarScanner failed: " + s.sanitize(scanErr.Error())
+	if strings.TrimSpace(outputTail) != "" {
+		message += " output=" + s.sanitize(outputTail)
+	}
+	return strings.TrimSpace(message)
+}
+
 func (s *runState) waitTask(ctx context.Context) (Result, bool) {
 	task, taskErr := s.runner.waitForTask(ctx, s.request, s.taskID, s.sanitize)
 	if taskErr == nil {
-		s.result.Task = &TaskEvidence{ID: task.ID, Status: task.Status, AnalysisID: task.AnalysisID}
+		s.setTaskEvidence(task)
 		return Result{}, false
 	}
 	if task.ID != "" || task.Status != "" {
-		s.result.Task = &TaskEvidence{ID: task.ID, Status: task.Status, AnalysisID: task.AnalysisID}
+		s.setTaskEvidence(task)
 	}
 	if errors.Is(taskErr, context.DeadlineExceeded) || errors.Is(taskErr, context.Canceled) {
 		return s.fail(StatusUnavailable, "task-timeout", "Timed out waiting for the exact submitted Compute Engine task; no success is claimed."), true
@@ -477,8 +669,12 @@ func (s *runState) waitTask(ctx context.Context) (Result, bool) {
 	return s.fail(StatusUnavailable, "task-failed", s.sanitize(taskErr.Error())), true
 }
 
+func (s *runState) setTaskEvidence(task TaskStatus) {
+	s.result.Task = &TaskEvidence{ID: task.ID, Status: task.Status, AnalysisID: task.AnalysisID}
+}
+
 func (s *runState) verifyAnalysisAndGate(ctx context.Context) (Result, bool) {
-	analysisErr := s.runner.verifyAnalysis(ctx, s.request, s.target, s.result.Task.AnalysisID, s.result.Candidate.CommitSHA, s.sanitize)
+	_, analysisErr := s.runner.verifyAnalysis(ctx, s.request, s.target, s.result.Task.AnalysisID, s.result.Candidate.CommitSHA, s.sanitize)
 	if analysisErr != nil {
 		if errors.Is(analysisErr, ErrAuthentication) {
 			return s.fail(StatusBlocked, diagnosticAuthRejected, s.sanitize(analysisErr.Error())), true
@@ -509,20 +705,38 @@ func (s *runState) verifyAnalysisAndGate(ctx context.Context) (Result, bool) {
 }
 
 func (s *runState) collectFindings(ctx context.Context) (Result, bool) {
+	s.result.FindingsStatus = FindingsUnavailable
+	if result, done := s.verifyFindingsAttribution(ctx); done {
+		return result, true
+	}
 	issues, err := s.runner.Server.SearchIssues(ctx, s.request.Config.Organization, s.request.Config.ProjectKey, s.target)
 	if err != nil {
-		s.result.FindingsStatus = FindingsUnavailable
 		return s.apiFailure("findings-evidence", err), true
+	}
+	if result, done := s.verifyFindingsAttribution(ctx); done {
+		return result, true
 	}
 	findings, normalizeErr := NormalizeFindings(issues, s.request.Config, s.target)
 	if normalizeErr != nil {
-		s.result.FindingsStatus = FindingsUnavailable
 		return s.fail(StatusUnavailable, "findings-invalid", "Actionable findings evidence is invalid or incompletely attributed: "+s.sanitize(normalizeErr.Error())), true
+	}
+	if result, done := s.revalidateProvenance(ctx); done {
+		return result, true
 	}
 	s.result.Findings = findings
 	s.result.FindingsTotal = len(findings)
 	s.result.FindingsStatus = FindingsAvailable
 	return Result{}, false
+}
+
+func (s *runState) verifyFindingsAttribution(ctx context.Context) (Result, bool) {
+	if _, err := s.runner.verifyAnalysis(ctx, s.request, s.target, s.result.Task.AnalysisID, s.result.Candidate.CommitSHA, s.sanitize); err != nil {
+		if errors.Is(err, ErrAuthentication) {
+			return s.fail(StatusBlocked, diagnosticAuthRejected, s.sanitize(err.Error())), true
+		}
+		return s.fail(StatusUnavailable, "analysis-attribution", "Findings attribution could not be verified: "+s.sanitize(err.Error())), true
+	}
+	return s.revalidateProvenance(ctx)
 }
 
 func (s *runState) finalizeVerdict() {
@@ -634,7 +848,7 @@ func evaluateTaskStatus(task TaskStatus, taskID, projectKey string, sanitize fun
 	}
 }
 
-func (r Runner) verifyAnalysis(ctx context.Context, request Request, target, analysisID, candidateSHA string, sanitize func(string) string) error {
+func (r Runner) verifyAnalysis(ctx context.Context, request Request, target, analysisID, candidateSHA string, sanitize func(string) string) (AnalysisSummary, error) {
 	attempts := request.MaxAttributionAttempts
 	if attempts <= 0 {
 		attempts = 5
@@ -651,34 +865,93 @@ func (r Runner) verifyAnalysis(ctx context.Context, request Request, target, ana
 		analyses, err := r.Server.SearchAnalyses(ctx, request.Config.Organization, request.Config.ProjectKey, target)
 		if err != nil {
 			if errors.Is(err, ErrAuthentication) {
-				return err
+				return AnalysisSummary{}, err
 			}
-			return fmt.Errorf("read project analyses: %s", sanitize(err.Error()))
+			return AnalysisSummary{}, fmt.Errorf("read project analyses: %s", sanitize(err.Error()))
 		}
 		if len(analyses) > 0 {
 			return validateIsolatedAnalysis(analyses, analysisID, candidateSHA)
 		}
 		if attempt == attempts-1 {
-			return fmt.Errorf("analysis %s was not attributed to the isolated target", analysisID)
+			return AnalysisSummary{}, fmt.Errorf("analysis %s was not attributed to the isolated target", analysisID)
 		}
 		if err := sleep(ctx, interval); err != nil {
-			return context.DeadlineExceeded
+			return AnalysisSummary{}, context.DeadlineExceeded
 		}
 	}
-	return fmt.Errorf("analysis %s could not be attributed", analysisID)
+	return AnalysisSummary{}, fmt.Errorf("analysis %s could not be attributed", analysisID)
 }
 
-func validateIsolatedAnalysis(analyses []AnalysisSummary, analysisID, candidateSHA string) error {
+func validateIsolatedAnalysis(analyses []AnalysisSummary, analysisID, candidateSHA string) (AnalysisSummary, error) {
 	if len(analyses) != 1 {
-		return fmt.Errorf("isolated target has %d analyses; expected exactly the submitted analysis %s (stale/racing analysis rejected)", len(analyses), analysisID)
+		return AnalysisSummary{}, fmt.Errorf("isolated target has %d analyses; expected exactly the submitted analysis %s (stale/racing analysis rejected)", len(analyses), analysisID)
 	}
 	analysis := analyses[0]
 	if strings.TrimSpace(analysis.Key) != analysisID {
-		return fmt.Errorf("latest analysis %q does not match submitted analysis %q (stale/racing analysis rejected)", analysis.Key, analysisID)
+		return AnalysisSummary{}, fmt.Errorf("latest analysis %q does not match submitted analysis %q (stale/racing analysis rejected)", analysis.Key, analysisID)
 	}
 	revision, ok := NormalizeSHA(analysis.Revision)
 	if !ok || revision != candidateSHA {
-		return fmt.Errorf("analysis %s revision %q does not match candidate commit %s", analysisID, analysis.Revision, candidateSHA)
+		return AnalysisSummary{}, fmt.Errorf("analysis %s revision %q does not match candidate commit %s", analysisID, analysis.Revision, candidateSHA)
+	}
+	analysis.Revision = revision
+	return analysis, nil
+}
+
+func snapshotWorkDirConflict(snapshot CandidateSnapshot, relative string) bool {
+	for _, source := range snapshot.Manifest.Sources {
+		if snapshotPathsOverlap(relative, source.Path) {
+			return true
+		}
+	}
+	for _, report := range snapshot.Manifest.Reports {
+		if snapshotPathsOverlap(relative, report.Path) {
+			return true
+		}
+	}
+	return false
+}
+
+func snapshotPathsOverlap(left, right string) bool {
+	left = filepath.ToSlash(filepath.Clean(filepath.FromSlash(left)))
+	right = filepath.ToSlash(filepath.Clean(filepath.FromSlash(right)))
+	return left == right || strings.HasPrefix(left, right+"/") || strings.HasPrefix(right, left+"/")
+}
+
+func prepareSnapshotWorkDir(scanRoot, relative string, removeAll func(string) error) error {
+	if removeAll != nil {
+		return os.MkdirAll(filepath.Join(scanRoot, filepath.FromSlash(relative)), 0o755)
+	}
+	fsRoot, err := openRepoFS(scanRoot)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = fsRoot.Close() }()
+	return fsRoot.mkdirAll("scanner working directory", relative)
+}
+
+func removeSnapshotWorkDir(scanRoot, relative string, removeAll func(string) error) error {
+	if removeAll != nil {
+		return removeAll(filepath.Join(scanRoot, filepath.FromSlash(relative)))
+	}
+	fsRoot, err := openRepoFS(scanRoot)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = fsRoot.Close() }()
+	if err := fsRoot.removeAll("scanner working directory", relative); err != nil {
+		return err
+	}
+	parent := filepath.ToSlash(filepath.Dir(filepath.FromSlash(relative)))
+	for parent != "." && parent != "/" && parent != "" {
+		clean, err := cleanRepoRelativePath("scanner working directory parent", parent)
+		if err != nil {
+			break
+		}
+		if err := fsRoot.root.Remove(clean); err != nil {
+			break
+		}
+		parent = filepath.ToSlash(filepath.Dir(filepath.FromSlash(parent)))
 	}
 	return nil
 }

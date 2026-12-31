@@ -3,7 +3,6 @@ package sonarlocal
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"strings"
 )
 
@@ -69,12 +68,10 @@ func resolveBaseline(ctx context.Context, repoRoot string) (string, string, erro
 }
 
 func gitOutput(ctx context.Context, repoRoot string, args ...string) (string, error) {
-	gitPath, err := resolveCommand("git")
+	cmd, err := newProvenanceGitCommand(ctx, repoRoot, args...)
 	if err != nil {
 		return "", err
 	}
-	commandArgs := append([]string{"-C", repoRoot}, args...)
-	cmd := exec.CommandContext(ctx, gitPath, commandArgs...)
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

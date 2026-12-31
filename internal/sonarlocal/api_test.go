@@ -131,20 +131,21 @@ func TestHTTPClientIssuesAndAnalysesPaginationComplete(t *testing.T) {
 			}
 		case "/api/project_analyses/search":
 			if page == "1" {
-				_, _ = w.Write([]byte(`{"paging":{"pageIndex":1,"pageSize":2,"total":2},"analyses":[{"key":"a1","revision":"r1"}]}`))
+				_, _ = w.Write([]byte(`{"paging":{"pageIndex":1,"pageSize":1,"total":2},"analyses":[{"key":"a1","revision":"r1"}]}`))
 			} else {
-				_, _ = w.Write([]byte(`{"paging":{"pageIndex":2,"pageSize":2,"total":2},"analyses":[{"key":"a2","revision":"r2"}]}`))
+				_, _ = w.Write([]byte(`{"paging":{"pageIndex":2,"pageSize":1,"total":2},"analyses":[{"key":"a2","revision":"r2"}]}`))
 			}
 		default:
 			http.NotFound(w, r)
 		}
 	})
-	client := testClient(t, handler, HTTPOptions{PageSize: 2, MaxPages: 3})
-	issues, err := client.SearchIssues(context.Background(), "org", "proj", "target")
+	issuesClient := testClient(t, handler, HTTPOptions{PageSize: 2, MaxPages: 3})
+	issues, err := issuesClient.SearchIssues(context.Background(), "org", "proj", "target")
 	if err != nil || len(issues) != 3 || issues[2].Key != "i3" {
 		t.Fatalf("SearchIssues = %+v, %v", issues, err)
 	}
-	analyses, err := client.SearchAnalyses(context.Background(), "org", "proj", "target")
+	analysesClient := testClient(t, handler, HTTPOptions{PageSize: 1, MaxPages: 3})
+	analyses, err := analysesClient.SearchAnalyses(context.Background(), "org", "proj", "target")
 	if err != nil || len(analyses) != 2 || analyses[1].Key != "a2" {
 		t.Fatalf("SearchAnalyses = %+v, %v", analyses, err)
 	}
@@ -403,5 +404,173 @@ func TestHTTPClientErrorBodyWithoutJSON(t *testing.T) {
 	data, _ := json.Marshal(err.Error())
 	if len(data) == 0 {
 		t.Fatal("error should serialize")
+	}
+}
+
+func TestHTTPClientRejectsRedirectsOffApprovedHostBeforeForwardingCredentials(t *testing.T) {
+	var targetHits atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHits.Add(1)
+		_, _ = w.Write([]byte(`{"organization":{"key":"org","subscription":"TEAM"}}`))
+	}))
+	defer target.Close()
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/steal", http.StatusFound)
+	}))
+	defer source.Close()
+	client, err := NewHTTPClient(HTTPOptions{
+		BaseURL: source.URL, Token: "super-secret-token", MaxAttempts: 1,
+		RequestTimeout: time.Second,
+		Sleep:          func(context.Context, time.Duration) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.CheckOrganization(context.Background(), "org")
+	if err == nil {
+		t.Fatal("cross-host redirect must fail")
+	}
+	if targetHits.Load() != 0 {
+		t.Fatalf("redirect target received %d requests with credentials", targetHits.Load())
+	}
+	if strings.Contains(err.Error(), "super-secret-token") {
+		t.Fatalf("redirect error leaked credential: %v", err)
+	}
+}
+
+func TestHTTPClientAllowsSameOriginRedirectWithCredentials(t *testing.T) {
+	var authHeader string
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirect" {
+			http.Redirect(w, r, server.URL+"/api/navigation/organization?organization=org", http.StatusFound)
+			return
+		}
+		authHeader = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"organization":{"key":"org","subscription":"TEAM"}}`))
+	}))
+	defer server.Close()
+	client, err := NewHTTPClient(HTTPOptions{
+		BaseURL: server.URL, Token: "secret-token", MaxAttempts: 1,
+		RequestTimeout: time.Second,
+		Sleep:          func(context.Context, time.Duration) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Same-origin redirects are bounded by the approved origin check; verify by
+	// invoking the redirect target through a path that redirects.
+	request, err := http.NewRequest(http.MethodGet, server.URL+"/redirect", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer secret-token")
+	response, err := client.client.Do(request)
+	if err != nil {
+		t.Fatalf("same-origin redirect should be allowed: %v", err)
+	}
+	_ = response.Body.Close()
+	if authHeader != "Bearer secret-token" {
+		t.Fatalf("same-origin redirect Authorization = %q", authHeader)
+	}
+}
+
+func TestHTTPClientRejectsMissingMalformedBranchAndCollectionFields(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		call func(*HTTPClient) error
+	}{
+		{
+			name: "missing branches field", body: `{}`,
+			call: func(c *HTTPClient) error { _, err := c.ListBranches(context.Background(), "org", "proj"); return err },
+		},
+		{
+			name: "empty branches", body: `{"branches":[]}`,
+			call: func(c *HTTPClient) error { _, err := c.ListBranches(context.Background(), "org", "proj"); return err },
+		},
+		{
+			name: "duplicate branches", body: `{"branches":[{"name":"main","isMain":true},{"name":"main","isMain":false}]}`,
+			call: func(c *HTTPClient) error { _, err := c.ListBranches(context.Background(), "org", "proj"); return err },
+		},
+		{
+			name: "missing main branch", body: `{"branches":[{"name":"feature","isMain":false}]}`,
+			call: func(c *HTTPClient) error { _, err := c.ListBranches(context.Background(), "org", "proj"); return err },
+		},
+		{
+			name: "missing issues field", body: `{"paging":{"pageIndex":1,"pageSize":2,"total":0}}`,
+			call: func(c *HTTPClient) error {
+				_, err := c.SearchIssues(context.Background(), "org", "proj", "target")
+				return err
+			},
+		},
+		{
+			name: "missing analyses field", body: `{"paging":{"pageIndex":1,"pageSize":2,"total":0}}`,
+			call: func(c *HTTPClient) error {
+				_, err := c.SearchAnalyses(context.Background(), "org", "proj", "target")
+				return err
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(tc.body))
+			})
+			client := testClient(t, handler, HTTPOptions{PageSize: 2, MaxPages: 2})
+			if err := tc.call(client); err == nil {
+				t.Fatal("expected malformed response failure")
+			}
+		})
+	}
+	validHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"branches":[{"name":"main","isMain":true},{"name":"feature","isMain":false}]}`))
+	})
+	client := testClient(t, validHandler, HTTPOptions{PageSize: 2, MaxPages: 2})
+	branches, err := client.ListBranches(context.Background(), "org", "proj")
+	if err != nil || len(branches) != 2 {
+		t.Fatalf("valid branches = %+v, %v", branches, err)
+	}
+}
+
+func TestHTTPClientPaginationRejectsPartialPagesAndPageSizeDrift(t *testing.T) {
+	cases := []struct {
+		name    string
+		handler http.HandlerFunc
+	}{
+		{
+			name: "partial non-final page",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("p") == "1" {
+					_, _ = w.Write([]byte(`{"paging":{"pageIndex":1,"pageSize":2,"total":4},"issues":[` + issueJSON("i1") + `]}`))
+				} else {
+					_, _ = w.Write([]byte(`{"paging":{"pageIndex":2,"pageSize":2,"total":4},"issues":[` + issueJSON("i2") + `]}`))
+				}
+			},
+		},
+		{
+			name: "duplicate issue across pages",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("p") == "1" {
+					_, _ = w.Write([]byte(`{"paging":{"pageIndex":1,"pageSize":2,"total":3},"issues":[` + issueJSON("i1") + `,` + issueJSON("i2") + `]}`))
+				} else {
+					_, _ = w.Write([]byte(`{"paging":{"pageIndex":2,"pageSize":2,"total":3},"issues":[` + issueJSON("i2") + `]}`))
+				}
+			},
+		},
+		{
+			name: "response page size drift",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(`{"paging":{"pageIndex":1,"pageSize":1,"total":1},"issues":[` + issueJSON("i1") + `]}`))
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			client := testClient(t, tc.handler, HTTPOptions{PageSize: 2, MaxPages: 3})
+			if _, err := client.SearchIssues(context.Background(), "org", "proj", "target"); err == nil {
+				t.Fatal("expected pagination failure")
+			}
+		})
 	}
 }
