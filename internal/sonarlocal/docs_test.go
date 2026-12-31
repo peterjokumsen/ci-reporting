@@ -213,7 +213,8 @@ func TestCIAndReleaseWorkflowsRetainAuthoritativeSonarGates(t *testing.T) {
 	}
 	for _, required := range []string{
 		"needs: [build, go-format, go-test, web, web-test, sonar, e2e]",
-		"if [ \"${{ needs.sonar.result }}\" != \"success\" ]",
+		"EXPECTED_RESULT: success",
+		"if [ \"${{ needs.sonar.result }}\" != \"$EXPECTED_RESULT\" ]",
 		"./scripts/prepare-go-coverage.sh coverage.out go-test.json",
 		"./scripts/prepare-web-coverage.sh coverage-web.info",
 	} {
