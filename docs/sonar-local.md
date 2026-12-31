@@ -359,11 +359,17 @@ distinctly.
   materialized directly from immutable Git tree and blob objects without
   invoking checkout hooks, smudge/eol filters or symlink rewriting, so
   committed bytes are exact and ignored/untracked/private artifacts are
-  excluded. Snapshot manifest entries bind source paths, modes, symlink targets,
-  Git object IDs and blob digests to the immutable commit tree, and every
-  checkpoint verifies the live snapshot contents against those identities;
-  checkout/filter/concurrent mutations fail closed. Results bind the exact CE
-  task, analysis ID and candidate revision. Coverage report source paths are
+  excluded. Provenance-sensitive Git commands disable Git replacement objects,
+  sanitize Git environment overrides and suppress hook/fsmonitor configuration
+  so replaced blobs, trees and commits cannot alter candidate provenance.
+  The snapshot index is initialized from the exact committed tree and verified
+  against the immutable tree and tracked sources, keeping SCM tooling
+  compatible while coverage artifacts remain available. Snapshot manifest
+  entries bind source paths, modes, symlink targets, Git object IDs and blob
+  digests to the immutable commit tree, and every checkpoint verifies the live
+  snapshot contents against those identities; checkout/filter/concurrent
+  mutations fail closed. Results bind the exact CE task, analysis ID and
+  candidate revision. Coverage report source paths are
   normalized/validated against the committed snapshot; missing source paths or
   language prerequisites fail closed instead of copying arbitrary ignored
   files, credentials or unrelated source. Untracked or ignored generated files

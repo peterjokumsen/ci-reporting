@@ -13,7 +13,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -201,6 +200,9 @@ func populateSnapshotWorktree(ctx context.Context, repoRoot, dir, sha string) er
 	}
 	if err := materializeSnapshotTree(ctx, dir, sha); err != nil {
 		return fmt.Errorf("materialize candidate snapshot: %w", err)
+	}
+	if err := runSnapshotGit(ctx, dir, "read-tree", sha); err != nil {
+		return fmt.Errorf("initialize candidate snapshot index: %w", err)
 	}
 	return nil
 }
@@ -766,6 +768,9 @@ func verifySnapshotBinding(ctx context.Context, rootPath string, manifest Snapsh
 	if err := verifySnapshotManifestAgainstTree(ctx, rootPath, manifest, sha); err != nil {
 		return err
 	}
+	if err := verifySnapshotIndex(ctx, rootPath, manifest.Sources); err != nil {
+		return err
+	}
 	expectedConfigDigest, err := snapshotConfigDigest(config)
 	if err != nil {
 		return err
@@ -817,6 +822,69 @@ func verifySnapshotManifestAgainstTree(ctx context.Context, snapshotRoot string,
 		return fmt.Errorf("snapshot manifest source %q is not present in immutable Git tree at %s", paths[0], sha)
 	}
 	return nil
+}
+
+func verifySnapshotIndex(ctx context.Context, snapshotRoot string, sources []SnapshotSourceFile) error {
+	output, err := runSnapshotGitOutput(ctx, snapshotRoot, "ls-files", "--stage", "-z")
+	if err != nil {
+		return fmt.Errorf("read isolated snapshot index: %w", err)
+	}
+	indexed := map[string]string{}
+	for _, record := range bytes.Split(output, []byte{0}) {
+		if len(record) == 0 {
+			continue
+		}
+		entry, err := parseSnapshotIndexRecord(record)
+		if err != nil {
+			return err
+		}
+		if _, duplicate := indexed[entry.Path]; duplicate {
+			return fmt.Errorf("isolated snapshot index contains duplicate path %q", entry.Path)
+		}
+		indexed[entry.Path] = entry.Mode + " " + entry.ObjectID
+	}
+	if len(indexed) != len(sources) {
+		return fmt.Errorf("isolated snapshot index has %d entries; expected %d committed sources", len(indexed), len(sources))
+	}
+	for _, source := range sources {
+		expected := source.Mode + " " + source.GitObjectID
+		actual, ok := indexed[source.Path]
+		if !ok {
+			return fmt.Errorf("isolated snapshot index is missing committed source %q", source.Path)
+		}
+		if actual != expected {
+			return fmt.Errorf("isolated snapshot index entry %q does not match immutable Git tree", source.Path)
+		}
+	}
+	return nil
+}
+
+func parseSnapshotIndexRecord(record []byte) (snapshotTreeEntry, error) {
+	tab := bytes.IndexByte(record, '\t')
+	if tab <= 0 || tab == len(record)-1 {
+		return snapshotTreeEntry{}, errors.New("isolated snapshot index entry is malformed")
+	}
+	meta := strings.Fields(string(record[:tab]))
+	if len(meta) != 3 || meta[2] != "0" {
+		return snapshotTreeEntry{}, errors.New("isolated snapshot index entry metadata is malformed")
+	}
+	mode, objectID, relative := meta[0], meta[1], string(record[tab+1:])
+	if !snapshotObjectIDPattern.MatchString(objectID) {
+		return snapshotTreeEntry{}, fmt.Errorf("isolated snapshot index object id %q is invalid", objectID)
+	}
+	if _, err := cleanRepoRelativePath(snapshotSourceResource, relative); err != nil {
+		return snapshotTreeEntry{}, err
+	}
+	if err := validateSafeRepositoryPath(snapshotSourceResource, relative); err != nil {
+		return snapshotTreeEntry{}, err
+	}
+	kind := snapshotSourceRegular
+	if mode == "120000" {
+		kind = snapshotSourceSymlink
+	} else if mode != "100644" && mode != "100755" {
+		return snapshotTreeEntry{}, fmt.Errorf("isolated snapshot index entry %q has unsupported mode %q", relative, mode)
+	}
+	return snapshotTreeEntry{Mode: mode, ObjectID: objectID, Path: relative, Kind: kind}, nil
 }
 
 func verifySnapshotContents(rootPath string, manifest SnapshotManifest, reports []CoverageReport, allowedGenerated []string) error {
@@ -1179,12 +1247,10 @@ func runSnapshotGit(ctx context.Context, repoRoot string, args ...string) error 
 }
 
 func runSnapshotGitOutput(ctx context.Context, repoRoot string, args ...string) ([]byte, error) {
-	gitPath, err := resolveCommand("git")
+	cmd, err := newProvenanceGitCommand(ctx, repoRoot, args...)
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, gitPath, append([]string{"-C", repoRoot}, args...)...)
-	cmd.Env = nonSecretEnvironment()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

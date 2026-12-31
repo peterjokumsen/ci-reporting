@@ -1,13 +1,13 @@
 package sonarlocal
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -336,12 +336,10 @@ func gitTrackedOutput(rootPath, relative string) (string, error) {
 		}
 		return "", err
 	}
-	gitPath, err := resolveCommand("git")
+	command, err := newProvenanceGitCommand(context.Background(), rootPath, "ls-files", "-z", "--", filepath.ToSlash(relative))
 	if err != nil {
 		return "", err
 	}
-	command := exec.Command(gitPath, "-C", rootPath, "ls-files", "-z", "--", filepath.ToSlash(relative))
-	command.Env = nonSecretEnvironment()
 	var stdout, stderr strings.Builder
 	command.Stdout = &stdout
 	command.Stderr = &stderr
