@@ -73,31 +73,37 @@ func (r *repoFS) validateNoSymlinks(name, relative string, allowMissing bool) (s
 		return clean, nil
 	}
 	segments := strings.Split(filepath.ToSlash(clean), "/")
-	current := ""
-	for index, segment := range segments {
-		if current == "" {
-			current = segment
-		} else {
-			current += "/" + segment
-		}
+	for index := range segments {
+		current := strings.Join(segments[:index+1], "/")
 		info, statErr := r.root.Lstat(filepath.FromSlash(current))
 		if statErr != nil {
-			if errors.Is(statErr, fs.ErrNotExist) {
-				if allowMissing {
-					return clean, nil
-				}
-				return "", fmt.Errorf("%s %q is unavailable: %w", name, relative, statErr)
-			}
-			return "", fmt.Errorf("inspect %s %q: %w", name, relative, statErr)
+			return handleComponentStatError(name, relative, clean, current, allowMissing, statErr)
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return "", fmt.Errorf("%s %q contains symbolic link component %q", name, relative, current)
-		}
-		if index < len(segments)-1 && !info.IsDir() {
-			return "", fmt.Errorf("%s %q has non-directory parent %q", name, relative, current)
+		if err := validateComponentType(name, relative, current, index == len(segments)-1, info); err != nil {
+			return "", err
 		}
 	}
 	return clean, nil
+}
+
+func handleComponentStatError(name, relative, clean, current string, allowMissing bool, statErr error) (string, error) {
+	if errors.Is(statErr, fs.ErrNotExist) {
+		if allowMissing {
+			return clean, nil
+		}
+		return "", fmt.Errorf("%s %q is unavailable: %w", name, relative, statErr)
+	}
+	return "", fmt.Errorf("inspect %s %q component %q: %w", name, relative, current, statErr)
+}
+
+func validateComponentType(name, relative, current string, final bool, info os.FileInfo) error {
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%s %q contains symbolic link component %q", name, relative, current)
+	}
+	if !final && !info.IsDir() {
+		return fmt.Errorf("%s %q has non-directory parent %q", name, relative, current)
+	}
+	return nil
 }
 
 func (r *repoFS) lstat(name, relative string) (os.FileInfo, string, error) {
@@ -197,19 +203,8 @@ func (r *repoFS) writeAtomic(name, relative string, data []byte, perm os.FileMod
 	if clean == "." {
 		return fmt.Errorf("%s %q must name a file", name, relative)
 	}
-	if existing, statErr := r.root.Lstat(clean); statErr == nil {
-		if !existing.Mode().IsRegular() {
-			return fmt.Errorf("%s %q exists and is not a regular file", name, relative)
-		}
-		tracked, trackedErr := gitTrackedFile(r.rootPath, relative)
-		if trackedErr != nil {
-			return fmt.Errorf("check tracked status for %s %q: %w", name, relative, trackedErr)
-		}
-		if tracked {
-			return fmt.Errorf("%s %q is tracked by Git and will not be overwritten", name, relative)
-		}
-	} else if !errors.Is(statErr, fs.ErrNotExist) {
-		return fmt.Errorf("inspect %s %q: %w", name, relative, statErr)
+	if err := r.validateOutputTarget(name, relative, clean); err != nil {
+		return err
 	}
 	directory := filepath.Dir(clean)
 	if directory != "." {
@@ -217,42 +212,65 @@ func (r *repoFS) writeAtomic(name, relative string, data []byte, perm os.FileMod
 			return err
 		}
 	}
+	tempRelative, err := r.createOutputTemp(name, directory, data, perm)
+	if err != nil {
+		return err
+	}
+	if err := r.root.Rename(tempRelative, clean); err != nil {
+		_ = r.root.Remove(tempRelative)
+		return fmt.Errorf("replace %s %q: %w", name, relative, err)
+	}
+	return nil
+}
+
+func (r *repoFS) validateOutputTarget(name, relative, clean string) error {
+	existing, statErr := r.root.Lstat(clean)
+	if errors.Is(statErr, fs.ErrNotExist) {
+		return nil
+	}
+	if statErr != nil {
+		return fmt.Errorf("inspect %s %q: %w", name, relative, statErr)
+	}
+	if !existing.Mode().IsRegular() {
+		return fmt.Errorf("%s %q exists and is not a regular file", name, relative)
+	}
+	tracked, err := gitTrackedFile(r.rootPath, relative)
+	if err != nil {
+		return fmt.Errorf("check tracked status for %s %q: %w", name, relative, err)
+	}
+	if tracked {
+		return fmt.Errorf("%s %q is tracked by Git and will not be overwritten", name, relative)
+	}
+	return nil
+}
+
+func (r *repoFS) createOutputTemp(name, directory string, data []byte, perm os.FileMode) (string, error) {
 	var random [12]byte
 	if _, err := rand.Read(random[:]); err != nil {
-		return fmt.Errorf("generate temporary result name: %w", err)
+		return "", fmt.Errorf("generate temporary %s name: %w", name, err)
 	}
-	tempName := ".sonar-local-tmp-" + hex.EncodeToString(random[:])
-	tempRelative := tempName
-	if directory != "." {
-		tempRelative = filepath.Join(directory, tempName)
-	}
+	tempRelative := filepath.Join(directory, ".sonar-local-tmp-"+hex.EncodeToString(random[:]))
 	file, err := r.root.OpenFile(tempRelative, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return fmt.Errorf("create temporary %s: %w", name, err)
+		return "", fmt.Errorf("create temporary %s: %w", name, err)
 	}
-	tempClean := tempRelative
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = r.root.Remove(tempClean)
-		}
-	}()
+	if err := writeAndCloseTemp(file, data, perm); err != nil {
+		_ = r.root.Remove(tempRelative)
+		return "", fmt.Errorf("%s temporary file: %w", name, err)
+	}
+	return tempRelative, nil
+}
+
+func writeAndCloseTemp(file *os.File, data []byte, perm os.FileMode) error {
 	if _, err := file.Write(data); err != nil {
 		_ = file.Close()
-		return fmt.Errorf("write temporary %s: %w", name, err)
+		return err
 	}
 	if err := file.Chmod(perm); err != nil {
 		_ = file.Close()
-		return fmt.Errorf("set permissions on temporary %s: %w", name, err)
+		return err
 	}
-	if err := file.Close(); err != nil {
-		return fmt.Errorf("close temporary %s: %w", name, err)
-	}
-	if err := r.root.Rename(tempClean, clean); err != nil {
-		return fmt.Errorf("replace %s %q: %w", name, relative, err)
-	}
-	cleanup = false
-	return nil
+	return file.Close()
 }
 
 func (r *repoFS) resolveExisting(name, relative string) (string, error) {

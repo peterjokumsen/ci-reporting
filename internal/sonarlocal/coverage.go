@@ -341,17 +341,6 @@ func resolveConfiguredExecutable(repoRoot, workingDir, executable string) (strin
 	return filepath.Join(fsRoot.rootPath, clean), nil
 }
 
-func ensureWithinRoot(root, target string) error {
-	relative, err := filepath.Rel(root, target)
-	if err != nil {
-		return err
-	}
-	if relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || filepath.IsAbs(relative) {
-		return fmt.Errorf("path %s escapes repository root", target)
-	}
-	return nil
-}
-
 // nonSecretEnvironment returns the current environment without credential-like
 // variables so coverage build/test subprocesses never inherit unrelated secrets.
 func nonSecretEnvironment() []string {
