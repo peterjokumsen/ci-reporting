@@ -78,7 +78,7 @@ func (f *fixture) jobs(conclusion string) {
 	}
 	writeFixtureJSON(f.t, filepath.Join(f.dir, "jobs.json"), map[string]any{
 		"jobs": []any{
-			status("build", 101), status("go-format", 102), status("go-test", 107), status("web", 103),
+			status("build", 101), status("go-format", 102), status("go-test", 107), status("web", 103), status("web-test", 108),
 			status("sonar", 104), status("e2e", 105), status("ci-success", 106),
 		},
 	})
@@ -188,10 +188,10 @@ func TestGenerateDashboardFromRealEvidence(t *testing.T) {
 	if report.Candidate.PullRequest == nil || *report.Candidate.PullRequest != 61 || report.Candidate.BaseRef != "main" || report.Candidate.BaseSHA != strings.Repeat("b", 40) {
 		t.Fatalf("candidate = %+v", report.Candidate)
 	}
-	if report.Gate.Status != "success" || !report.Gate.Authoritative || !report.Gate.Required || len(report.Gate.FailedJobs) != 0 || len(report.Gate.Results) != 7 {
+	if report.Gate.Status != "success" || !report.Gate.Authoritative || !report.Gate.Required || len(report.Gate.FailedJobs) != 0 || len(report.Gate.Results) != 8 {
 		t.Fatalf("gate = %+v", report.Gate)
 	}
-	if len(report.Checks) != 7 || report.Checks[0].Status != "success" || report.Checks[0].DurationSeconds == nil || *report.Checks[0].DurationSeconds != 30 {
+	if len(report.Checks) != 8 || report.Checks[0].Status != "success" || report.Checks[0].DurationSeconds == nil || *report.Checks[0].DurationSeconds != 30 {
 		t.Fatalf("checks = %+v", report.Checks)
 	}
 	if report.Nx.Status != "not-applicable" || report.Nx.Aggregate.Total != nil || len(report.Nx.Invocations) != 0 {
@@ -232,7 +232,7 @@ func TestGenerateDashboardFromRealEvidence(t *testing.T) {
 	if report.Visual.Counts == nil || report.Visual.Counts.Changed != 1 || report.Visual.Counts.Unchanged != 3 || report.Visual.Comparison.Counts == nil {
 		t.Fatalf("visual counts = %+v", report.Visual)
 	}
-	if report.Timings.Status != "available" || report.Timings.ElapsedSeconds == nil || *report.Timings.ElapsedSeconds != 200 || report.Timings.CompletedJobSeconds == nil || *report.Timings.CompletedJobSeconds != 210 || len(report.Timings.Jobs) != 7 {
+	if report.Timings.Status != "available" || report.Timings.ElapsedSeconds == nil || *report.Timings.ElapsedSeconds != 200 || report.Timings.CompletedJobSeconds == nil || *report.Timings.CompletedJobSeconds != 240 || len(report.Timings.Jobs) != 8 {
 		t.Fatalf("timings = %+v", report.Timings)
 	}
 	if len(report.Diagnostics) == 0 || report.Diagnostics[0].Code != "reporting-lane" {
@@ -300,6 +300,7 @@ func TestGenerateDashboardFailedAndPartialCI(t *testing.T) {
 		map[string]any{"id": 102, "name": "go-format", "status": "completed", "conclusion": "success", "started_at": "2026-12-28T10:00:00Z", "completed_at": "2026-12-28T10:00:10Z"},
 		map[string]any{"id": 107, "name": "go-test", "status": "completed", "conclusion": "failure"},
 		map[string]any{"id": 103, "name": "web", "status": "completed", "conclusion": "skipped"},
+		map[string]any{"id": 108, "name": "web-test", "status": "completed", "conclusion": "skipped"},
 		map[string]any{"id": 104, "name": "sonar", "status": "completed", "conclusion": "skipped"},
 		map[string]any{"id": 105, "name": "e2e", "status": "completed", "conclusion": "failure", "started_at": "2026-12-28T10:00:00Z", "completed_at": "2026-12-28T10:01:00Z"},
 		map[string]any{"id": 106, "name": "ci-success", "status": "completed", "conclusion": "failure", "started_at": "2026-12-28T10:01:00Z", "completed_at": "2026-12-28T10:01:05Z"},
@@ -403,6 +404,16 @@ func TestGenerateDashboardCancelledAndMissingEvidence(t *testing.T) {
 	}
 	if missing.Tests[0].Total != nil || missing.Coverage.Groups[0].Totals != nil {
 		t.Fatalf("missing evidence must not invent counts: %+v %+v", missing.Tests, missing.Coverage)
+	}
+	for _, test := range missing.Tests {
+		if test.Status != "unknown" {
+			t.Errorf("missing job %q status = %q, want unknown", test.ID, test.Status)
+		}
+	}
+	for _, group := range missing.Coverage.Groups {
+		if group.Status != "unknown" {
+			t.Errorf("missing coverage job %q status = %q, want unknown", group.ID, group.Status)
+		}
 	}
 }
 

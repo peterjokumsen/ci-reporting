@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
@@ -38,8 +39,51 @@ func TestCIWorkflowEvidenceAndGateContracts(t *testing.T) {
 		"if-no-files-found: warn",
 	)
 	rejectText(t, "ci.yml", workflow, "workflows/dogfood.yml")
+
+	artifactJobs := map[string][]string{
+		"build": {
+			"name: dogfood-config", "path: .github/ci-report/expected-coverage.json",
+			"name: report-config", "path: internal/dogfood/config.json",
+			"name: candidate-tools", "path: dist/candidate/ci-report",
+		},
+		"go-test": {
+			"name: go-coverage", "path: coverage.out",
+			"name: go-test-results", "path: go-test.json",
+		},
+		"web": {
+			"name: candidate-viewer", "path: web/dist/browser/",
+		},
+		"web-test": {
+			"name: web-coverage", "path: coverage-web.info",
+			"name: web-test-results", "path: web/unit-test-results.json",
+		},
+		"e2e": {
+			"name: e2e-results", "path: e2e/test-results/e2e-results.json",
+			"name: viewer-screenshots", "path: dist/.playwright/screenshots/",
+		},
+	}
+	artifactCounts := map[string]int{"build": 3, "go-test": 2, "web": 1, "web-test": 2, "e2e": 2}
+	for job, required := range artifactJobs {
+		block := workflowJobBlock(t, workflow, job)
+		requireText(t, job+" artifact contract", block, required...)
+		uploads := strings.Count(block, "uses: actions/upload-artifact@")
+		retentions := strings.Count(block, "retention-days:")
+		always := strings.Count(block, "if: always()")
+		if uploads != artifactCounts[job] || retentions != uploads || always != uploads {
+			t.Errorf("%s uploads/retention/always = %d/%d/%d, want %d/%d/%d", job, uploads, retentions, always, artifactCounts[job], artifactCounts[job], artifactCounts[job])
+		}
+	}
+	build := workflowJobBlock(t, workflow, "build")
+	rejectText(t, "build artifact contract", build, "name: go-coverage", "name: go-test-results")
+	goTest := workflowJobBlock(t, workflow, "go-test")
+	rejectText(t, "go-test artifact contract", goTest, "name: candidate-tools", "name: dogfood-config", "name: report-config")
+	web := workflowJobBlock(t, workflow, "web")
+	rejectText(t, "web artifact contract", web, "name: web-coverage", "name: web-test-results")
+	webTest := workflowJobBlock(t, workflow, "web-test")
+	rejectText(t, "web-test artifact contract", webTest, "name: candidate-viewer")
+
 	if !strings.Contains(workflow, "ci-success:") ||
-		!strings.Contains(workflow, "needs: [build, go-format, go-test, web, sonar, e2e]") {
+		!strings.Contains(workflow, "needs: [build, go-format, go-test, web, web-test, sonar, e2e]") {
 		t.Fatal("ci-success required gate must keep its authoritative job dependencies")
 	}
 	if strings.Contains(workflow, "needs: [ci-success") || strings.Contains(workflow, "workflows/dogfood.yml") {
@@ -47,7 +91,7 @@ func TestCIWorkflowEvidenceAndGateContracts(t *testing.T) {
 	}
 }
 
-func TestCIBuildAndGoTestJobsAreIndependent(t *testing.T) {
+func TestCIBuildWebAndTestJobsAreIndependent(t *testing.T) {
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, ".github/workflows/ci.yml")
 	build := workflowJobBlock(t, workflow, "build")
@@ -88,19 +132,244 @@ func TestCIBuildAndGoTestJobsAreIndependent(t *testing.T) {
 		"Build candidate CLI",
 		"name: candidate-tools",
 	)
+	web := workflowJobBlock(t, workflow, "web")
+	requireText(t, "web job", web,
+		"pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115",
+		"actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+		"cache: 'pnpm'",
+		"cache-dependency-path: web/pnpm-lock.yaml",
+		"pnpm install --frozen-lockfile",
+		"pnpm build",
+		"name: candidate-viewer",
+		"path: web/dist/browser/",
+	)
+	rejectText(t, "web job", web,
+		"needs:",
+		"prepare-web-coverage.sh",
+		"Test with coverage",
+		"pnpm test",
+		"name: web-coverage",
+		"name: web-test-results",
+	)
+	webTest := workflowJobBlock(t, workflow, "web-test")
+	requireText(t, "web-test job", webTest,
+		"pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115",
+		"actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+		"cache: 'pnpm'",
+		"cache-dependency-path: web/pnpm-lock.yaml",
+		"pnpm install --frozen-lockfile",
+		"./scripts/prepare-web-coverage.sh coverage-web.info",
+		"name: web-coverage",
+		"path: coverage-web.info",
+		"name: web-test-results",
+		"path: web/unit-test-results.json",
+	)
+	rejectText(t, "web-test job", webTest,
+		"needs:",
+		"pnpm build",
+		"name: candidate-viewer",
+	)
 	sonar := workflowJobBlock(t, workflow, "sonar")
-	requireText(t, "sonar job", sonar, "needs: [go-test, web]")
+	requireText(t, "sonar job", sonar,
+		"needs: [go-test, web-test]",
+		"name: go-coverage",
+		"path: coverage/go",
+		"name: web-coverage",
+		"path: coverage/web",
+		"SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad",
+		"SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079",
+		"scannerVersion: 8.5.0.16571",
+		"permissions:\n      contents: read\n      id-token: write",
+	)
+	rejectText(t, "sonar job", sonar, "secrets.", "SONAR_TOKEN", "@latest")
 	success := workflowJobBlock(t, workflow, "ci-success")
 	requireText(t, "ci-success job", success,
 		"if: always()",
-		"needs: [build, go-format, go-test, web, sonar, e2e]",
+		"needs: [build, go-format, go-test, web, web-test, sonar, e2e]",
 		`if [ "${{ needs.build.result }}" != "success" ]`,
 		`if [ "${{ needs.go-format.result }}" != "success" ]`,
 		`if [ "${{ needs.go-test.result }}" != "success" ]`,
 		`if [ "${{ needs.web.result }}" != "success" ]`,
+		`if [ "${{ needs.web-test.result }}" != "success" ]`,
 		`if [ "${{ needs.sonar.result }}" != "success" ]`,
 		`if [ "${{ needs.e2e.result }}" != "success" ]`,
 	)
+}
+
+func ciWorkflowJobNames(t *testing.T, workflow string) []string {
+	t.Helper()
+	jobsIndex := strings.Index(workflow, "\njobs:\n")
+	if jobsIndex < 0 {
+		t.Fatal("ci.yml jobs block not found")
+	}
+	pattern := regexp.MustCompile(`(?m)^  ([a-z][a-z0-9-]*):$`)
+	var names []string
+	for _, match := range pattern.FindAllStringSubmatch(workflow[jobsIndex:], -1) {
+		names = append(names, match[1])
+	}
+	return names
+}
+
+func workflowRunScript(t *testing.T, workflow, stepName string) string {
+	t.Helper()
+	block := workflowStepBlock(t, workflow, stepName)
+	lines := strings.Split(block, "\n")
+	runIndex := -1
+	runIndent := 0
+	for index, line := range lines {
+		if strings.TrimSpace(line) == "run: |" {
+			runIndex = index
+			runIndent = len(line) - len(strings.TrimLeft(line, " "))
+			break
+		}
+	}
+	if runIndex < 0 {
+		t.Fatalf("step %q has no literal run script", stepName)
+	}
+	var scriptLines []string
+	minIndent := -1
+	for _, line := range lines[runIndex+1:] {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		indent := len(line) - len(strings.TrimLeft(line, " "))
+		if indent <= runIndent {
+			break
+		}
+		if minIndent < 0 || indent < minIndent {
+			minIndent = indent
+		}
+		scriptLines = append(scriptLines, line)
+	}
+	if len(scriptLines) == 0 {
+		t.Fatalf("step %q run script is empty", stepName)
+	}
+	for index, line := range scriptLines {
+		if len(line) >= minIndent {
+			scriptLines[index] = line[minIndent:]
+		}
+	}
+	return strings.Join(scriptLines, "\n") + "\n"
+}
+
+func TestCIWorkflowDependencyGraphAndFailClosedGate(t *testing.T) {
+	root := repoRoot(t)
+	workflow := readContractFile(t, root, ".github/workflows/ci.yml")
+	wantJobs := map[string]bool{
+		"build": true, "go-format": true, "go-test": true, "web": true,
+		"web-test": true, "sonar": true, "e2e": true, "ci-success": true,
+	}
+	gotJobs := map[string]bool{}
+	for _, job := range ciWorkflowJobNames(t, workflow) {
+		if gotJobs[job] {
+			t.Errorf("duplicate ci.yml job %q", job)
+		}
+		gotJobs[job] = true
+	}
+	for job := range wantJobs {
+		if !gotJobs[job] {
+			t.Errorf("ci.yml missing job %q", job)
+		}
+	}
+	for job := range gotJobs {
+		if !wantJobs[job] {
+			t.Errorf("ci.yml has unexpected job %q", job)
+		}
+	}
+	for _, job := range []string{"build", "go-format", "go-test", "web", "web-test", "e2e"} {
+		block := workflowJobBlock(t, workflow, job)
+		if strings.Contains(block, "needs:") {
+			t.Errorf("job %s must run independently without needs", job)
+		}
+	}
+	sonarNeeds := workflowJobNeeds(t, workflow, "sonar")
+	if len(sonarNeeds) != 2 || sonarNeeds["go-test"] != true || sonarNeeds["web-test"] != true {
+		t.Fatalf("sonar needs = %v, want [go-test, web-test]", sonarNeeds)
+	}
+	gateNeeds := workflowJobNeeds(t, workflow, "ci-success")
+	for _, required := range []string{"build", "go-format", "go-test", "web", "web-test", "sonar", "e2e"} {
+		if !gateNeeds[required] {
+			t.Errorf("ci-success missing required job %q", required)
+		}
+	}
+	if len(gateNeeds) != 7 {
+		t.Errorf("ci-success needs = %v, want exactly 7 required jobs", gateNeeds)
+	}
+	success := workflowJobBlock(t, workflow, "ci-success")
+	if !strings.Contains(success, "if: always()") {
+		t.Fatal("ci-success must always run so failed dependencies are reported")
+	}
+	script := workflowRunScript(t, workflow, "Verify all required jobs succeeded")
+	placeholder := regexp.MustCompile(`\$\{\{\s*needs\.([A-Za-z0-9_-]+)\.result\s*\}\}`)
+	referenced := map[string]bool{}
+	for _, match := range placeholder.FindAllStringSubmatch(script, -1) {
+		referenced[match[1]] = true
+	}
+	for job := range gateNeeds {
+		if !referenced[job] {
+			t.Errorf("ci-success gate does not verify result of required job %q", job)
+		}
+	}
+	for job := range referenced {
+		if !gateNeeds[job] {
+			t.Errorf("ci-success gate checks undeclared dependency %q", job)
+		}
+	}
+	render := func(results map[string]string) string {
+		return placeholder.ReplaceAllStringFunc(script, func(expression string) string {
+			match := placeholder.FindStringSubmatch(expression)
+			if value, ok := results[match[1]]; ok {
+				return value
+			}
+			return expression
+		})
+	}
+	allSuccess := map[string]string{}
+	for job := range gateNeeds {
+		allSuccess[job] = "success"
+	}
+	if output, err := exec.Command("bash", "-euo", "pipefail", "-c", render(allSuccess)).CombinedOutput(); err != nil {
+		t.Fatalf("gate rejected all-success results: %v\n%s", err, output)
+	}
+	for job := range gateNeeds {
+		for _, result := range []string{"failure", "skipped", "cancelled", ""} {
+			results := map[string]string{}
+			for name := range gateNeeds {
+				results[name] = "success"
+			}
+			results[job] = result
+			output, err := exec.Command("bash", "-euo", "pipefail", "-c", render(results)).CombinedOutput()
+			if err == nil {
+				t.Errorf("gate accepted job %s result %q", job, result)
+			} else if !strings.Contains(string(output), job) {
+				t.Errorf("gate failure for job %s result %q did not identify job: %s", job, result, output)
+			}
+		}
+	}
+}
+
+func workflowJobNeeds(t *testing.T, workflow, job string) map[string]bool {
+	t.Helper()
+	block := workflowJobBlock(t, workflow, job)
+	for _, line := range strings.Split(block, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "needs:") {
+			continue
+		}
+		value := strings.TrimSpace(strings.TrimPrefix(trimmed, "needs:"))
+		if !strings.HasPrefix(value, "[") || !strings.HasSuffix(value, "]") {
+			t.Fatalf("job %s has unsupported needs expression %q", job, value)
+		}
+		value = strings.TrimSuffix(strings.TrimPrefix(value, "["), "]")
+		needs := map[string]bool{}
+		for _, part := range strings.Split(value, ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				needs[part] = true
+			}
+		}
+		return needs
+	}
+	return map[string]bool{}
 }
 
 var topLevelPermissions = regexp.MustCompile(`(?m)^permissions:`)
