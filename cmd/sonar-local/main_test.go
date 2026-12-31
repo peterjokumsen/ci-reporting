@@ -214,6 +214,35 @@ func TestRunCLIUsageAndConfigFailuresAreMachineReadable(t *testing.T) {
 	})
 }
 
+func TestRunCLIResultWriteRejectsSymlinkAndTraversalEscapes(t *testing.T) {
+	repo, _ := preflightRepo(t)
+	outside := t.TempDir()
+	sentinel := filepath.Join(outside, "result.json")
+	if err := os.WriteFile(sentinel, []byte("external\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(repo, "dist")); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := runCLI([]string{"--repo-root", repo, "--result", "dist/result.json"}, &stdout, &stderr, func(string) string { return "" })
+	if code != sonarlocal.ExitUnavailable || !strings.Contains(stderr.String(), "write result file") {
+		t.Fatalf("symlink result escape exit=%d stderr=%s", code, stderr.String())
+	}
+	if data, err := os.ReadFile(sentinel); err != nil || string(data) != "external\n" {
+		t.Fatalf("external sentinel changed: %q err=%v", data, err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code = runCLI([]string{"--repo-root", repo, "--result", "../escape.json"}, &stdout, &stderr, func(string) string { return "" })
+	if code != sonarlocal.ExitUnavailable || !strings.Contains(stderr.String(), "write result file") {
+		t.Fatalf("traversal result escape exit=%d stderr=%s", code, stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(repo), "escape.json")); !os.IsNotExist(err) {
+		t.Fatalf("traversal result file must not be created: %v", err)
+	}
+}
+
 func TestRunCLIResultWriteRenameFailure(t *testing.T) {
 	repo := t.TempDir()
 	if err := os.Mkdir(filepath.Join(repo, "result-dir"), 0o755); err != nil {

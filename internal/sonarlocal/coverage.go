@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -130,8 +131,23 @@ func (CommandCoveragePreparer) Prepare(ctx context.Context, repoRoot string, con
 		}
 		reportIndex[spec.Path] = index
 	}
-	var errs []error
+	removalFailed, errs := removeStaleReports(repoRoot, specs, reports, reportIndex)
+	if len(removalFailed) > 0 {
+		return CoverageEvidence{Reports: reports}, errors.Join(errs...)
+	}
+	for _, command := range config.Coverage.Commands {
+		if err := ctx.Err(); err != nil {
+			errs = append(errs, err)
+			break
+		}
+		errs = append(errs, runCoverageCommand(ctx, repoRoot, command, reports, reportIndex, removalFailed)...)
+	}
+	return CoverageEvidence{Reports: reports}, errors.Join(errs...)
+}
+
+func removeStaleReports(repoRoot string, specs []CoverageReportSpec, reports []CoverageReport, reportIndex map[string]int) (map[string]error, []error) {
 	removalFailed := map[string]error{}
+	var errs []error
 	for _, spec := range specs {
 		if err := removeStaleReport(repoRoot, spec.Path); err != nil {
 			removalFailed[spec.Path] = err
@@ -139,88 +155,94 @@ func (CommandCoveragePreparer) Prepare(ctx context.Context, repoRoot string, con
 			errs = append(errs, fmt.Errorf("%s coverage stale output removal: %w", spec.Path, err))
 		}
 	}
-	for _, command := range config.Coverage.Commands {
-		if err := ctx.Err(); err != nil {
-			errs = append(errs, err)
-			break
-		}
-		workingDir, err := resolveWorkingDirectory(repoRoot, command.WorkingDirectory)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("coverage command %s working directory: %w", command.ID, err))
-			continue
-		}
-		executable, err := resolveConfiguredExecutable(repoRoot, workingDir, command.Argv[0])
-		if err != nil {
-			errs = append(errs, fmt.Errorf("coverage command %s executable: %w", command.ID, err))
-			continue
-		}
-		start := time.Now()
-		cmd := exec.CommandContext(ctx, executable, command.Argv[1:]...)
-		cmd.Dir = workingDir
-		cmd.Env = nonSecretEnvironment()
-		output := &tailBuffer{max: 64 << 10}
-		cmd.Stdout = output
-		cmd.Stderr = output
-		runErr := cmd.Run()
-		if runErr != nil {
-			for _, spec := range command.Reports {
-				if removalFailed[spec.Path] == nil {
-					reports[reportIndex[spec.Path]].Status = CoverageStatusMissing
-				}
-			}
-			detail := tailString(output.String(), 4000)
-			if detail != "" {
-				errs = append(errs, fmt.Errorf("coverage command %s failed: %w: %s", command.ID, runErr, detail))
-			} else {
-				errs = append(errs, fmt.Errorf("coverage command %s failed: %w", command.ID, runErr))
-			}
-			continue
-		}
-		for _, spec := range command.Reports {
-			index := reportIndex[spec.Path]
-			if removalFailed[spec.Path] != nil {
-				continue
-			}
-			report := &reports[index]
-			data, status, reportErr := readReportAfterCommand(repoRoot, spec, start)
-			report.Status = status
-			if reportErr != nil {
-				errs = append(errs, reportErr)
-				continue
-			}
-			report.Status = CoverageStatusAvailable
-			report.Bytes = int64(len(data))
-			report.SHA256 = DigestData(data)
+	return removalFailed, errs
+}
+
+func runCoverageCommand(ctx context.Context, repoRoot string, command CoverageCommand, reports []CoverageReport, reportIndex map[string]int, removalFailed map[string]error) []error {
+	workingDir, executable, err := resolveCoverageCommand(repoRoot, command)
+	if err != nil {
+		return []error{err}
+	}
+	start := time.Now()
+	output := &tailBuffer{max: 64 << 10}
+	cmd := exec.CommandContext(ctx, executable, command.Argv[1:]...)
+	cmd.Dir = workingDir
+	cmd.Env = nonSecretEnvironment()
+	cmd.Stdout = output
+	cmd.Stderr = output
+	if runErr := cmd.Run(); runErr != nil {
+		markReportsMissing(command, reports, reportIndex, removalFailed)
+		return []error{coverageCommandFailure(command.ID, runErr, output.String())}
+	}
+	return collectCoverageReports(repoRoot, command, reports, reportIndex, removalFailed, start)
+}
+
+func resolveCoverageCommand(repoRoot string, command CoverageCommand) (string, string, error) {
+	workingDir, err := resolveWorkingDirectory(repoRoot, command.WorkingDirectory)
+	if err != nil {
+		return "", "", fmt.Errorf("coverage command %s working directory: %w", command.ID, err)
+	}
+	executable, err := resolveConfiguredExecutable(repoRoot, workingDir, command.Argv[0])
+	if err != nil {
+		return "", "", fmt.Errorf("coverage command %s executable: %w", command.ID, err)
+	}
+	return workingDir, executable, nil
+}
+
+func markReportsMissing(command CoverageCommand, reports []CoverageReport, reportIndex map[string]int, removalFailed map[string]error) {
+	for _, spec := range command.Reports {
+		if removalFailed[spec.Path] == nil {
+			reports[reportIndex[spec.Path]].Status = CoverageStatusMissing
 		}
 	}
-	return CoverageEvidence{Reports: reports}, errors.Join(errs...)
+}
+
+func coverageCommandFailure(commandID string, runErr error, output string) error {
+	detail := tailString(output, 4000)
+	if detail != "" {
+		return fmt.Errorf("coverage command %s failed: %w: %s", commandID, runErr, detail)
+	}
+	return fmt.Errorf("coverage command %s failed: %w", commandID, runErr)
+}
+
+func collectCoverageReports(repoRoot string, command CoverageCommand, reports []CoverageReport, reportIndex map[string]int, removalFailed map[string]error, start time.Time) []error {
+	var errs []error
+	for _, spec := range command.Reports {
+		if removalFailed[spec.Path] != nil {
+			continue
+		}
+		report := &reports[reportIndex[spec.Path]]
+		data, status, reportErr := readReportAfterCommand(repoRoot, spec, start)
+		report.Status = status
+		if reportErr != nil {
+			errs = append(errs, reportErr)
+			continue
+		}
+		report.Status = CoverageStatusAvailable
+		report.Bytes = int64(len(data))
+		report.SHA256 = DigestData(data)
+	}
+	return errs
 }
 
 func removeStaleReport(repoRoot, relative string) error {
-	if err := validateRelativePath("coverage report path", relative); err != nil {
-		return err
-	}
-	target := filepath.Join(repoRoot, filepath.FromSlash(relative))
-	info, err := os.Lstat(target)
-	if os.IsNotExist(err) {
-		return nil
-	}
+	fsRoot, err := openRepoFS(repoRoot)
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("existing report path is not a regular file")
-	}
-	if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return nil
+	defer func() { _ = fsRoot.Close() }()
+	_, err = fsRoot.removeRegularFile("coverage report", relative)
+	return err
 }
 
 func readReportAfterCommand(repoRoot string, spec CoverageReportSpec, start time.Time) ([]byte, string, error) {
-	absolute := filepath.Join(repoRoot, filepath.FromSlash(spec.Path))
-	info, err := os.Lstat(absolute)
-	if err != nil || !info.Mode().IsRegular() {
+	fsRoot, err := openRepoFS(repoRoot)
+	if err != nil {
+		return nil, CoverageStatusInvalid, fmt.Errorf("%s coverage report unavailable: %w", spec.Language, err)
+	}
+	info, _, statErr := fsRoot.lstat("coverage report", spec.Path)
+	_ = fsRoot.Close()
+	if statErr != nil || !info.Mode().IsRegular() {
 		return nil, CoverageStatusMissing, fmt.Errorf("%s coverage report was not produced: %s", spec.Language, spec.Path)
 	}
 	if info.Size() == 0 {
@@ -240,21 +262,25 @@ func readReportAfterCommand(repoRoot string, spec CoverageReportSpec, start time
 }
 
 func readValidatedReport(repoRoot, relative, format string) ([]byte, string) {
-	resolved, err := resolveExistingRepoPath(repoRoot, relative)
+	fsRoot, err := openRepoFS(repoRoot)
 	if err != nil {
 		return nil, CoverageStatusInvalid
 	}
-	info, err := os.Lstat(resolved)
-	if err != nil || !info.Mode().IsRegular() {
+	defer func() { _ = fsRoot.Close() }()
+	info, clean, err := fsRoot.lstat("coverage report", relative)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, CoverageStatusMissing
+		}
+		return nil, CoverageStatusInvalid
+	}
+	if !info.Mode().IsRegular() {
 		return nil, CoverageStatusMissing
 	}
-	if info.Size() == 0 {
+	if info.Size() == 0 || info.Size() > maxCoverageReportBytes {
 		return nil, CoverageStatusInvalid
 	}
-	if info.Size() > maxCoverageReportBytes {
-		return nil, CoverageStatusInvalid
-	}
-	data, err := os.ReadFile(resolved)
+	data, err := fsRoot.root.ReadFile(clean)
 	if err != nil {
 		return nil, CoverageStatusInvalid
 	}
@@ -265,23 +291,12 @@ func readValidatedReport(repoRoot, relative, format string) ([]byte, string) {
 }
 
 func resolveExistingRepoPath(repoRoot, relative string) (string, error) {
-	root, err := filepath.Abs(repoRoot)
+	fsRoot, err := openRepoFS(repoRoot)
 	if err != nil {
 		return "", err
 	}
-	realRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return "", err
-	}
-	candidate := filepath.Join(root, filepath.FromSlash(relative))
-	resolved, err := filepath.EvalSymlinks(candidate)
-	if err != nil {
-		return "", err
-	}
-	if err := ensureWithinRoot(realRoot, resolved); err != nil {
-		return "", err
-	}
-	return resolved, nil
+	defer func() { _ = fsRoot.Close() }()
+	return fsRoot.resolveExisting("repository path", relative)
 }
 
 func resolveWorkingDirectory(repoRoot, relative string) (string, error) {
@@ -303,30 +318,27 @@ func resolveConfiguredExecutable(repoRoot, workingDir, executable string) (strin
 	if !strings.Contains(executable, "/") {
 		return resolveCommand(executable)
 	}
-	root, err := filepath.Abs(repoRoot)
+	fsRoot, err := openRepoFS(repoRoot)
 	if err != nil {
 		return "", err
 	}
-	realRoot, err := filepath.EvalSymlinks(root)
+	defer func() { _ = fsRoot.Close() }()
+	workingRelative, err := filepath.Rel(fsRoot.rootPath, workingDir)
 	if err != nil {
 		return "", err
 	}
-	candidate := filepath.Join(workingDir, filepath.FromSlash(executable))
-	resolved, err := filepath.EvalSymlinks(candidate)
+	candidate := filepath.ToSlash(filepath.Clean(filepath.Join(workingRelative, filepath.FromSlash(executable))))
+	info, clean, err := fsRoot.lstat("executable", candidate)
 	if err != nil {
 		return "", fmt.Errorf("executable %q is unavailable: %w", executable, err)
 	}
-	if err := ensureWithinRoot(realRoot, resolved); err != nil {
-		return "", fmt.Errorf("executable %q: %w", executable, err)
-	}
-	info, err := os.Stat(resolved)
-	if err != nil || !info.Mode().IsRegular() {
+	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("executable %q is not a regular file", executable)
 	}
 	if runtime.GOOS != "windows" && info.Mode().Perm()&0o111 == 0 {
 		return "", fmt.Errorf("executable %q is not executable", executable)
 	}
-	return resolved, nil
+	return filepath.Join(fsRoot.rootPath, clean), nil
 }
 
 func ensureWithinRoot(root, target string) error {

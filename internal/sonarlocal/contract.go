@@ -58,7 +58,8 @@ const (
 	FormatLCOV           = "lcov"
 	FormatCobertura      = "cobertura"
 
-	CapabilityNotEvaluated = "not-evaluated"
+	NotEvaluated           = "not-evaluated"
+	CapabilityNotEvaluated = NotEvaluated
 	CapabilityUnknown      = "unknown"
 	PlanFree               = "FREE"
 	PlanOSS                = "OSS"
@@ -72,13 +73,13 @@ const (
 	BranchEligible         = "eligible"
 	BranchIneligible       = "ineligible"
 
-	GateNotEvaluated = "not-evaluated"
+	GateNotEvaluated = NotEvaluated
 	GatePassed       = "passed"
 	GateFailed       = "failed"
 	GateWarning      = "warning"
 	GateUnknown      = "unknown"
 
-	FindingsNotEvaluated = "not-evaluated"
+	FindingsNotEvaluated = NotEvaluated
 	FindingsAvailable    = "available"
 	FindingsUnavailable  = "unavailable"
 
@@ -376,7 +377,7 @@ func ParseResult(data []byte) (Result, error) {
 		return Result{}, fmt.Errorf("parse sonar-local result: %w", err)
 	}
 	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
+	if decoder.Decode(&extra) != io.EOF {
 		return Result{}, errors.New("parse sonar-local result: unexpected trailing content")
 	}
 	if err := result.Validate(); err != nil {
@@ -387,6 +388,25 @@ func ParseResult(data []byte) (Result, error) {
 
 // Validate checks result invariants independent of external systems.
 func (r Result) Validate() error {
+	if err := validateResultIdentity(r); err != nil {
+		return err
+	}
+	if err := validateResultScope(r); err != nil {
+		return err
+	}
+	if err := r.Capability.Validate(); err != nil {
+		return err
+	}
+	if err := validateTaskEvidence(r); err != nil {
+		return err
+	}
+	if err := validateGate(r.Gate); err != nil {
+		return err
+	}
+	return validateResultEvidence(r)
+}
+
+func validateResultIdentity(r Result) error {
 	if r.SchemaVersion != ResultSchemaVersion {
 		return fmt.Errorf("schemaVersion = %d, want %d", r.SchemaVersion, ResultSchemaVersion)
 	}
@@ -411,6 +431,10 @@ func (r Result) Validate() error {
 	if _, err := time.Parse(time.RFC3339, r.GeneratedAt); err != nil {
 		return fmt.Errorf("generatedAt: %w", err)
 	}
+	return nil
+}
+
+func validateResultScope(r Result) error {
 	if r.Scope.Coverage != CoverageFull && r.Scope.Coverage != CoveragePartial && r.Scope.Coverage != CoverageUnavailable {
 		return fmt.Errorf("scope.coverage = %q", r.Scope.Coverage)
 	}
@@ -425,15 +449,10 @@ func (r Result) Validate() error {
 	if got := ComputeCoverageStatus(r.Scope.Reports); r.Scope.Coverage != got {
 		return fmt.Errorf("scope.coverage = %q, but reports compute %q", r.Scope.Coverage, got)
 	}
-	if err := r.Capability.Validate(); err != nil {
-		return err
-	}
-	if err := validateTaskEvidence(r); err != nil {
-		return err
-	}
-	if err := validateGate(r.Gate); err != nil {
-		return err
-	}
+	return nil
+}
+
+func validateResultEvidence(r Result) error {
 	if r.FindingsTotal != len(r.Findings) {
 		return fmt.Errorf("findingsTotal = %d, findings = %d", r.FindingsTotal, len(r.Findings))
 	}
@@ -443,15 +462,22 @@ func (r Result) Validate() error {
 		}
 	}
 	for _, diagnostic := range r.Diagnostics {
-		if diagnostic.Code == "" || diagnostic.Message == "" {
-			return errors.New("diagnostic code/message is required")
-		}
-		if diagnostic.Severity != "info" && diagnostic.Severity != "warning" && diagnostic.Severity != "error" {
-			return fmt.Errorf("diagnostic severity = %q", diagnostic.Severity)
+		if err := validateDiagnostic(diagnostic); err != nil {
+			return err
 		}
 	}
 	if len(r.Limitations) == 0 {
 		return errors.New("limitations must disclose advisory semantics")
+	}
+	return nil
+}
+
+func validateDiagnostic(diagnostic Diagnostic) error {
+	if diagnostic.Code == "" || diagnostic.Message == "" {
+		return errors.New("diagnostic code/message is required")
+	}
+	if diagnostic.Severity != "info" && diagnostic.Severity != "warning" && diagnostic.Severity != "error" {
+		return fmt.Errorf("diagnostic severity = %q", diagnostic.Severity)
 	}
 	return nil
 }
@@ -526,31 +552,48 @@ func (c CapabilityEvidence) Validate() error {
 
 func validateTaskEvidence(r Result) error {
 	if r.Task == nil {
-		if r.Gate.Status != GateNotEvaluated || r.FindingsStatus == FindingsAvailable {
-			return errors.New("gate/findings evidence requires task evidence")
-		}
-		return nil
+		return validateTaskAbsent(r)
 	}
 	if strings.TrimSpace(r.Task.ID) == "" || strings.TrimSpace(r.Task.Status) == "" {
 		return errors.New("task evidence requires id and status")
 	}
-	if r.Task.Revision != "" {
-		revision, ok := NormalizeSHA(r.Task.Revision)
-		if !ok {
-			return fmt.Errorf("task revision %q is not a normalized commit SHA", r.Task.Revision)
-		}
-		candidate, ok := NormalizeSHA(r.Candidate.CommitSHA)
-		if !ok || revision != candidate {
-			return fmt.Errorf("task revision %s does not match candidate commit %s", revision, r.Candidate.CommitSHA)
-		}
+	if err := validateTaskRevision(r); err != nil {
+		return err
 	}
+	return validateTaskAnalysisEvidence(r)
+}
+
+func validateTaskAbsent(r Result) error {
 	if r.Gate.Status != GateNotEvaluated || r.FindingsStatus == FindingsAvailable {
-		if r.Task.AnalysisID == "" {
-			return errors.New("task analysisId is required when gate/findings evidence is evaluated")
-		}
-		if r.Task.Revision == "" || r.Task.Revision != r.Candidate.CommitSHA {
-			return errors.New("verified task revision is required when gate/findings evidence is evaluated")
-		}
+		return errors.New("gate/findings evidence requires task evidence")
+	}
+	return nil
+}
+
+func validateTaskRevision(r Result) error {
+	if r.Task.Revision == "" {
+		return nil
+	}
+	revision, ok := NormalizeSHA(r.Task.Revision)
+	if !ok {
+		return fmt.Errorf("task revision %q is not a normalized commit SHA", r.Task.Revision)
+	}
+	candidate, ok := NormalizeSHA(r.Candidate.CommitSHA)
+	if !ok || revision != candidate {
+		return fmt.Errorf("task revision %s does not match candidate commit %s", revision, r.Candidate.CommitSHA)
+	}
+	return nil
+}
+
+func validateTaskAnalysisEvidence(r Result) error {
+	if r.Gate.Status == GateNotEvaluated && r.FindingsStatus != FindingsAvailable {
+		return nil
+	}
+	if r.Task.AnalysisID == "" {
+		return errors.New("task analysisId is required when gate/findings evidence is evaluated")
+	}
+	if r.Task.Revision == "" || r.Task.Revision != r.Candidate.CommitSHA {
+		return errors.New("verified task revision is required when gate/findings evidence is evaluated")
 	}
 	return nil
 }
@@ -674,59 +717,94 @@ func ParseGoCoverage(data []byte) error {
 	return nil
 }
 
+type lcovState struct {
+	sources int
+	records int
+	ends    int
+	open    bool
+}
+
 // ParseLCOV validates an LCOV report and requires at least one source and DA record.
 func ParseLCOV(data []byte) error {
-	sources, records, ends := 0, 0, 0
-	openSource := false
+	state := &lcovState{}
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		switch {
-		case strings.HasPrefix(line, "SF:"):
-			if openSource {
-				return errors.New("LCOV source record missing end_of_record")
-			}
-			if strings.TrimSpace(strings.TrimPrefix(line, "SF:")) == "" {
-				return errors.New("LCOV contains an empty SF source entry")
-			}
-			openSource = true
-			sources++
-		case strings.HasPrefix(line, "DA:"):
-			if !openSource || !lcovDAPattern.MatchString(line) {
-				return fmt.Errorf("LCOV contains invalid DA record %q", line)
-			}
-			records++
-		case line == "end_of_record":
-			if !openSource {
-				return errors.New("LCOV contains end_of_record without an open source record")
-			}
-			openSource = false
-			ends++
+		if err := state.consume(strings.TrimSpace(scanner.Text())); err != nil {
+			return err
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		return fmt.Errorf("read LCOV: %w", err)
 	}
-	if openSource {
+	return state.validate()
+}
+
+func (s *lcovState) consume(line string) error {
+	switch {
+	case strings.HasPrefix(line, "SF:"):
+		return s.openSource(line)
+	case strings.HasPrefix(line, "DA:"):
+		return s.recordLine(line)
+	case line == "end_of_record":
+		return s.endSource()
+	}
+	return nil
+}
+
+func (s *lcovState) openSource(line string) error {
+	if s.open {
+		return errors.New("LCOV source record missing end_of_record")
+	}
+	if strings.TrimSpace(strings.TrimPrefix(line, "SF:")) == "" {
+		return errors.New("LCOV contains an empty SF source entry")
+	}
+	s.open = true
+	s.sources++
+	return nil
+}
+
+func (s *lcovState) recordLine(line string) error {
+	if !s.open || !lcovDAPattern.MatchString(line) {
+		return fmt.Errorf("LCOV contains invalid DA record %q", line)
+	}
+	s.records++
+	return nil
+}
+
+func (s *lcovState) endSource() error {
+	if !s.open {
+		return errors.New("LCOV contains end_of_record without an open source record")
+	}
+	s.open = false
+	s.ends++
+	return nil
+}
+
+func (s *lcovState) validate() error {
+	if s.open {
 		return errors.New("LCOV report has an unclosed source record")
 	}
-	if sources == 0 || records == 0 {
+	if s.sources == 0 || s.records == 0 {
 		return errors.New("LCOV report contains no source/line coverage records")
 	}
-	if ends == 0 || ends != sources {
+	if s.ends == 0 || s.ends != s.sources {
 		return errors.New("LCOV report is incomplete: mismatched end_of_record markers")
 	}
 	return nil
+}
+
+type coberturaState struct {
+	rootSeen bool
+	classes  int
+	lines    int
 }
 
 // ParseCobertura validates a Python Cobertura XML report and requires real
 // class and line records with safe relative or absolute file references.
 func ParseCobertura(data []byte) error {
 	decoder := xml.NewDecoder(bytes.NewReader(data))
-	rootSeen := false
-	classes := 0
-	lines := 0
+	state := &coberturaState{}
 	for {
 		token, err := decoder.Token()
 		if err == io.EOF {
@@ -739,52 +817,80 @@ func ParseCobertura(data []byte) error {
 		if !ok {
 			continue
 		}
-		switch start.Name.Local {
-		case "coverage":
-			if rootSeen {
-				return errors.New("Cobertura report has multiple coverage roots")
-			}
-			rootSeen = true
-		case "class":
-			classes++
-			filename := ""
-			for _, attr := range start.Attr {
-				if attr.Name.Local == "filename" {
-					filename = strings.TrimSpace(attr.Value)
-				}
-			}
-			if filename == "" || strings.Contains(filename, "\x00") || strings.Contains(filename, "\\") {
-				return errors.New("Cobertura class is missing a valid filename")
-			}
-		case "line":
-			hits := -1
-			number := -1
-			for _, attr := range start.Attr {
-				switch attr.Name.Local {
-				case "hits":
-					value, convErr := strconv.Atoi(strings.TrimSpace(attr.Value))
-					if convErr != nil || value < 0 {
-						return fmt.Errorf("Cobertura line has invalid hits %q", attr.Value)
-					}
-					hits = value
-				case "number":
-					value, convErr := strconv.Atoi(strings.TrimSpace(attr.Value))
-					if convErr != nil || value < 1 {
-						return fmt.Errorf("Cobertura line has invalid number %q", attr.Value)
-					}
-					number = value
-				}
-			}
-			if hits < 0 || number < 1 {
-				return errors.New("Cobertura line is missing hits/number")
-			}
-			lines++
+		if err := state.consume(start); err != nil {
+			return err
 		}
 	}
-	if !rootSeen {
+	return state.validate()
+}
+
+func (s *coberturaState) consume(start xml.StartElement) error {
+	switch start.Name.Local {
+	case "coverage":
+		if s.rootSeen {
+			return errors.New("Cobertura report has multiple coverage roots")
+		}
+		s.rootSeen = true
+	case "class":
+		s.classes++
+		return validateCoberturaClass(start)
+	case "line":
+		return s.consumeLine(start)
+	}
+	return nil
+}
+
+func validateCoberturaClass(start xml.StartElement) error {
+	filename := ""
+	for _, attr := range start.Attr {
+		if attr.Name.Local == "filename" {
+			filename = strings.TrimSpace(attr.Value)
+		}
+	}
+	if filename == "" || strings.Contains(filename, "\x00") || strings.Contains(filename, "\\") {
+		return errors.New("Cobertura class is missing a valid filename")
+	}
+	return nil
+}
+
+func (s *coberturaState) consumeLine(start xml.StartElement) error {
+	hits, number := -1, -1
+	for _, attr := range start.Attr {
+		switch attr.Name.Local {
+		case "hits":
+			value, err := parseCoberturaInt("hits", attr.Value, 0)
+			if err != nil {
+				return err
+			}
+			hits = value
+		case "number":
+			value, err := parseCoberturaInt("number", attr.Value, 1)
+			if err != nil {
+				return err
+			}
+			number = value
+		}
+	}
+	if hits < 0 || number < 1 {
+		return errors.New("Cobertura line is missing hits/number")
+	}
+	s.lines++
+	return nil
+}
+
+func parseCoberturaInt(field, raw string, minimum int) (int, error) {
+	value, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || value < minimum {
+		return 0, fmt.Errorf("Cobertura line has invalid %s %q", field, raw)
+	}
+	return value, nil
+}
+
+func (s *coberturaState) validate() error {
+	if !s.rootSeen {
 		return errors.New("Cobertura report is missing a coverage root")
 	}
-	if classes == 0 || lines == 0 {
+	if s.classes == 0 || s.lines == 0 {
 		return errors.New("Cobertura report contains no class/line coverage records")
 	}
 	return nil

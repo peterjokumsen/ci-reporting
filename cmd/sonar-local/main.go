@@ -121,47 +121,9 @@ func writeAndPrintResult(root, resultPath string, result sonarlocal.Result, stdo
 		fmt.Fprintf(stderr, "sonar-local: write result stdout: %v\n", err)
 		return sonarlocal.ExitUnavailable
 	}
-	absolute := resultPath
-	if !filepath.IsAbs(absolute) {
-		absolute = filepath.Join(root, resultPath)
-	}
-	if err := writeAtomic(absolute, data); err != nil {
+	if err := sonarlocal.WriteRepositoryFileAtomic(root, resultPath, data, 0o644); err != nil {
 		fmt.Fprintf(stderr, "sonar-local: write result file: %v\n", err)
 		return sonarlocal.ExitUnavailable
 	}
 	return result.ExitCode
-}
-
-func writeAtomic(path string, data []byte) error {
-	directory := filepath.Dir(path)
-	if err := os.MkdirAll(directory, 0o755); err != nil {
-		return err
-	}
-	file, err := os.CreateTemp(directory, ".sonar-local-result-*")
-	if err != nil {
-		return err
-	}
-	tempPath := file.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tempPath)
-		}
-	}()
-	if _, err := file.Write(data); err != nil {
-		_ = file.Close()
-		return err
-	}
-	if err := file.Chmod(0o644); err != nil {
-		_ = file.Close()
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tempPath, path); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
 }

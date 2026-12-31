@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -158,11 +157,14 @@ func LoadConfigAt(repoRoot, configPath string) (Config, error) {
 	if err := validateRelativePath("config path", configPath); err != nil {
 		return Config{}, err
 	}
-	configData, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(configPath)))
+	if err := validateSafeRepositoryPath("config path", configPath); err != nil {
+		return Config{}, err
+	}
+	configData, err := ReadRepositoryFile(root, configPath)
 	if err != nil {
 		return Config{}, fmt.Errorf("read %s: %w", configPath, err)
 	}
-	propertiesData, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(ProjectPropertiesPath)))
+	propertiesData, err := ReadRepositoryFile(root, ProjectPropertiesPath)
 	if err != nil {
 		return Config{}, fmt.Errorf("read %s: %w", ProjectPropertiesPath, err)
 	}
@@ -183,7 +185,7 @@ func ParseConfig(configData []byte, properties map[string]string) (Config, error
 		return Config{}, fmt.Errorf("parse %s: %w", DefaultConfigPath, err)
 	}
 	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
+	if decoder.Decode(&extra) != io.EOF {
 		return Config{}, fmt.Errorf("parse %s: unexpected trailing content", DefaultConfigPath)
 	}
 	coverage := CoverageConfig{Commands: make([]CoverageCommand, 0, len(document.Coverage.Commands))}
@@ -326,57 +328,101 @@ func validateCoverageConfig(coverage CoverageConfig) error {
 	reportPaths := map[string]bool{}
 	for index, command := range coverage.Commands {
 		prefix := fmt.Sprintf("coverage.commands[%d]", index)
-		if !commandIDPattern.MatchString(command.ID) {
-			return fmt.Errorf("%s.id %q is invalid", prefix, command.ID)
-		}
-		if ids[command.ID] {
-			return fmt.Errorf("%s.id %q is duplicated", prefix, command.ID)
-		}
-		ids[command.ID] = true
-		if len(command.Argv) == 0 || len(command.Argv) > 64 {
-			return fmt.Errorf("%s.argv must contain 1-64 arguments", prefix)
-		}
-		for argIndex, arg := range command.Argv {
-			if arg == "" || len(arg) > 4096 || strings.ContainsAny(arg, "\x00\r\n") {
-				return fmt.Errorf("%s.argv[%d] is empty or contains unsafe characters", prefix, argIndex)
-			}
-		}
-		if err := validateRelativePath(prefix+".workingDirectory", command.WorkingDirectory); err != nil {
+		if err := validateCoverageCommand(command, prefix, ids, reportPaths); err != nil {
 			return err
-		}
-		if err := validateSafeRepositoryPath(prefix+".workingDirectory", command.WorkingDirectory); err != nil {
-			return err
-		}
-		if len(command.Reports) == 0 || len(command.Reports) > 32 {
-			return fmt.Errorf("%s.reports must declare 1-32 reports", prefix)
-		}
-		for reportIndex, report := range command.Reports {
-			reportPrefix := fmt.Sprintf("%s.reports[%d]", prefix, reportIndex)
-			if err := validateRelativePath(reportPrefix+".path", report.Path); err != nil {
-				return err
-			}
-			if err := validateSafeRepositoryPath(reportPrefix+".path", report.Path); err != nil {
-				return err
-			}
-			if reportPaths[report.Path] {
-				return fmt.Errorf("%s.path %q is declared more than once", reportPrefix, report.Path)
-			}
-			reportPaths[report.Path] = true
-			if err := ValidateCoverageLanguageFormat(report.Language, report.Format); err != nil {
-				return fmt.Errorf("%s: %w", reportPrefix, err)
-			}
 		}
 	}
 	return nil
 }
 
+func validateCoverageCommand(command CoverageCommand, prefix string, ids, reportPaths map[string]bool) error {
+	if !commandIDPattern.MatchString(command.ID) {
+		return fmt.Errorf("%s.id %q is invalid", prefix, command.ID)
+	}
+	if ids[command.ID] {
+		return fmt.Errorf("%s.id %q is duplicated", prefix, command.ID)
+	}
+	ids[command.ID] = true
+	if err := validateCoverageArgv(prefix, command.Argv); err != nil {
+		return err
+	}
+	if err := validateRelativePath(prefix+".workingDirectory", command.WorkingDirectory); err != nil {
+		return err
+	}
+	if err := validateSafeRepositoryPath(prefix+".workingDirectory", command.WorkingDirectory); err != nil {
+		return err
+	}
+	return validateCoverageReports(prefix, command.Reports, reportPaths)
+}
+
+func validateCoverageArgv(prefix string, argv []string) error {
+	if len(argv) == 0 || len(argv) > 64 {
+		return fmt.Errorf("%s.argv must contain 1-64 arguments", prefix)
+	}
+	for argIndex, arg := range argv {
+		if arg == "" || len(arg) > 4096 || strings.ContainsAny(arg, "\x00\r\n") {
+			return fmt.Errorf("%s.argv[%d] is empty or contains unsafe characters", prefix, argIndex)
+		}
+	}
+	return nil
+}
+
+func validateCoverageReports(prefix string, reports []CoverageReportSpec, reportPaths map[string]bool) error {
+	if len(reports) == 0 || len(reports) > 32 {
+		return fmt.Errorf("%s.reports must declare 1-32 reports", prefix)
+	}
+	for reportIndex, report := range reports {
+		reportPrefix := fmt.Sprintf("%s.reports[%d]", prefix, reportIndex)
+		if err := validateCoverageReportSpec(reportPrefix, report, reportPaths); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateCoverageReportSpec(reportPrefix string, report CoverageReportSpec, reportPaths map[string]bool) error {
+	if err := validateRelativePath(reportPrefix+".path", report.Path); err != nil {
+		return err
+	}
+	if err := validateSafeRepositoryPath(reportPrefix+".path", report.Path); err != nil {
+		return err
+	}
+	if reportPaths[report.Path] {
+		return fmt.Errorf("%s.path %q is declared more than once", reportPrefix, report.Path)
+	}
+	reportPaths[report.Path] = true
+	if err := ValidateCoverageLanguageFormat(report.Language, report.Format); err != nil {
+		return fmt.Errorf("%s: %w", reportPrefix, err)
+	}
+	return nil
+}
+
+var coverageReportProperties = []string{
+	"sonar.go.coverage.reportPaths",
+	"sonar.javascript.lcov.reportPaths",
+	"sonar.python.coverage.reportPaths",
+}
+
 func validateCoveragePropertyScope(config Config) error {
+	configured, err := configuredCoveragePaths(config)
+	if err != nil {
+		return err
+	}
+	for _, property := range coverageReportProperties {
+		if err := validateCoverageProperty(config, property, configured[property]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func configuredCoveragePaths(config Config) (map[string]map[string]bool, error) {
 	configured := map[string]map[string]bool{}
 	for _, command := range config.Coverage.Commands {
 		for _, report := range command.Reports {
 			property, ok := coveragePropertyForFormat(report.Format)
 			if !ok {
-				return fmt.Errorf("coverage format %q has no supported Sonar report property", report.Format)
+				return nil, fmt.Errorf("coverage format %q has no supported Sonar report property", report.Format)
 			}
 			if configured[property] == nil {
 				configured[property] = map[string]bool{}
@@ -384,36 +430,32 @@ func validateCoveragePropertyScope(config Config) error {
 			configured[property][report.Path] = true
 		}
 	}
-	allProperties := []string{
-		"sonar.go.coverage.reportPaths",
-		"sonar.javascript.lcov.reportPaths",
-		"sonar.python.coverage.reportPaths",
+	return configured, nil
+}
+
+func validateCoverageProperty(config Config, property string, expected map[string]bool) error {
+	raw, present := config.Properties[property]
+	if !present {
+		if len(expected) > 0 {
+			return fmt.Errorf("scope mismatch: %s is required to match declared coverage reports", property)
+		}
+		return nil
 	}
-	for _, property := range allProperties {
-		raw, present := config.Properties[property]
-		if !present {
-			if len(configured[property]) > 0 {
-				return fmt.Errorf("scope mismatch: %s is required to match declared coverage reports", property)
-			}
-			continue
+	declared, err := parsePropertyPathList(property, raw)
+	if err != nil {
+		return err
+	}
+	if len(expected) == 0 {
+		return fmt.Errorf("scope mismatch: %s declares paths not present in %s", property, DefaultConfigPath)
+	}
+	for path := range declared {
+		if !expected[path] {
+			return fmt.Errorf("scope mismatch: %s includes %q which is not declared in %s", property, path, DefaultConfigPath)
 		}
-		declared, err := parsePropertyPathList(property, raw)
-		if err != nil {
-			return err
-		}
-		expected := configured[property]
-		if len(expected) == 0 {
-			return fmt.Errorf("scope mismatch: %s declares paths not present in %s", property, DefaultConfigPath)
-		}
-		for path := range declared {
-			if !expected[path] {
-				return fmt.Errorf("scope mismatch: %s includes %q which is not declared in %s", property, path, DefaultConfigPath)
-			}
-		}
-		for path := range expected {
-			if !declared[path] {
-				return fmt.Errorf("scope mismatch: declared coverage report %q is missing from %s", path, property)
-			}
+	}
+	for path := range expected {
+		if !declared[path] {
+			return fmt.Errorf("scope mismatch: declared coverage report %q is missing from %s", path, property)
 		}
 	}
 	return nil
@@ -476,9 +518,10 @@ func validateLocalConfig(local LocalConfig) error {
 }
 
 func validateSafeRepositoryPath(name, value string) error {
-	lower := strings.ToLower(value)
-	if lower == ".git" || strings.HasPrefix(lower, ".git/") {
-		return fmt.Errorf("%s must not target .git", name)
+	for _, segment := range strings.Split(strings.ToLower(filepath.ToSlash(value)), "/") {
+		if segment == ".git" {
+			return fmt.Errorf("%s must not target .git", name)
+		}
 	}
 	return nil
 }
@@ -487,7 +530,7 @@ func validateRelativePath(name, value string) error {
 	if value == "" {
 		return fmt.Errorf("%s is required", name)
 	}
-	if filepath.IsAbs(value) || strings.HasPrefix(value, "/") || strings.Contains(value, "\\") {
+	if filepath.IsAbs(value) || strings.HasPrefix(value, "/") || strings.Contains(value, "\\") || strings.ContainsRune(value, '\x00') {
 		return fmt.Errorf("%s must be a repository-relative forward-slash path", name)
 	}
 	cleaned := filepath.ToSlash(filepath.Clean(filepath.FromSlash(value)))
