@@ -33,7 +33,12 @@ func (s *integrationServer) CheckOrganization(ctx context.Context, organization 
 
 func (s *integrationServer) CheckProject(ctx context.Context, organization, projectKey string) (sonarlocal.ProjectCapability, error) {
 	s.record("project")
-	return sonarlocal.ProjectCapability{Key: s.projectKey, Organization: s.org, Qualifier: "TRK"}, nil
+	return sonarlocal.ProjectCapability{Key: s.projectKey, Organization: s.org, Qualifier: "TRK", Visibility: sonarlocal.VisibilityPublic}, nil
+}
+
+func (s *integrationServer) CheckAnalysisMode(ctx context.Context, organization, projectKey string) (sonarlocal.AnalysisModeEvidence, error) {
+	s.record("analysis-mode")
+	return sonarlocal.AnalysisModeEvidence{Mode: sonarlocal.AnalysisModeCI, SettingPresent: true}, nil
 }
 
 func (s *integrationServer) ListBranches(ctx context.Context, organization, projectKey string) ([]sonarlocal.BranchSummary, error) {
