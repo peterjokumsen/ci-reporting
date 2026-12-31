@@ -331,8 +331,12 @@ jobs:
             echo "Failed to read REST release metadata for ${CI_REPORT_VERSION}." >&2
             exit 1
           fi
-          if ! verify_release_metadata "$CI_REPORT_VERSION" "$release_metadata" "$release_tag_commit"; then
-            echo "Release ${CI_REPORT_VERSION} is missing, draft, prerelease-mismatched or not bound to commit ${release_tag_commit} with exactly four immutable assets." >&2
+          if ! release_asset_contract="$(resolve_release_asset_contract "$release_repo" "$release_tag_commit")"; then
+            echo "Release ${CI_REPORT_VERSION} asset contract could not be resolved from source commit ${release_tag_commit}." >&2
+            exit 1
+          fi
+          if ! verify_release_metadata "$CI_REPORT_VERSION" "$release_metadata" "$release_tag_commit" "$release_asset_contract"; then
+            echo "Release ${CI_REPORT_VERSION} is missing, draft, prerelease-mismatched or not bound to commit ${release_tag_commit} with its exact immutable release asset set." >&2
             exit 1
           fi
           cli_dir="dist/ci-report/cli"

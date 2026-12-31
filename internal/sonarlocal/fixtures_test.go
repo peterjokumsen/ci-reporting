@@ -171,3 +171,116 @@ esac
 		})
 	}
 }
+
+func TestFixtureRepositorySubmitWithGeneralizedCoverageAndFakeSonarServer(t *testing.T) {
+	files := map[string]string{
+		DefaultConfigPath:     fixtureConfig(`{"id":"python","argv":["./scripts/cov.sh"],"workingDirectory":".","reports":[{"path":"coverage/coverage.xml","format":"cobertura","language":"python"}]}`),
+		ProjectPropertiesPath: "sonar.projectKey=external_python\nsonar.organization=example\nsonar.python.coverage.reportPaths=coverage/coverage.xml\n",
+		"app.py":              "answer = 42\n",
+		"scripts/cov.sh":      "#!/usr/bin/env bash\nset -euo pipefail\nmkdir -p coverage\nprintf '<coverage><packages><package name=\"p\"><classes><class name=\"app\" filename=\"app.py\"><lines><line number=\"1\" hits=\"1\"/></lines></class></classes></package></packages></coverage>\\n' > coverage/coverage.xml\n",
+	}
+	repo, sha := createFixtureRepository(t, files)
+	config, err := LoadConfig(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := "local-" + sha[:12] + "-3132333435363738"
+	makeRunner := func(issues []RawIssue) Runner {
+		server := &fakeServer{
+			org:      OrganizationCapability{Subscription: PlanPaid},
+			project:  ProjectCapability{Key: config.ProjectKey, Organization: config.Organization, Qualifier: "TRK", Visibility: VisibilityPublic},
+			branches: []BranchSummary{{Name: "main", IsMain: true}},
+			analyses: [][]AnalysisSummary{{{Key: "analysis-1", Revision: sha}}},
+			gate:     Gate{RawStatus: "OK"},
+			issues:   issues,
+		}
+		tools := &fakeTools{}
+		scanner := &fakeScanner{outcome: ScanOutcome{Metadata: ScannerMetadata{
+			ProjectKey:   config.ProjectKey,
+			ServerURL:    "https://sonarcloud.io",
+			DashboardURL: "https://sonarcloud.io/dashboard?id=" + config.ProjectKey + "&branch=" + target,
+			CETaskID:     "AYFIXTURE",
+		}}}
+		return Runner{
+			Git:      CommandGitInspector{},
+			Coverage: CommandCoveragePreparer{},
+			Tools:    tools,
+			Scanner:  scanner,
+			Server:   server,
+			Locker:   FileTargetLock{},
+			Snapshot: GitWorktreeSnapshotter{},
+			Now:      func() time.Time { return time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC) },
+			Sleep:    func(context.Context, time.Duration) error { return nil },
+		}
+	}
+	request := Request{
+		RepoRoot:     repo,
+		Config:       config,
+		Submit:       true,
+		Target:       target,
+		Token:        "developer-token",
+		PollInterval: time.Nanosecond,
+	}
+	result := makeRunner(nil).Run(context.Background(), request)
+	if result.Status != StatusPassed || result.ExitCode != ExitSuccess {
+		t.Fatalf("fixture submit failed: %+v", result)
+	}
+	if result.Capability.Plan != PlanPaid || result.Capability.ProjectVisibility != VisibilityPublic ||
+		result.Capability.AnalysisMode != AnalysisModeCI || result.Capability.BranchAnalysis != BranchEligible {
+		t.Fatalf("fixture capability = %+v", result.Capability)
+	}
+	if result.Task == nil || result.Task.Revision != sha || result.Task.AnalysisID != "analysis-1" {
+		t.Fatalf("fixture task evidence = %+v", result.Task)
+	}
+	if err := result.Validate(); err != nil {
+		t.Fatalf("fixture result invalid: %v", err)
+	}
+	if status := runGitCommand(t, repo, "status", "--porcelain=v1", "--untracked-files=all"); status != "" {
+		t.Fatalf("fixture submit left dirty tree: %s", status)
+	}
+	finding := RawIssue{
+		Key: "issue-1", Rule: "python:S1481", Type: "CODE_SMELL", Severity: "MINOR",
+		Component: config.ProjectKey + ":app.py", Project: config.ProjectKey, Line: 1, Message: "Unused variable.",
+	}
+	findingsResult := makeRunner([]RawIssue{finding}).Run(context.Background(), request)
+	if findingsResult.Status != StatusFindings || findingsResult.ExitCode != ExitFindings || findingsResult.FindingsTotal != 1 {
+		t.Fatalf("fixture findings result = %+v", findingsResult)
+	}
+	if err := findingsResult.Validate(); err != nil {
+		t.Fatalf("fixture findings result invalid: %v", err)
+	}
+}
+
+func TestSingleCommandCanDeclareMultipleCoverageReports(t *testing.T) {
+	repo := t.TempDir()
+	writeExecutable(t, filepath.Join(repo, "scripts", "coverage.sh"), `#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p coverage
+printf 'mode: atomic\nexample.com/pkg/file.go:1.1,2.2 1 1\n' > coverage/go.out
+printf '<coverage><packages><package name="p"><classes><class name="A" filename="pkg/a.py"><lines><line number="1" hits="1"/></lines></class></classes></package></packages></coverage>\n' > coverage/coverage.xml
+`)
+	configJSON := fixtureConfig(`{"id":"all","argv":["./scripts/coverage.sh"],"workingDirectory":".","reports":[
+    {"path":"coverage/go.out","format":"go-coverprofile","language":"go"},
+    {"path":"coverage/coverage.xml","format":"cobertura","language":"python"}]}`)
+	properties := "sonar.projectKey=multi\nsonar.organization=example\nsonar.go.coverage.reportPaths=coverage/go.out\nsonar.python.coverage.reportPaths=coverage/coverage.xml\n"
+	if err := os.WriteFile(filepath.Join(repo, DefaultConfigPath), []byte(configJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ProjectPropertiesPath), []byte(properties), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	config, err := LoadConfig(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence, err := (CommandCoveragePreparer{}).Prepare(context.Background(), repo, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(evidence.Reports) != 2 || ComputeCoverageStatus(evidence.Reports) != CoverageFull {
+		t.Fatalf("multi-report command evidence = %+v", evidence.Reports)
+	}
+	if err := ValidateCoverageEvidenceConfig(config, evidence.Reports); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -80,33 +80,35 @@ type mockFault struct {
 }
 
 type mockGitHub struct {
-	t        *testing.T
-	mu       sync.Mutex
-	server   *httptest.Server
-	releases map[int64]*mockRelease
-	tags     map[string]mockTag
-	tagObjs  map[string]mockTagObject
-	compares map[string]string
-	checks   map[string][]mockCheckRun
-	nextRel  int64
-	nextAsst int64
-	requests []mockRequest
-	faults   map[string][]mockFault
-	after    func(method, path string)
+	t            *testing.T
+	mu           sync.Mutex
+	server       *httptest.Server
+	releases     map[int64]*mockRelease
+	tags         map[string]mockTag
+	tagObjs      map[string]mockTagObject
+	compares     map[string]string
+	checks       map[string][]mockCheckRun
+	legacySource map[string]bool
+	nextRel      int64
+	nextAsst     int64
+	requests     []mockRequest
+	faults       map[string][]mockFault
+	after        func(method, path string)
 }
 
 func newMockGitHub(t *testing.T) *mockGitHub {
 	t.Helper()
 	m := &mockGitHub{
-		t:        t,
-		releases: map[int64]*mockRelease{},
-		tags:     map[string]mockTag{},
-		tagObjs:  map[string]mockTagObject{},
-		compares: map[string]string{},
-		checks:   map[string][]mockCheckRun{},
-		nextRel:  1000,
-		nextAsst: 5000,
-		faults:   map[string][]mockFault{},
+		t:            t,
+		releases:     map[int64]*mockRelease{},
+		tags:         map[string]mockTag{},
+		tagObjs:      map[string]mockTagObject{},
+		compares:     map[string]string{},
+		checks:       map[string][]mockCheckRun{},
+		legacySource: map[string]bool{},
+		nextRel:      1000,
+		nextAsst:     5000,
+		faults:       map[string][]mockFault{},
 	}
 	m.server = httptest.NewServer(m)
 	t.Cleanup(m.server.Close)
@@ -465,6 +467,17 @@ func (m *mockGitHub) handleLocked(r *http.Request, body []byte) (int, any, []byt
 			return http.StatusCreated, map[string]any{"id": asset.ID, "name": asset.Name, "size": size, "state": asset.State}, nil, nil
 		}
 	}
+	if strings.HasPrefix(path, prefix+"/contents/") && r.Method == http.MethodGet {
+		relative := strings.TrimPrefix(path, prefix+"/contents/")
+		ref := r.URL.Query().Get("ref")
+		if !isValidSHA(ref) {
+			return http.StatusUnprocessableEntity, map[string]any{"message": "invalid ref"}, nil, nil
+		}
+		if relative != standaloneSourceMarkerPath || m.legacySource[ref] {
+			return http.StatusNotFound, map[string]any{"message": "Not Found"}, nil, nil
+		}
+		return http.StatusOK, map[string]any{"type": "file", "path": relative, "sha": strings.Repeat("b", 40)}, nil, nil
+	}
 	if strings.HasPrefix(path, prefix+"/git/ref/tags/") {
 		tag := strings.TrimPrefix(path, prefix+"/git/ref/tags/")
 		found, ok := m.tags[tag]
@@ -624,12 +637,39 @@ func validReleaseAssets(t *testing.T, tag string) map[string][]byte {
 		sum := sha256.Sum256(data)
 		return hex.EncodeToString(sum[:])
 	}
-	return map[string][]byte{
+	assets := map[string][]byte{
 		viewerAsset:             viewer,
 		viewerAsset + ".sha256": []byte(digest(viewer) + "  " + viewerAsset + "\n"),
 		cliAsset:                cli,
 		cliAsset + ".sha256":    []byte(digest(cli) + "  " + cliAsset + "\n"),
 	}
+	for _, platform := range sonarLocalPlatforms {
+		binary := "sonar-local"
+		if strings.HasPrefix(platform, "windows-") {
+			binary = "sonar-local.exe"
+		}
+		script := fmt.Sprintf("#!/bin/sh\nif [ \"${1:-}\" = \"--version\" ]; then echo 'sonar-local %s'; else echo 'Usage: sonar-local [options]' >&2; exit 0; fi\n", tag)
+		archive := makeTarGz(t, map[string]struct {
+			Data string
+			Mode int64
+		}{
+			binary: {Data: script, Mode: 0o755},
+		})
+		name := sonarLocalArchiveName(tag, platform)
+		assets[name] = archive
+		assets[name+".sha256"] = []byte(digest(archive) + "  " + name + "\n")
+	}
+	return assets
+}
+
+func legacyReleaseAssets(t *testing.T, tag string) map[string][]byte {
+	t.Helper()
+	full := validReleaseAssets(t, tag)
+	legacy := make(map[string][]byte, len(legacyAssetNames(tag)))
+	for _, name := range legacyAssetNames(tag) {
+		legacy[name] = full[name]
+	}
+	return legacy
 }
 
 func writeAssetsDir(t *testing.T, assets map[string][]byte) string {

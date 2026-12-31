@@ -420,6 +420,14 @@ if [[ "$1" == "api" ]]; then
     base64 -w0 "$FIXTURE_DIR/archive-verification.sh" | { if [[ -n "$jq_expr" ]]; then cat; else printf '{"content":"%s"}' "$(cat)"; fi; }
     exit 0
   fi
+  if [[ "$url" =~ /contents/scripts/package-sonar-local\.sh\?ref=([0-9a-f]{40})$ ]]; then
+    if [[ -f "$FIXTURE_DIR/source-contract" && "$(cat "$FIXTURE_DIR/source-contract")" == "standalone" ]]; then
+      printf '{"type":"file","path":"scripts/package-sonar-local.sh"}\n'
+      exit 0
+    fi
+    echo 'gh: Not Found (HTTP 404)' >&2
+    exit 1
+  fi
   if [[ "$url" =~ /git/ref/tags/(v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
     tag_sha="$(printf 'a%.0s' {1..40})"
     if [[ -f "$FIXTURE_DIR/tag-ref-sha" ]]; then tag_sha="$(cat "$FIXTURE_DIR/tag-ref-sha")"; fi

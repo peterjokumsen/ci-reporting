@@ -168,6 +168,7 @@ func TestCheckReleaseAvailabilityCases(t *testing.T) {
 			writeExecutable(t, filepath.Join(dir, "gh"), `#!/usr/bin/env bash
 set -euo pipefail
 if [[ "$1" == "api" ]]; then
+  if [[ "$2" == */contents/scripts/package-sonar-local.sh* ]]; then echo 'gh: Not Found (HTTP 404)' >&2; exit 1; fi
   if [[ "$2" == */git/ref/tags/* ]]; then cat "$MOCK_DIR/tag-ref.json"; else cat "$MOCK_DIR/releases.json"; fi
   exit 0
 fi

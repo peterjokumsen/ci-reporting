@@ -112,6 +112,7 @@ func TestPublishingWorkflowContracts(t *testing.T) {
 	)
 	requireText(t, "publish-release.yml", release,
 		"scripts/package-viewer.sh",
+		"scripts/package-sonar-local.sh",
 		"scripts/verify-release-assets.sh",
 		"cmd/ci-release verify",
 		"mismatches stable tag",

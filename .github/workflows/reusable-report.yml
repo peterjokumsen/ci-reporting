@@ -683,8 +683,12 @@ jobs:
               echo "Failed to read REST release metadata for ${VERSION}." >&2
               exit 1
             fi
-            if ! verify_release_metadata "$VERSION" "$release_metadata" "$release_tag_commit"; then
-              echo "Release ${VERSION} is not a published consumable release tied to immutable commit ${release_tag_commit} with exactly four immutable assets." >&2
+            if ! release_asset_contract="$(resolve_release_asset_contract "$release_repo" "$release_tag_commit")"; then
+              echo "Release ${VERSION} asset contract could not be resolved from source commit ${release_tag_commit}." >&2
+              exit 1
+            fi
+            if ! verify_release_metadata "$VERSION" "$release_metadata" "$release_tag_commit" "$release_asset_contract"; then
+              echo "Release ${VERSION} is not a published consumable release tied to immutable commit ${release_tag_commit} with its exact immutable release asset set." >&2
               exit 1
             fi
             while IFS= read -r asset_name; do
@@ -694,7 +698,7 @@ jobs:
                 exit 1
               fi
             done < <(jq -r '.assets[].name' <<<"$release_metadata")
-            verify_release_directory "$VERSION" "$release_dir"
+            verify_release_directory "$VERSION" "$release_dir" "$release_asset_contract"
             extract_viewer_archive "$VERSION" "$release_dir" dist/tooling/viewer
             extract_cli_archive "$VERSION" "$release_dir" dist/tooling/cli
             released_version="$(env -i PATH=/usr/bin:/bin HOME="$release_dir" dist/tooling/cli/ci-report version)"

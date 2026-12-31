@@ -601,6 +601,36 @@ func (c *Client) GetTagRef(ctx context.Context, tag string) (*gitRef, error) {
 	return &ref, nil
 }
 
+// FileExistsAtCommit reports whether path exists as a file in the repository
+// tree at the exact commit SHA. Missing paths return (false, nil); all other
+// API failures fail closed.
+func (c *Client) FileExistsAtCommit(ctx context.Context, commitSHA, filePath string) (bool, error) {
+	if !isValidSHA(commitSHA) {
+		return false, fmt.Errorf("invalid commit SHA %q", commitSHA)
+	}
+	if strings.TrimSpace(filePath) == "" || strings.HasPrefix(filePath, "/") || strings.Contains(filePath, "\\") {
+		return false, fmt.Errorf("invalid repository path %q", filePath)
+	}
+	segments := strings.Split(filePath, "/")
+	for index, segment := range segments {
+		if segment == "" || segment == "." || segment == ".." {
+			return false, fmt.Errorf("invalid repository path %q", filePath)
+		}
+		segments[index] = url.PathEscape(segment)
+	}
+	encodedPath := strings.Join(segments, "/")
+	query := url.Values{"ref": {commitSHA}}.Encode()
+	var document map[string]any
+	path := fmt.Sprintf("/repos/%s/contents/%s?%s", c.Repo, encodedPath, query)
+	if err := c.getJSON(ctx, path, &document); err != nil {
+		if isKind(err, KindNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
 func (c *Client) GetTagObject(ctx context.Context, sha string) (*gitTag, error) {
 	var tag gitTag
 	path := fmt.Sprintf("/repos/%s/git/tags/%s", c.Repo, url.PathEscape(sha))

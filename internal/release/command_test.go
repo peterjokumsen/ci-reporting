@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -110,7 +111,7 @@ func TestCLIVerifyRunsOfflineWithoutCredentials(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("verify code=%d stderr=%s", code, stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "Verified staged release assets for v1.2.3 (4 files, isolated CLI execution); no remote mutation performed") {
+	if !strings.Contains(stdout.String(), "Verified staged release assets for v1.2.3 ("+strconv.Itoa(len(assetNames(tag)))+" files, isolated CLI execution); no remote mutation performed") {
 		t.Fatalf("unexpected verify stdout: %q", stdout.String())
 	}
 	if strings.Contains(stdout.String()+stderr.String(), "token") {

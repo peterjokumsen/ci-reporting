@@ -28,10 +28,10 @@ responsive galleries; `v0.3.0` predates them). Consumers own CI/deployment; see
 ## Installation
 
 Reusable workflow callers install nothing: pin an exact release tag and matching
-CLI/viewer assets are verified automatically. Standalone installs use the
-release assets or `go install github.com/peterjokumsen/ci-reporting/cmd/ci-report@<exact-tag>`.
-Local development requires Go 1.27+, Node 22+, pnpm 10 and Playwright Chromium.
-See [docs/release.md](docs/release.md).
+CLI/viewer assets are verified automatically. Standalone installs use release assets or
+`go install github.com/peterjokumsen/ci-reporting/cmd/ci-report@<exact-tag>`. Standalone
+`sonar-local-<tag>-<platform>.tar.gz` assets run in consumer checkouts with only
+`sonar-local.json` and `sonar-project.properties` (see [docs/sonar-local.md](docs/sonar-local.md)); local development requires Go 1.27+, Node 22+, pnpm 10 and Playwright Chromium. See [docs/release.md](docs/release.md).
 
 ## Quick start
 

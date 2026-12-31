@@ -42,12 +42,13 @@ type ResolveRequest struct {
 
 // Plan is the validated release target produced by Resolve.
 type Plan struct {
-	Mode       string
-	ReleaseID  int64
-	Tag        string
-	SHA        string
-	Prerelease bool
-	Draft      bool
+	Mode          string
+	ReleaseID     int64
+	Tag           string
+	SHA           string
+	Prerelease    bool
+	Draft         bool
+	AssetContract AssetContract
 }
 
 func validateTag(tag string) error {
@@ -176,12 +177,17 @@ func resolveWorkflowDispatch(ctx context.Context, client *Client, req ResolveReq
 	if err := validateCommit(ctx, client, dispatchSHA, mainBranch); err != nil {
 		return Plan{}, err
 	}
+	contract, err := selectAssetContract(ctx, client, dispatchSHA)
+	if err != nil {
+		return Plan{}, err
+	}
 	return Plan{
-		Mode:       ModeCreatePrerelease,
-		Tag:        tag,
-		SHA:        dispatchSHA,
-		Prerelease: true,
-		Draft:      true,
+		Mode:          ModeCreatePrerelease,
+		Tag:           tag,
+		SHA:           dispatchSHA,
+		Prerelease:    true,
+		Draft:         true,
+		AssetContract: contract,
 	}, nil
 }
 
@@ -256,17 +262,22 @@ func validateExistingRelease(ctx context.Context, client *Client, release *Relea
 	if err := validateCommit(ctx, client, sha, mainBranch); err != nil {
 		return Plan{}, err
 	}
+	contract, err := selectAssetContract(ctx, client, sha)
+	if err != nil {
+		return Plan{}, err
+	}
 	mode := ModePublishExisting
 	if !release.Draft {
 		mode = ModeVerifyPublished
 	}
 	return Plan{
-		Mode:       mode,
-		ReleaseID:  release.ID,
-		Tag:        expectedTag,
-		SHA:        sha,
-		Prerelease: expectedPrerelease,
-		Draft:      release.Draft,
+		Mode:          mode,
+		ReleaseID:     release.ID,
+		Tag:           expectedTag,
+		SHA:           sha,
+		Prerelease:    expectedPrerelease,
+		Draft:         release.Draft,
+		AssetContract: contract,
 	}, nil
 }
 

@@ -731,7 +731,11 @@ jobs:
             echo "Failed to read REST release metadata for ${tag}." >&2
             exit 1
           fi
-          if ! verify_release_metadata "$tag" "$release_metadata" "$release_tag_commit"; then
+          if ! release_asset_contract="$(resolve_release_asset_contract "$release_repo" "$release_tag_commit")"; then
+            echo "Pinned release ${tag} asset contract could not be resolved from source commit ${release_tag_commit}." >&2
+            exit 1
+          fi
+          if ! verify_release_metadata "$tag" "$release_metadata" "$release_tag_commit" "$release_asset_contract"; then
             echo "Pinned release ${tag} failed immutable metadata verification for commit ${release_tag_commit}." >&2
             exit 1
           fi
@@ -739,7 +743,7 @@ jobs:
             [[ -n "$asset_name" ]] || continue
             download_release_asset_by_name "$release_repo" "$release_metadata" "$asset_name" "dist/release/$asset_name"
           done < <(jq -r '.assets[].name' <<<"$release_metadata")
-          verify_release_directory "$tag" dist/release
+          verify_release_directory "$tag" dist/release "$release_asset_contract"
           mkdir -p dist/release/viewer dist/release/cli
           extract_viewer_archive "$tag" dist/release dist/release/viewer
           extract_cli_archive "$tag" dist/release dist/release/cli

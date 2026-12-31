@@ -165,8 +165,8 @@ func runPlan(ctx context.Context, args []string, stdout, stderr io.Writer, geten
 	if err := WriteGitHubOutputs(config.outputsFile, plan); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "Resolved release plan: mode=%s release_id=%d tag=%s sha=%s prerelease=%t draft=%t\n",
-		plan.Mode, plan.ReleaseID, plan.Tag, plan.SHA, plan.Prerelease, plan.Draft)
+	fmt.Fprintf(stdout, "Resolved release plan: mode=%s release_id=%d tag=%s sha=%s prerelease=%t draft=%t asset_contract=%s\n",
+		plan.Mode, plan.ReleaseID, plan.Tag, plan.SHA, plan.Prerelease, plan.Draft, plan.AssetContract)
 	return nil
 }
 
@@ -187,7 +187,7 @@ func runPublish(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	fs.StringVar(&config.tag, "tag", config.tag, "Exact release tag")
 	fs.StringVar(&config.sha, "sha", config.sha, "Resolved release commit SHA")
 	fs.BoolVar(&config.prerelease, "prerelease", strings.EqualFold(envDefault(getenv, "RELEASE_PRERELEASE"), "true"), "Whether the release is a prerelease")
-	fs.StringVar(&config.assetsDir, "assets-dir", config.assetsDir, "Directory containing the four verified release assets")
+	fs.StringVar(&config.assetsDir, "assets-dir", config.assetsDir, "Directory containing all verified release assets")
 	fs.StringVar(&config.mainBranch, "main-branch", DefaultMainBranch, "Protected main branch")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -224,7 +224,7 @@ func runVerify(ctx context.Context, args []string, stdout, stderr io.Writer, get
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&config.tag, "tag", config.tag, "Exact release tag")
-	fs.StringVar(&config.assetsDir, "assets-dir", config.assetsDir, "Directory containing the four staged release assets")
+	fs.StringVar(&config.assetsDir, "assets-dir", config.assetsDir, "Directory containing all staged release assets")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -232,12 +232,17 @@ func runVerify(ctx context.Context, args []string, stdout, stderr io.Writer, get
 		return errors.New("verify requires an assets directory")
 	}
 	tag := strings.TrimSpace(config.tag)
-	files, err := LoadAndVerifyLocalAssets(ctx, tag, config.assetsDir)
+	files, contract, err := loadLocalAssets(ctx, tag, config.assetsDir)
 	if err != nil {
 		return err
 	}
 	if err := VerifyLocalCLIExecution(ctx, tag, config.assetsDir); err != nil {
 		return err
+	}
+	if contract == AssetContractStandalone {
+		if err := VerifyLocalSonarLocalExecution(ctx, tag, config.assetsDir); err != nil {
+			return err
+		}
 	}
 	fmt.Fprintf(stdout, "Verified staged release assets for %s (%d files, isolated CLI execution); no remote mutation performed\n", tag, len(files))
 	return nil
@@ -265,6 +270,7 @@ func WriteGitHubOutputs(path string, plan Plan) error {
 		"sha=" + plan.SHA,
 		"prerelease=" + strconv.FormatBool(plan.Prerelease),
 		"draft=" + strconv.FormatBool(plan.Draft),
+		"asset_contract=" + string(plan.AssetContract),
 	}
 	if _, err := file.WriteString(strings.Join(lines, "\n") + "\n"); err != nil {
 		return fmt.Errorf("writing GitHub output file: %w", err)

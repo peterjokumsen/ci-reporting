@@ -263,7 +263,7 @@ func TestCheckReleaseAvailabilityRejectsAmbiguousReleaseAndAssetSets(t *testing.
 			writeJSONFixture(t, filepath.Join(dir, "tag-ref.json"), map[string]any{
 				"ref": "refs/tags/" + tag, "object": map[string]any{"type": "commit", "sha": strings.Repeat("a", 40)},
 			})
-			writeExecutable(t, filepath.Join(dir, "gh"), "#!/usr/bin/env bash\nset -euo pipefail\nif [[ \"$1\" == \"api\" ]]; then\n  if [[ \"$2\" == */git/ref/tags/* ]]; then cat \"$MOCK_DIR/tag-ref.json\"; else cat \"$MOCK_DIR/releases.json\"; fi\n  exit 0\nfi\nexit 1\n")
+			writeExecutable(t, filepath.Join(dir, "gh"), "#!/usr/bin/env bash\nset -euo pipefail\nif [[ \"$1\" == \"api\" ]]; then\n  if [[ \"$2\" == */contents/scripts/package-sonar-local.sh* ]]; then echo 'gh: Not Found (HTTP 404)' >&2; exit 1; fi\n  if [[ \"$2\" == */git/ref/tags/* ]]; then cat \"$MOCK_DIR/tag-ref.json\"; else cat \"$MOCK_DIR/releases.json\"; fi\n  exit 0\nfi\nexit 1\n")
 			outputFile := filepath.Join(dir, "output.txt")
 			output, err := runScript(t, root, "check-release-availability.sh", []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "MOCK_DIR=" + dir}, "o/r", tag, outputFile)
 			if err != nil {
@@ -288,6 +288,101 @@ func TestCheckReleaseAvailabilityRejectsAmbiguousReleaseAndAssetSets(t *testing.
 				}
 			}
 		})
+	}
+}
+
+func TestCheckReleaseAvailabilityAcceptsCompleteStandaloneAssetSet(t *testing.T) {
+	root := repoRoot(t)
+	tag := "v1.2.3"
+	nextID := 1
+	asset := func(name string) map[string]any {
+		entry := map[string]any{"id": nextID, "name": name, "size": 10, "state": "uploaded"}
+		nextID++
+		return entry
+	}
+	assets := []any{
+		asset("ci-report-viewer-" + tag + ".tar.gz"),
+		asset("ci-report-viewer-" + tag + ".tar.gz.sha256"),
+		asset("ci-report-cli-" + tag + "-linux-amd64.tar.gz"),
+		asset("ci-report-cli-" + tag + "-linux-amd64.tar.gz.sha256"),
+	}
+	for _, platform := range []string{"linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64", "windows-amd64"} {
+		name := "sonar-local-" + tag + "-" + platform + ".tar.gz"
+		assets = append(assets, asset(name), asset(name+".sha256"))
+	}
+	releases := []map[string]any{{
+		"id": 9, "tag_name": tag, "draft": false, "prerelease": false,
+		"html_url":         "https://github.com/o/r/releases/tag/" + tag,
+		"target_commitish": strings.Repeat("a", 40),
+		"assets":           assets,
+	}}
+	dir := t.TempDir()
+	writeJSONFixture(t, filepath.Join(dir, "releases.json"), releases)
+	writeJSONFixture(t, filepath.Join(dir, "tag-ref.json"), map[string]any{
+		"ref": "refs/tags/" + tag, "object": map[string]any{"type": "commit", "sha": strings.Repeat("a", 40)},
+	})
+	writeExecutable(t, filepath.Join(dir, "gh"), "#!/usr/bin/env bash\nset -euo pipefail\nif [[ \"$1\" == \"api\" ]]; then\n  if [[ \"$2\" == */contents/scripts/package-sonar-local.sh* ]]; then echo '{\"type\":\"file\",\"path\":\"scripts/package-sonar-local.sh\"}'; exit 0; fi\n  if [[ \"$2\" == */git/ref/tags/* ]]; then cat \"$MOCK_DIR/tag-ref.json\"; else cat \"$MOCK_DIR/releases.json\"; fi\n  exit 0\nfi\nexit 1\n")
+	outputFile := filepath.Join(dir, "output.txt")
+	output, err := runScript(t, root, "check-release-availability.sh", []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "MOCK_DIR=" + dir}, "o/r", tag, outputFile)
+	if err != nil {
+		t.Fatalf("script failed: %v\n%s", err, output)
+	}
+	data, err := os.ReadFile(outputFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "available=true") || !strings.Contains(string(data), "reason=verified-assets-present") {
+		t.Fatalf("unexpected output: %s", data)
+	}
+	// Partial sonar-local set must fail closed.
+	releases[0]["assets"] = assets[:5]
+	writeJSONFixture(t, filepath.Join(dir, "releases.json"), releases)
+	outputFile = filepath.Join(dir, "partial.txt")
+	output, err = runScript(t, root, "check-release-availability.sh", []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "MOCK_DIR=" + dir}, "o/r", tag, outputFile)
+	if err != nil {
+		t.Fatalf("script failed: %v\n%s", err, output)
+	}
+	data, _ = os.ReadFile(outputFile)
+	if !strings.Contains(string(data), "available=false") || !strings.Contains(string(data), "missing-release-assets:sonar-local-") {
+		t.Fatalf("partial sonar-local assets were not rejected: %s", data)
+	}
+	// Standalone source commit with legacy assets must be blocked as missing.
+	legacyAssets := []any{
+		map[string]any{"id": 31, "name": "ci-report-viewer-" + tag + ".tar.gz", "size": 10, "state": "uploaded"},
+		map[string]any{"id": 32, "name": "ci-report-viewer-" + tag + ".tar.gz.sha256", "size": 10, "state": "uploaded"},
+		map[string]any{"id": 33, "name": "ci-report-cli-" + tag + "-linux-amd64.tar.gz", "size": 10, "state": "uploaded"},
+		map[string]any{"id": 34, "name": "ci-report-cli-" + tag + "-linux-amd64.tar.gz.sha256", "size": 10, "state": "uploaded"},
+	}
+	releases[0]["assets"] = legacyAssets
+	writeJSONFixture(t, filepath.Join(dir, "releases.json"), releases)
+	outputFile = filepath.Join(dir, "standalone-legacy.txt")
+	output, err = runScript(t, root, "check-release-availability.sh", []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "MOCK_DIR=" + dir}, "o/r", tag, outputFile)
+	if err != nil {
+		t.Fatalf("script failed: %v\n%s", err, output)
+	}
+	data, _ = os.ReadFile(outputFile)
+	if !strings.Contains(string(data), "available=false") || !strings.Contains(string(data), "missing-release-assets:sonar-local-") {
+		t.Fatalf("standalone source with legacy assets was not rejected: %s", data)
+	}
+	// Legacy source commit with standalone assets must reject unexpected assets.
+	legacyDir := t.TempDir()
+	writeJSONFixture(t, filepath.Join(legacyDir, "releases.json"), []map[string]any{{
+		"id": 9, "tag_name": tag, "draft": false, "prerelease": false,
+		"html_url":         "https://github.com/o/r/releases/tag/" + tag,
+		"target_commitish": strings.Repeat("a", 40), "assets": assets,
+	}})
+	writeJSONFixture(t, filepath.Join(legacyDir, "tag-ref.json"), map[string]any{
+		"ref": "refs/tags/" + tag, "object": map[string]any{"type": "commit", "sha": strings.Repeat("a", 40)},
+	})
+	writeExecutable(t, filepath.Join(legacyDir, "gh"), "#!/usr/bin/env bash\nset -euo pipefail\nif [[ \"$1\" == \"api\" ]]; then\n  if [[ \"$2\" == */contents/scripts/package-sonar-local.sh* ]]; then echo 'gh: Not Found (HTTP 404)' >&2; exit 1; fi\n  if [[ \"$2\" == */git/ref/tags/* ]]; then cat \"$MOCK_DIR/tag-ref.json\"; else cat \"$MOCK_DIR/releases.json\"; fi\n  exit 0\nfi\nexit 1\n")
+	outputFile = filepath.Join(legacyDir, "output.txt")
+	output, err = runScript(t, root, "check-release-availability.sh", []string{"PATH=" + legacyDir + ":" + os.Getenv("PATH"), "MOCK_DIR=" + legacyDir}, "o/r", tag, outputFile)
+	if err != nil {
+		t.Fatalf("script failed: %v\n%s", err, output)
+	}
+	data, _ = os.ReadFile(outputFile)
+	if !strings.Contains(string(data), "available=false") || !strings.Contains(string(data), "unexpected-release-assets:sonar-local-") {
+		t.Fatalf("legacy source with standalone assets was not rejected: %s", data)
 	}
 }
 
@@ -681,18 +776,66 @@ func TestVerifyReleaseMetadataSupportsRCAndRejectsInconsistentState(t *testing.T
 		}
 		return data
 	}
-	verify := func(tag string, metadata []byte, expectedCommit string) error {
-		cmd := exec.Command("bash", library, "verify-release-metadata", tag, string(metadata), expectedCommit)
+	verify := func(tag string, metadata []byte, expectedCommit, contract string) error {
+		args := []string{library, "verify-release-metadata", tag, string(metadata), expectedCommit}
+		if contract != "" {
+			args = append(args, contract)
+		}
+		cmd := exec.Command("bash", args...)
 		return cmd.Run()
 	}
-	if err := verify("v1.0.0-rc.1", makeMetadata("v1.0.0-rc.1", false, true, commit, nil), commit); err != nil {
+	if err := verify("v1.0.0-rc.1", makeMetadata("v1.0.0-rc.1", false, true, commit, nil), commit, ""); err != nil {
 		t.Fatalf("valid RC metadata rejected: %v", err)
 	}
-	if err := verify("v1.0.0", makeMetadata("v1.0.0", false, false, commit, nil), commit); err != nil {
-		t.Fatalf("valid stable metadata rejected: %v", err)
+	if err := verify("v1.0.0", makeMetadata("v1.0.0", false, false, commit, nil), commit, "legacy"); err != nil {
+		t.Fatalf("valid stable legacy metadata rejected: %v", err)
+	}
+	fullMetadata := func(tag string, dropLast bool) []byte {
+		assets := []any{
+			map[string]any{"id": 1, "name": "ci-report-cli-" + tag + "-linux-amd64.tar.gz", "state": "uploaded", "size": 10},
+			map[string]any{"id": 2, "name": "ci-report-cli-" + tag + "-linux-amd64.tar.gz.sha256", "state": "uploaded", "size": 10},
+			map[string]any{"id": 3, "name": "ci-report-viewer-" + tag + ".tar.gz", "state": "uploaded", "size": 10},
+			map[string]any{"id": 4, "name": "ci-report-viewer-" + tag + ".tar.gz.sha256", "state": "uploaded", "size": 10},
+		}
+		nextID := 5
+		for _, platform := range []string{"linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64", "windows-amd64"} {
+			name := "sonar-local-" + tag + "-" + platform + ".tar.gz"
+			assets = append(assets,
+				map[string]any{"id": nextID, "name": name, "state": "uploaded", "size": 10},
+				map[string]any{"id": nextID + 1, "name": name + ".sha256", "state": "uploaded", "size": 10},
+			)
+			nextID += 2
+		}
+		if dropLast {
+			assets = assets[:len(assets)-1]
+		}
+		data, err := json.Marshal(map[string]any{
+			"id": 42, "html_url": "https://github.com/peterjokumsen/ci-reporting/releases/tag/" + tag,
+			"tag_name": tag, "draft": false, "prerelease": false,
+			"target_commitish": commit, "assets": assets,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	if err := verify("v1.0.0", fullMetadata("v1.0.0", false), commit, "standalone"); err != nil {
+		t.Fatalf("valid standalone release metadata rejected: %v", err)
+	}
+	if err := verify("v1.0.0", fullMetadata("v1.0.0", false), commit, ""); err != nil {
+		t.Fatalf("valid source-unbound full metadata rejected offline: %v", err)
+	}
+	if err := verify("v1.0.0", fullMetadata("v1.0.0", true), commit, "standalone"); err == nil {
+		t.Fatal("partial sonar-local asset metadata should be rejected")
+	}
+	if err := verify("v1.0.0", makeMetadata("v1.0.0", false, false, commit, nil), commit, "standalone"); err == nil {
+		t.Fatal("legacy metadata must fail explicit standalone contract")
+	}
+	if err := verify("v1.0.0", fullMetadata("v1.0.0", false), commit, "legacy"); err == nil {
+		t.Fatal("standalone metadata must fail explicit legacy contract")
 	}
 	// Missing expected commit still requires exact matching provided target when supplied.
-	if err := verify("v1.0.0-rc.1", makeMetadata("v1.0.0-rc.1", false, true, commit, nil), strings.Repeat("b", 40)); err == nil {
+	if err := verify("v1.0.0-rc.1", makeMetadata("v1.0.0-rc.1", false, true, commit, nil), strings.Repeat("b", 40), ""); err == nil {
 		t.Fatal("mismatched tag commit should be rejected")
 	}
 	cases := map[string][]byte{
@@ -742,7 +885,7 @@ func TestVerifyReleaseMetadataSupportsRCAndRejectsInconsistentState(t *testing.T
 			if strings.Contains(name, "stable marked") {
 				tag = "v1.0.0"
 			}
-			if err := verify(tag, metadata, commit); err == nil {
+			if err := verify(tag, metadata, commit, ""); err == nil {
 				t.Fatalf("inconsistent metadata should fail: %s", metadata)
 			}
 		})

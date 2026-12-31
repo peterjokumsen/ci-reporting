@@ -27,7 +27,7 @@ func TestReleaseUpgradeAndRollbackLeftOldPublishedReleaseImmutable(t *testing.T)
 	if err := Publish(context.Background(), client, publishOptions(501, "v1.1.0", newSHA, newDir)); err != nil {
 		t.Fatalf("upgrade publish failed: %v", err)
 	}
-	if release := m.releaseSnapshot(501); release == nil || release.Draft || len(release.Assets) != 4 {
+	if release := m.releaseSnapshot(501); release == nil || release.Draft || len(release.Assets) != len(assetNames("v1.1.0")) {
 		t.Fatalf("new release state = %+v", release)
 	}
 
@@ -84,7 +84,7 @@ func TestInterruptedPublicationResumesFromUploadedAssetSubset(t *testing.T) {
 		t.Fatalf("resume publish failed: %v\nlogs: %s", err, out.String())
 	}
 	release := m.releaseSnapshot(testReleaseID)
-	if release.Draft || len(release.Assets) != 4 {
+	if release.Draft || len(release.Assets) != len(assetNames("v1.2.3")) {
 		t.Fatalf("resumed release state: draft=%t assets=%d", release.Draft, len(release.Assets))
 	}
 	for _, name := range names {
@@ -121,9 +121,9 @@ func TestFinalPublicationRevalidatesRemoteAssetIdentityAndIntegrity(t *testing.T
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		assetDownloads++
-		// After the initial four-asset remote verification completes, replace
+		// After the initial remote asset verification completes, replace
 		// the viewer archive and checksum with same-filename assets carrying new IDs.
-		if assetDownloads != 4 {
+		if assetDownloads != len(assetNames("v1.2.3")) {
 			return
 		}
 		release := m.releases[testReleaseID]

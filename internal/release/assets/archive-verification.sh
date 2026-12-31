@@ -114,7 +114,7 @@ resolve_github_ref_commit() {
   printf '%s\n' "$object_sha"
 }
 
-release_asset_names() {
+release_legacy_asset_names() {
   local tag="$1"
   jq -cn --arg tag "$tag" '[
     "ci-report-viewer-\($tag).tar.gz",
@@ -124,17 +124,84 @@ release_asset_names() {
   ] | sort'
 }
 
+release_asset_names() {
+  local tag="$1" platform
+  local names=(
+    "ci-report-viewer-${tag}.tar.gz"
+    "ci-report-viewer-${tag}.tar.gz.sha256"
+    "ci-report-cli-${tag}-linux-amd64.tar.gz"
+    "ci-report-cli-${tag}-linux-amd64.tar.gz.sha256"
+  )
+  for platform in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64; do
+    names+=("sonar-local-${tag}-${platform}.tar.gz" "sonar-local-${tag}-${platform}.tar.gz.sha256")
+  done
+  printf '%s\n' "${names[@]}" | jq -R . | jq -s 'sort'
+}
+
+release_asset_names_for_contract() {
+  local tag="$1" contract="$2"
+  case "$contract" in
+    legacy) release_legacy_asset_names "$tag" ;;
+    standalone) release_asset_names "$tag" ;;
+    *)
+      echo "Unsupported release asset contract: $contract" >&2
+      return 1
+      ;;
+  esac
+}
+
+sonar_local_platforms() {
+  printf '%s\n' linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64
+}
+
+# Derive the release asset contract from the verified immutable source commit.
+# The standalone packaging script exists only in source commits that implement
+# the sonar-local release contract; legacy tags predate it.
+resolve_release_asset_contract() {
+  local repo="$1" commit="$2" path="scripts/package-sonar-local.sh" response
+  if [[ ! "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+    echo "Invalid repository for release asset contract resolution: $repo" >&2
+    return 1
+  fi
+  if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "Invalid commit SHA for release asset contract resolution: $commit" >&2
+    return 1
+  fi
+  if response="$(gh api "repos/${repo}/contents/${path}?ref=${commit}" 2>&1)"; then
+    if [[ "$response" == *'"message":"Not Found"'* ]]; then
+      printf 'legacy\n'
+    else
+      printf 'standalone\n'
+    fi
+    return 0
+  fi
+  if [[ "$response" == *"HTTP 404"* || "$response" == *"Not Found"* || "$response" == *'"message":"Not Found"'* ]]; then
+    printf 'legacy\n'
+    return 0
+  fi
+  printf 'Failed to resolve release asset contract from %s@%s: %s\n' "$repo" "$commit" "$(printf '%s' "$response" | redact_sensitive_text)" >&2
+  return 1
+}
+
 verify_release_metadata() {
-  local tag="$1" metadata="$2" expected_commit="${3:-}"
-  local expected_prerelease=false expected_assets
+  local tag="$1" metadata="$2" expected_commit="${3:-}" contract="${4:-}"
+  local expected_prerelease=false expected_assets legacy_assets explicit
   if [[ "$tag" == *-* ]]; then
     expected_prerelease=true
   fi
-  expected_assets="$(release_asset_names "$tag")"
+  if [[ -n "$contract" ]]; then
+    expected_assets="$(release_asset_names_for_contract "$tag" "$contract")" || return 1
+    legacy_assets='[]'
+    explicit=true
+  else
+    expected_assets="$(release_asset_names "$tag")"
+    legacy_assets="$(release_legacy_asset_names "$tag")"
+    explicit=false
+  fi
   # GitHub REST release metadata only: numeric immutable release/asset IDs,
   # exact tag commit, uploaded states and positive sizes. GraphQL node IDs are
   # deliberately rejected.
-  jq -e --arg tag "$tag" --argjson prerelease "$expected_prerelease" --argjson expected "$expected_assets" --arg commit "$expected_commit" '
+  jq -e --arg tag "$tag" --argjson prerelease "$expected_prerelease" --argjson expected "$expected_assets" --argjson legacy "$legacy_assets" --argjson explicit "$explicit" --arg commit "$expected_commit" '
     ($commit | type == "string" and test("^[0-9a-f]{40}$"))
     and (.id | type == "number" and . == floor and . > 0)
     and .draft == false
@@ -144,9 +211,14 @@ verify_release_metadata() {
       and (ascii_downcase == ($commit | ascii_downcase)))
     and ((.html_url // "") | type == "string")
     and ((.assets // []) as $assets
-      | ($assets | length) == 4
-      and (($assets | map(.name) | sort) == $expected)
-      and (($assets | map(.id) | unique | length) == 4)
+      | (($assets | map(.name) | sort) as $names
+        | (if $explicit then
+            ($names == $expected and ($assets | length) == ($expected | length))
+          else
+            (($names == $expected and ($assets | length) == ($expected | length))
+              or ($names == $legacy and ($assets | length) == ($legacy | length)))
+          end))
+      and (($assets | map(.id) | unique | length) == ($assets | length))
       and all($assets[];
         (.id | type == "number" and . == floor and . > 0)
         and (.size | type == "number" and . == floor and . > 0)
@@ -680,10 +752,12 @@ extract_zip() {
 }
 
 verify_release_directory() {
-  local tag="$1" release_dir="$2"
+  local tag="$1" release_dir="$2" contract="${3:-}"
   local viewer="ci-report-viewer-${tag}.tar.gz"
   local cli="ci-report-cli-${tag}-linux-amd64.tar.gz"
-  local entry_count unexpected
+  local platform asset actual_list legacy_list full_list
+  local legacy_assets=("$viewer" "${viewer}.sha256" "$cli" "${cli}.sha256")
+  local full_assets=("${legacy_assets[@]}")
   if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
     echo "Release tag must be a semantic version such as v0.1.0: $tag" >&2
     return 1
@@ -700,22 +774,47 @@ verify_release_directory() {
     echo "Release directory contains non-regular files" >&2
     return 1
   fi
-  entry_count="$(find "$release_dir" -mindepth 1 -maxdepth 1 -type f | wc -l | tr -d ' ')"
-  if [[ "$entry_count" != "4" ]]; then
-    echo "Release directory must contain exactly four release assets (found ${entry_count})" >&2
-    return 1
+  for platform in $(sonar_local_platforms); do
+    full_assets+=("sonar-local-${tag}-${platform}.tar.gz" "sonar-local-${tag}-${platform}.tar.gz.sha256")
+  done
+  actual_list="$(find "$release_dir" -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | sort)"
+  legacy_list="$(printf '%s\n' "${legacy_assets[@]}" | sort)"
+  full_list="$(printf '%s\n' "${full_assets[@]}" | sort)"
+  case "$contract" in
+    '')
+      if [[ "$actual_list" != "$full_list" && "$actual_list" != "$legacy_list" ]]; then
+        echo "Release directory must contain either the complete release asset set or the legacy ci-report-only asset set" >&2
+        return 1
+      fi
+      ;;
+    legacy)
+      if [[ "$actual_list" != "$legacy_list" ]]; then
+        echo "Release directory does not match the legacy release asset contract" >&2
+        return 1
+      fi
+      ;;
+    standalone)
+      if [[ "$actual_list" != "$full_list" ]]; then
+        echo "Release directory does not match the standalone release asset contract" >&2
+        return 1
+      fi
+      ;;
+    *)
+      echo "Unsupported release asset contract: $contract" >&2
+      return 1
+      ;;
+  esac
+  if [[ "$actual_list" == "$full_list" ]]; then
+    for asset in "${full_assets[@]}"; do
+      [[ "$asset" == *.sha256 ]] && continue
+      verify_checksum_file "$release_dir" "$asset"
+    done
+  else
+    for asset in "${legacy_assets[@]}"; do
+      [[ "$asset" == *.sha256 ]] && continue
+      verify_checksum_file "$release_dir" "$asset"
+    done
   fi
-  unexpected="$(
-    find "$release_dir" -mindepth 1 -maxdepth 1 -type f -printf '%f\n' \
-      | awk -v viewer="$viewer" -v viewer_sha="${viewer}.sha256" -v cli="$cli" -v cli_sha="${cli}.sha256" \
-        '$0 != viewer && $0 != viewer_sha && $0 != cli && $0 != cli_sha { print; exit }'
-  )"
-  if [[ -n "$unexpected" ]]; then
-    echo "Release directory contains unexpected asset: ${unexpected}" >&2
-    return 1
-  fi
-  verify_checksum_file "$release_dir" "$viewer"
-  verify_checksum_file "$release_dir" "$cli"
 }
 
 extract_viewer_archive() {
@@ -771,6 +870,30 @@ extract_cli_archive() {
   fi
 }
 
+extract_sonar_local_archive() {
+  local tag="$1" release_dir="$2" destination="$3" platform="$4"
+  local asset="sonar-local-${tag}-${platform}.tar.gz"
+  local binary="sonar-local" expected_entries=1
+  if [[ "$platform" == "windows-amd64" ]]; then
+    binary="sonar-local.exe"
+  fi
+  case "$platform" in
+    linux-amd64|linux-arm64|darwin-amd64|darwin-arm64|windows-amd64) ;;
+    *) echo "Unsupported sonar-local release platform: $platform" >&2; return 1 ;;
+  esac
+  extract_tar_gz "$release_dir/$asset" "$destination" "sonar-local"
+  local entries
+  entries="$(find "$destination" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
+  if [[ "$entries" != "$expected_entries" || ! -f "$destination/$binary" ]]; then
+    echo "sonar-local archive must contain only ${binary} executable" >&2
+    return 1
+  fi
+  if [[ ! -x "$destination/$binary" ]]; then
+    echo "sonar-local archive entry ${binary} is not executable" >&2
+    return 1
+  fi
+}
+
 archive_cli() {
   if [[ "${1:-}" == "_tar-entry" ]]; then
     tar_entry_command
@@ -794,6 +917,7 @@ archive_cli() {
     extract-tar-gz) extract_tar_gz "$@" ;;
     extract-viewer) extract_viewer_archive "$@" ;;
     extract-cli) extract_cli_archive "$@" ;;
+    extract-sonar-local) extract_sonar_local_archive "$@" ;;
     *) echo "Unknown archive verification command: $command" >&2; return 2 ;;
   esac
 }

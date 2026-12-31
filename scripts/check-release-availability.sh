@@ -29,7 +29,12 @@ fi
 
 viewer="ci-report-viewer-${tag}.tar.gz"
 cli="ci-report-cli-${tag}-linux-amd64.tar.gz"
-required=("$viewer" "${viewer}.sha256" "$cli" "${cli}.sha256")
+legacy_required=("$viewer" "${viewer}.sha256" "$cli" "${cli}.sha256")
+sonar_local_assets=()
+for platform in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64; do
+  asset="sonar-local-${tag}-${platform}.tar.gz"
+  sonar_local_assets+=("$asset" "${asset}.sha256")
+done
 
 release_json=""
 matches=0
@@ -89,6 +94,23 @@ if [[ "$draft" == "true" ]]; then
   exit 0
 fi
 
+if ! tag_commit="$(resolve_github_ref_commit "$repo" "refs/tags/$tag")"; then
+  write_outputs "false" "release-tag-resolution-failed" "$release_id" "$release_url"
+  echo "Released consumer lane BLOCKED: release ${tag} tag commit could not be resolved."
+  exit 0
+fi
+if ! contract="$(resolve_release_asset_contract "$repo" "$tag_commit")"; then
+  write_outputs "false" "release-asset-contract-unresolved" "$release_id" "$release_url"
+  echo "Released consumer lane BLOCKED: release ${tag} asset contract could not be resolved from verified source commit ${tag_commit}."
+  exit 0
+fi
+if [[ "$contract" == "standalone" ]]; then
+  required=("${legacy_required[@]}" "${sonar_local_assets[@]}")
+else
+  required=("${legacy_required[@]}")
+fi
+allowed=("${required[@]}")
+
 missing=()
 duplicates=()
 for asset in "${required[@]}"; do
@@ -99,7 +121,7 @@ for asset in "${required[@]}"; do
     duplicates+=("$asset")
   fi
 done
-unexpected="$(jq -r --argjson required "$(printf '%s\n' "${required[@]}" | jq -R . | jq -s .)" '[ (.assets // [])[].name | select(. as $name | ($required | index($name)) | not) ] | unique | join(",")' <<<"$release_json")"
+unexpected="$(jq -r --argjson allowed "$(printf '%s\n' "${allowed[@]}" | jq -R . | jq -s .)" '[ (.assets // [])[].name | select(. as $name | ($allowed | index($name)) | not) ] | unique | join(",")' <<<"$release_json")"
 if (( ${#missing[@]} > 0 )); then
   IFS=,
   reason="missing-release-assets:${missing[*]}"
@@ -119,15 +141,9 @@ if [[ -n "$unexpected" ]]; then
   echo "Released consumer lane BLOCKED: release ${tag} has unexpected assets: ${unexpected}"
   exit 0
 fi
-
-if ! tag_commit="$(resolve_github_ref_commit "$repo" "refs/tags/$tag")"; then
-  write_outputs "false" "release-tag-resolution-failed" "$release_id" "$release_url"
-  echo "Released consumer lane BLOCKED: release ${tag} tag commit could not be resolved."
-  exit 0
-fi
-if ! verify_release_metadata "$tag" "$release_json" "$tag_commit"; then
+if ! verify_release_metadata "$tag" "$release_json" "$tag_commit" "$contract"; then
   write_outputs "false" "invalid-release-metadata" "$release_id" "$release_url"
-  echo "Released consumer lane BLOCKED: release ${tag} metadata does not match tag commit ${tag_commit}, prerelease state, or immutable asset IDs/sizes/states."
+  echo "Released consumer lane BLOCKED: release ${tag} metadata does not match tag commit ${tag_commit}, source asset contract ${contract}, prerelease state, or immutable asset IDs/sizes/states."
   exit 0
 fi
 

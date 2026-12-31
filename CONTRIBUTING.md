@@ -112,16 +112,21 @@ cd web && pnpm build && cd ..
 go test ./cmd/ci-report -run 'TestPackageViewer|TestVerifyReleaseAssets'
 ```
 
-`scripts/package-viewer.sh` and `scripts/verify-release-assets.sh` are also
-covered by Go tests. Never publish a release without authorization.
+`scripts/package-viewer.sh`, `scripts/package-sonar-local.sh` and
+`scripts/verify-release-assets.sh` are also covered by Go tests. Never publish a
+release without authorization.
 
 ### Isolated local Sonar preflight
 
-Developer-triggered preflight/analysis uses `./scripts/sonar-local`; see
-[`docs/sonar-local.md`](docs/sonar-local.md) and the versioned
+Developer-triggered preflight/analysis uses `./scripts/sonar-local` or an
+installed standalone `sonar-local` release binary; see
+[`docs/sonar-local.md`](docs/sonar-local.md) and the canonical
 [`contracts/sonar-local/v1/result.schema.json`](contracts/sonar-local/v1/result.schema.json).
 Default invocation is read-only local preflight and requires no live
-credential; it prepares fresh full-scope coverage with the same scripts as CI.
+credential; it prepares fresh full-scope coverage through the configured native
+commands in `sonar-local.json`. External consumers use the checksum-verified
+release archive with `--repo-root`/`--config`; CI keeps the shared coverage
+scripts and secretless OIDC sonar gate.
 Explicit `--submit --target <reserved-local-target>` uploads source/coverage
 data and requires a developer-supplied `SONAR_TOKEN` in the environment only.
 The local result is advisory, never authoritative PR evidence; CI keeps its
