@@ -250,7 +250,7 @@ func validateExistingRelease(ctx context.Context, client *Client, release *Relea
 	if target == "" {
 		return Plan{}, fmt.Errorf("release ID %d has no target commitish", release.ID)
 	}
-	if isFullSHAValue(target) && !strings.EqualFold(target, sha) {
+	if !isFullSHAValue(target) || !strings.EqualFold(target, sha) {
 		return Plan{}, fmt.Errorf("release ID %d target commit %s does not match tag %s commit %s", release.ID, target, expectedTag, sha)
 	}
 	if err := validateCommit(ctx, client, sha, mainBranch); err != nil {

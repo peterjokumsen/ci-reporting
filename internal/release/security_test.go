@@ -379,11 +379,31 @@ func TestReleaseVerificationDefensiveBranches(t *testing.T) {
 		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, nil, nil); err == nil || !strings.Contains(err.Error(), "expected uploaded") {
 			t.Fatalf("asset state error = %v", err)
 		}
+		release.Assets[0].State = ""
+		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, nil, nil); err == nil || !strings.Contains(err.Error(), "expected uploaded") {
+			t.Fatalf("missing asset state error = %v", err)
+		}
 		release.Assets[0].State = "uploaded"
+		release.Assets[0].Size = 0
+		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, nil, nil); err == nil || !strings.Contains(err.Error(), "invalid size") {
+			t.Fatalf("zero asset size error = %v", err)
+		}
 		release.Assets[0].Size = 999999
 		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, nil, nil); err == nil || !strings.Contains(err.Error(), "is incomplete") {
 			t.Fatalf("asset size error = %v", err)
 		}
+		release.Assets[0].Size = int64(len(assets[assetNames(tag)[0]]))
+		release.Assets[0].Digest = "md5:bad"
+		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, nil, nil); err == nil || !strings.Contains(err.Error(), "invalid digest") {
+			t.Fatalf("invalid digest error = %v", err)
+		}
+		release.Assets[0].Digest = "sha256:" + strings.Repeat("0", 64)
+		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, nil, nil); err == nil || !strings.Contains(err.Error(), "digest does not match") {
+			t.Fatalf("digest mismatch error = %v", err)
+		}
+		release.Assets[0].Digest = ""
+		release.Assets[0].Size = 0
+		release.Assets[0].State = "uploaded"
 		release.Assets[0].Size = int64(len(assets[assetNames(tag)[0]]))
 		local := validReleaseAssets(t, tag)
 		local[assetNames(tag)[0]] = []byte("different")

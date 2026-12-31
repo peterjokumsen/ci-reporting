@@ -352,16 +352,30 @@ func createReleaseFixture(t *testing.T, releaseDir string, options releaseFixtur
 		}
 	}
 	pre := strings.Contains(tag, "-")
+	digestFor := func(name string) string {
+		data, err := os.ReadFile(filepath.Join(releaseDir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(data)
+		return "sha256:" + hex.EncodeToString(sum[:])
+	}
+	asset := func(id int, name string) map[string]any {
+		return map[string]any{
+			"id": id, "name": name, "state": "uploaded",
+			"size": fileSize(t, filepath.Join(releaseDir, name)), "digest": digestFor(name),
+		}
+	}
 	assetsList := []any{
-		map[string]any{"id": 101, "name": viewerAsset, "state": "uploaded", "size": fileSize(t, filepath.Join(releaseDir, viewerAsset))},
-		map[string]any{"id": 102, "name": viewerAsset + ".sha256", "state": "uploaded", "size": fileSize(t, filepath.Join(releaseDir, viewerAsset+".sha256"))},
-		map[string]any{"id": 103, "name": cliAsset, "state": "uploaded", "size": fileSize(t, filepath.Join(releaseDir, cliAsset))},
-		map[string]any{"id": 104, "name": cliAsset + ".sha256", "state": "uploaded", "size": fileSize(t, filepath.Join(releaseDir, cliAsset+".sha256"))},
+		asset(101, viewerAsset),
+		asset(102, viewerAsset+".sha256"),
+		asset(103, cliAsset),
+		asset(104, cliAsset+".sha256"),
 	}
 	state := map[string]any{
-		"id": 777, "url": "https://github.com/peterjokumsen/ci-reporting/releases/tag/" + tag,
-		"isDraft": options.draft, "isPrerelease": pre, "tagName": tag,
-		"targetCommitish": strings.Repeat("a", 40), "assets": assetsList,
+		"id": 777, "html_url": "https://github.com/peterjokumsen/ci-reporting/releases/tag/" + tag,
+		"draft": options.draft, "prerelease": pre, "tag_name": tag,
+		"target_commitish": strings.Repeat("a", 40), "assets": assetsList,
 	}
 	writeJSONFixture(t, filepath.Join(releaseDir, "..", "release-view.json"), state)
 }
@@ -384,29 +398,9 @@ func writeFakeToolingGitHub(t *testing.T, root, fixtureDir string) {
 	}
 	script := `#!/usr/bin/env bash
 set -euo pipefail
-if [[ "$1" == "release" && "$2" == "view" ]]; then
-  cat "$FIXTURE_DIR/release-view.json"
-  exit 0
-fi
-if [[ "$1" == "release" && "$2" == "download" ]]; then
-  dir=""
-  patterns=()
-  shift 3
-  while [[ $# -gt 0 ]]; do
-    case "$1" in
-      --pattern) patterns+=("$2"); shift 2 ;;
-      --dir) dir="$2"; shift 2 ;;
-      *) shift 2 ;;
-    esac
-  done
-  mkdir -p "$dir"
-  for pattern in "${patterns[@]}"; do
-    for file in "$FIXTURE_DIR/release/$pattern"; do
-      [[ -f "$file" ]] || { echo "missing release asset $pattern" >&2; exit 1; }
-      cp "$file" "$dir/"
-    done
-  done
-  exit 0
+if [[ "$1" == "release" ]]; then
+  echo "unexpected incompatible gh release command: $*" >&2
+  exit 1
 fi
 if [[ "$1" == "api" ]]; then
   shift
@@ -434,6 +428,16 @@ if [[ "$1" == "api" ]]; then
   fi
   if [[ "$url" =~ /git/ref/heads/main$ ]]; then
     printf '{"ref":"refs/heads/main","object":{"type":"commit","sha":"%s"}}\n' "$(printf 'a%.0s' {1..40})" | output
+    exit 0
+  fi
+  if [[ "$url" =~ /releases/tags/([^/?]+)$ ]]; then
+    tag_name="${BASH_REMATCH[1]}"
+    expected_tag="$(jq -r '.tag_name' "$FIXTURE_DIR/release-view.json")"
+    if [[ "$tag_name" != "$expected_tag" ]]; then
+      echo "unexpected release tag request ${tag_name}; fixture is ${expected_tag}" >&2
+      exit 1
+    fi
+    cat "$FIXTURE_DIR/release-view.json"
     exit 0
   fi
   if [[ "$url" =~ /releases/assets/([0-9]+)$ ]]; then
@@ -1602,7 +1606,7 @@ func TestReusablePublishToolingStepBehavior(t *testing.T) {
 			if err := json.Unmarshal(data, &view); err != nil {
 				t.Fatal(err)
 			}
-			view["isDraft"] = true
+			view["draft"] = true
 			writeJSONFixture(t, path, view)
 		})
 		if err == nil {
@@ -1617,7 +1621,7 @@ func TestReusablePublishToolingStepBehavior(t *testing.T) {
 			if err := json.Unmarshal(data, &view); err != nil {
 				t.Fatal(err)
 			}
-			view["isPrerelease"] = true
+			view["prerelease"] = true
 			writeJSONFixture(t, path, view)
 		})
 		if err == nil {
@@ -1632,13 +1636,53 @@ func TestReusablePublishToolingStepBehavior(t *testing.T) {
 			if err := json.Unmarshal(data, &view); err != nil {
 				t.Fatal(err)
 			}
-			view["targetCommitish"] = strings.Repeat("b", 40)
+			view["target_commitish"] = strings.Repeat("b", 40)
 			writeJSONFixture(t, path, view)
 		})
 		if err == nil {
 			t.Fatalf("release commit mismatch should fail:\n%s", output)
 		}
 	})
+	for name, mutate := range map[string]func(map[string]any){
+		"graphql node id release": func(view map[string]any) { view["id"] = "RE_kwDOExample" },
+		"string asset id": func(view map[string]any) {
+			view["assets"].([]any)[0].(map[string]any)["id"] = "RA_kwDOExample"
+		},
+		"zero asset size": func(view map[string]any) {
+			view["assets"].([]any)[0].(map[string]any)["size"] = 0
+		},
+		"missing asset state": func(view map[string]any) {
+			delete(view["assets"].([]any)[0].(map[string]any), "state")
+		},
+		"invalid asset digest": func(view map[string]any) {
+			view["assets"].([]any)[0].(map[string]any)["digest"] = "md5:bad"
+		},
+		"duplicate asset id": func(view map[string]any) {
+			view["assets"].([]any)[1].(map[string]any)["id"] = view["assets"].([]any)[0].(map[string]any)["id"]
+		},
+		"asset metadata size mismatch": func(view map[string]any) {
+			view["assets"].([]any)[2].(map[string]any)["size"] = 999999
+		},
+		"asset metadata digest mismatch": func(view map[string]any) {
+			view["assets"].([]any)[2].(map[string]any)["digest"] = "sha256:" + strings.Repeat("0", 64)
+		},
+	} {
+		t.Run(name+" rejected", func(t *testing.T) {
+			_, output, err := run(t, "v9.9.9", func(fixtureDir string) {
+				path := filepath.Join(fixtureDir, "release-view.json")
+				data, _ := os.ReadFile(path)
+				var view map[string]any
+				if err := json.Unmarshal(data, &view); err != nil {
+					t.Fatal(err)
+				}
+				mutate(view)
+				writeJSONFixture(t, path, view)
+			})
+			if err == nil {
+				t.Fatalf("%s should be rejected:\n%s", name, output)
+			}
+		})
+	}
 	t.Run("corrupt checksum rejected", func(t *testing.T) {
 		_, output, err := run(t, "v9.9.9", func(fixtureDir string) {
 			path := filepath.Join(fixtureDir, "release", "ci-report-cli-v9.9.9-linux-amd64.tar.gz.sha256")

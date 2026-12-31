@@ -39,8 +39,10 @@ func rejectText(t *testing.T, name, content string, forbidden ...string) {
 func TestPublishingWorkflowContracts(t *testing.T) {
 	root := repoRoot(t)
 	reusable := readContractFile(t, root, ".github/workflows/reusable-publish.yml")
-	rejectText(t, "reusable-publish.yml", reusable, "publish_pages", "@"+"latest", "actions/checkout")
+	rejectText(t, "reusable-publish.yml", reusable, "publish_pages", "@"+"latest", "actions/checkout", "gh release view")
 	requireText(t, "reusable-publish.yml", reusable,
+		"JOB_WORKFLOW_SHA: ${{ job.workflow_sha }}",
+		"releases/tags/",
 		"report_artifact_name",
 		"report_dir",
 		"output_dir",
@@ -311,4 +313,49 @@ func TestWorkflowActionsArePinnedToCommitSHAs(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestPublishReleaseWorkflowSkipsSourceWorkForVerifiedPublishedRelease(t *testing.T) {
+	root := repoRoot(t)
+	workflow := readContractFile(t, root, ".github/workflows/publish-release.yml")
+	condition := "if: ${{ steps.target.outputs.mode != 'verify-published' }}"
+	for _, step := range []string{
+		"Checkout release commit",
+		"Verify checked out release commit",
+		"Build Go release sources",
+		"Test Go release sources",
+		"Install web dependencies",
+		"Test web viewer",
+		"Build web viewer",
+		"Package and verify versioned release assets",
+	} {
+		block := workflowStepBlock(t, workflow, step)
+		if !strings.Contains(block, condition) {
+			t.Errorf("publish-release step %q must be skipped for verify-published:\n%s", step, block)
+		}
+	}
+	for _, action := range []string{
+		"uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115",
+		"uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+	} {
+		index := strings.Index(workflow, action)
+		if index < 0 {
+			t.Fatalf("publish-release is missing pinned action %s", action)
+		}
+		next := workflow[index+len(action):]
+		if end := strings.Index(next, "\n      - "); end >= 0 {
+			next = next[:end]
+		}
+		if !strings.Contains(next, condition) {
+			t.Errorf("publish-release action %s must be skipped for verify-published", action)
+		}
+	}
+	publishStep := workflowStepBlock(t, workflow, "Publish verified release assets")
+	if strings.Contains(publishStep, condition) {
+		t.Fatal("publish/verify step must run for verify-published mode")
+	}
+	requireText(t, "publish-release publish step", publishStep,
+		"RELEASE_MODE: ${{ steps.target.outputs.mode }}",
+		"go run ./cmd/ci-release publish",
+	)
 }

@@ -327,7 +327,10 @@ jobs:
             echo "Release tag ${CI_REPORT_VERSION} resolves to ${release_tag_commit}, not workflow commit ${helper_commit}; refusing moved/mismatched tag." >&2
             exit 1
           fi
-          release_metadata="$(gh release view "$CI_REPORT_VERSION" --repo "$release_repo" --json id,isDraft,isPrerelease,tagName,targetCommitish,assets,url)"
+          if ! release_metadata="$(gh api "repos/${release_repo}/releases/tags/${CI_REPORT_VERSION}")"; then
+            echo "Failed to read REST release metadata for ${CI_REPORT_VERSION}." >&2
+            exit 1
+          fi
           if ! verify_release_metadata "$CI_REPORT_VERSION" "$release_metadata" "$release_tag_commit"; then
             echo "Release ${CI_REPORT_VERSION} is missing, draft, prerelease-mismatched or not bound to commit ${release_tag_commit} with exactly four immutable assets." >&2
             exit 1

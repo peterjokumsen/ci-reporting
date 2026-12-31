@@ -131,30 +131,72 @@ verify_release_metadata() {
     expected_prerelease=true
   fi
   expected_assets="$(release_asset_names "$tag")"
+  # GitHub REST release metadata only: numeric immutable release/asset IDs,
+  # exact tag commit, uploaded states and positive sizes. GraphQL node IDs are
+  # deliberately rejected.
   jq -e --arg tag "$tag" --argjson prerelease "$expected_prerelease" --argjson expected "$expected_assets" --arg commit "$expected_commit" '
-    (.id | type == "number") and .id > 0
-    and .isDraft == false
-    and .tagName == $tag
-    and .isPrerelease == $prerelease
-    and ((.targetCommitish // "") | type == "string")
-    and ($commit == "" or ((.targetCommitish // "") | ascii_downcase) == ($commit | ascii_downcase))
+    ($commit | type == "string" and test("^[0-9a-f]{40}$"))
+    and (.id | type == "number" and . == floor and . > 0)
+    and .draft == false
+    and .tag_name == $tag
+    and .prerelease == $prerelease
+    and (.target_commitish | type == "string" and test("^[0-9a-fA-F]{40}$")
+      and (ascii_downcase == ($commit | ascii_downcase)))
+    and ((.html_url // "") | type == "string")
     and ((.assets // []) as $assets
       | ($assets | length) == 4
       and (($assets | map(.name) | sort) == $expected)
       and (($assets | map(.id) | unique | length) == 4)
-      and all($assets[]; (.id | type == "number") and .id > 0 and .state == "uploaded"))
+      and all($assets[];
+        (.id | type == "number" and . == floor and . > 0)
+        and (.size | type == "number" and . == floor and . > 0)
+        and .state == "uploaded"
+        and ((.digest == null) or (.digest == "") or
+          (.digest | type == "string" and test("^sha256:[0-9a-f]{64}$")))
+      ))
   ' <<<"$metadata" >/dev/null
 }
 
 download_release_asset_by_name() {
   local repo="$1" metadata="$2" name="$3" destination="$4"
-  local asset_id
-  asset_id="$(jq -r --arg name "$name" '[.assets[] | select(.name == $name) | .id] | if length == 1 then .[0] | tostring else empty end' <<<"$metadata" 2>/dev/null || true)"
-  if [[ ! "$asset_id" =~ ^[1-9][0-9]*$ ]]; then
-    echo "Release asset ${name} has an invalid or ambiguous immutable asset id." >&2
+  local asset_json asset_id expected_size expected_digest actual_size actual_digest
+  asset_json="$(jq -ce --arg name "$name" '[.assets[]? | select(.name == $name)] | if length == 1 then .[0] else empty end' <<<"$metadata" 2>/dev/null || true)"
+  if [[ -z "$asset_json" ]] || ! jq -e '.id | type == "number" and . == floor and . > 0' <<<"$asset_json" >/dev/null; then
+    echo "Release asset ${name} has an invalid or ambiguous immutable numeric asset id." >&2
     return 1
   fi
-  download_release_asset_bounded "$repo" "$asset_id" "$destination" "$ARCHIVE_MAX_COMPRESSED_BYTES"
+  asset_id="$(jq -r '.id' <<<"$asset_json")"
+  if [[ "$(jq -r '.state // ""' <<<"$asset_json")" != "uploaded" ]]; then
+    echo "Release asset ${name} has state $(jq -r '.state // "missing"' <<<"$asset_json"), expected uploaded." >&2
+    return 1
+  fi
+  if ! jq -e '.size | type == "number" and . == floor and . > 0' <<<"$asset_json" >/dev/null; then
+    echo "Release asset ${name} has an invalid size." >&2
+    return 1
+  fi
+  expected_size="$(jq -r '.size' <<<"$asset_json")"
+  expected_digest="$(jq -r '.digest // empty' <<<"$asset_json")"
+  if [[ -n "$expected_digest" && ! "$expected_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    echo "Release asset ${name} has an invalid digest." >&2
+    return 1
+  fi
+  if ! download_release_asset_bounded "$repo" "$asset_id" "$destination" "$ARCHIVE_MAX_COMPRESSED_BYTES"; then
+    return 1
+  fi
+  actual_size="$(wc -c < "$destination" | tr -d ' ')"
+  if [[ "$actual_size" != "$expected_size" ]]; then
+    echo "Release asset ${name} size mismatch: metadata reports ${expected_size} bytes, downloaded ${actual_size}." >&2
+    rm -f "$destination"
+    return 1
+  fi
+  if [[ -n "$expected_digest" ]]; then
+    actual_digest="$(sha256sum "$destination" | awk '{print $1}')"
+    if [[ "sha256:${actual_digest}" != "$expected_digest" ]]; then
+      echo "Release asset ${name} digest mismatch against GitHub metadata." >&2
+      rm -f "$destination"
+      return 1
+    fi
+  fi
 }
 
 verify_checksum_file() {

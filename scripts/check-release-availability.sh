@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/archive-verification.sh
+source "$script_dir/archive-verification.sh"
+
 if [[ $# -ne 3 ]]; then
   echo "Usage: $0 <repository> <tag> <output-file>" >&2
   exit 2
@@ -66,7 +70,12 @@ if [[ -z "$release_json" ]]; then
   exit 0
 fi
 
-release_id="$(jq -r '.id // empty' <<<"$release_json")"
+if ! jq -e '.id | type == "number" and . == floor and . > 0' <<<"$release_json" >/dev/null; then
+  write_outputs "false" "invalid-release-metadata" "" ""
+  echo "Released consumer lane BLOCKED: release ${tag} has an invalid immutable numeric release ID."
+  exit 0
+fi
+release_id="$(jq -r '.id' <<<"$release_json")"
 release_url="$(jq -r '.html_url // empty' <<<"$release_json")"
 draft="$(jq -r '.draft // false' <<<"$release_json")"
 if (( matches > 1 )); then
@@ -108,6 +117,17 @@ fi
 if [[ -n "$unexpected" ]]; then
   write_outputs "false" "unexpected-release-assets:${unexpected}" "$release_id" "$release_url"
   echo "Released consumer lane BLOCKED: release ${tag} has unexpected assets: ${unexpected}"
+  exit 0
+fi
+
+if ! tag_commit="$(resolve_github_ref_commit "$repo" "refs/tags/$tag")"; then
+  write_outputs "false" "release-tag-resolution-failed" "$release_id" "$release_url"
+  echo "Released consumer lane BLOCKED: release ${tag} tag commit could not be resolved."
+  exit 0
+fi
+if ! verify_release_metadata "$tag" "$release_json" "$tag_commit"; then
+  write_outputs "false" "invalid-release-metadata" "$release_id" "$release_url"
+  echo "Released consumer lane BLOCKED: release ${tag} metadata does not match tag commit ${tag_commit}, prerelease state, or immutable asset IDs/sizes/states."
   exit 0
 fi
 

@@ -30,7 +30,9 @@ type mockAsset struct {
 	Name         string
 	Data         []byte
 	State        string
+	Digest       string
 	SizeOverride int64
+	OverrideSize bool
 }
 
 type mockRelease struct {
@@ -221,21 +223,25 @@ func (m *mockGitHub) releaseJSONLocked(release *mockRelease) map[string]any {
 	assets := make([]map[string]any, 0, len(release.Assets))
 	for _, asset := range release.Assets {
 		size := int64(len(asset.Data))
-		if asset.SizeOverride > 0 {
+		if asset.OverrideSize || asset.SizeOverride > 0 {
 			size = asset.SizeOverride
 		}
 		state := asset.State
 		if state == "" {
 			state = "uploaded"
 		}
-		assets = append(assets, map[string]any{
+		entry := map[string]any{
 			"id":                   asset.ID,
 			"name":                 asset.Name,
 			"size":                 size,
 			"state":                state,
 			"url":                  fmt.Sprintf("%s/repos/%s/releases/assets/%d", m.server.URL, testRepo, asset.ID),
 			"browser_download_url": fmt.Sprintf("%s/download/%d/%s", m.server.URL, asset.ID, url.PathEscape(asset.Name)),
-		})
+		}
+		if asset.Digest != "" {
+			entry["digest"] = asset.Digest
+		}
+		assets = append(assets, entry)
 	}
 	return map[string]any{
 		"id":               release.ID,

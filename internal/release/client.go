@@ -520,6 +520,7 @@ type Asset struct {
 	Name               string `json:"name"`
 	Size               int64  `json:"size,omitempty"`
 	State              string `json:"state,omitempty"`
+	Digest             string `json:"digest,omitempty"`
 	URL                string `json:"url,omitempty"`
 	BrowserDownloadURL string `json:"browser_download_url,omitempty"`
 }
