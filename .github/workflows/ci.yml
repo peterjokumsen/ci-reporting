@@ -35,6 +35,21 @@ jobs:
         run: |
           mkdir -p dist/candidate
           go build -o dist/candidate/ci-report ./cmd/ci-report
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: candidate-tools
+          path: dist/candidate/ci-report
+          if-no-files-found: warn
+          retention-days: 14
+
+  go-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27'
       - name: Test with coverage
         run: ./scripts/prepare-go-coverage.sh coverage.out go-test.json
       - run: go tool cover -func=coverage.out
@@ -50,13 +65,6 @@ jobs:
         with:
           name: go-test-results
           path: go-test.json
-          if-no-files-found: warn
-          retention-days: 14
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: candidate-tools
-          path: dist/candidate/ci-report
           if-no-files-found: warn
           retention-days: 14
 
@@ -123,7 +131,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    needs: [build, web]
+    needs: [go-test, web]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -197,13 +205,14 @@ jobs:
   ci-success:
     name: ci-success
     runs-on: ubuntu-latest
-    needs: [build, go-format, web, sonar, e2e]
+    needs: [build, go-format, go-test, web, sonar, e2e]
     if: always()
     steps:
       - name: Verify all required jobs succeeded
         run: |
           if [ "${{ needs.build.result }}" != "success" ]; then echo "build: ${{ needs.build.result }}"; exit 1; fi
           if [ "${{ needs.go-format.result }}" != "success" ]; then echo "go-format: ${{ needs.go-format.result }}"; exit 1; fi
+          if [ "${{ needs.go-test.result }}" != "success" ]; then echo "go-test: ${{ needs.go-test.result }}"; exit 1; fi
           if [ "${{ needs.web.result }}" != "success" ]; then echo "web: ${{ needs.web.result }}"; exit 1; fi
           if [ "${{ needs.sonar.result }}" != "success" ]; then echo "sonar: ${{ needs.sonar.result }}"; exit 1; fi
           if [ "${{ needs.e2e.result }}" != "success" ]; then echo "e2e: ${{ needs.e2e.result }}"; exit 1; fi
