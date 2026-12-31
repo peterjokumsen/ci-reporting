@@ -2,6 +2,8 @@ package sonarlocal
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -16,8 +18,7 @@ const testCandidateSHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 func compileResultSchema(t *testing.T) *jsonschema.Schema {
 	t.Helper()
-	root := repoRoot(t)
-	path := filepath.Join(root, "contracts", "sonar-local", "v1", "result.schema.json")
+	path := filepath.Join(repoRoot(t), "contracts", "sonar-local", "v1", "result.schema.json")
 	file, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
@@ -64,15 +65,15 @@ func validateResultAgainstSchema(t *testing.T, schema *jsonschema.Schema, result
 	}
 }
 
-func TestResultExamplesValidateAgainstVersionedSchema(t *testing.T) {
+func TestCanonicalV1ExamplesAndFixturesValidateAgainstSchema(t *testing.T) {
+	root := filepath.Join(repoRoot(t), "contracts", "sonar-local", "v1")
 	schema := compileResultSchema(t)
-	root := repoRoot(t)
-	files, err := filepath.Glob(filepath.Join(root, "contracts", "sonar-local", "v1", "example-*.json"))
+	files, err := filepath.Glob(filepath.Join(root, "example-*.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) == 0 {
-		t.Fatal("no sonar-local examples found")
+	if len(files) < 5 {
+		t.Fatalf("expected examples covering Go, JavaScript, TypeScript, Python, mixed and submit; found %d", len(files))
 	}
 	for _, path := range files {
 		t.Run(filepath.Base(path), func(t *testing.T) {
@@ -87,23 +88,294 @@ func TestResultExamplesValidateAgainstVersionedSchema(t *testing.T) {
 			if err := schema.Validate(document); err != nil {
 				t.Fatalf("schema validation failed: %v", err)
 			}
-			var result Result
-			if err := json.Unmarshal(data, &result); err != nil {
-				t.Fatal(err)
+			result, err := ParseResult(data)
+			if err != nil {
+				t.Fatalf("ParseResult failed: %v", err)
 			}
-			if err := result.Validate(); err != nil {
-				t.Fatalf("runtime validation failed: %v", err)
+			if result.SchemaVersion != ResultSchemaVersion {
+				t.Fatalf("schemaVersion = %d", result.SchemaVersion)
 			}
 		})
 	}
-	schemaDoc, err := os.ReadFile(filepath.Join(root, "contracts", "sonar-local", "v1", "result.schema.json"))
+	schemaDoc := readRepoFile(t, repoRoot(t), "contracts/sonar-local/v1/result.schema.json")
+	for _, required := range []string{
+		`"$schema": "https://json-schema.org/draft/2020-12/schema"`,
+		`"schemaVersion": 1`,
+		`"sonar-local-result"`,
+		`"go-coverprofile"`,
+		`"cobertura"`,
+		`"typescript"`,
+		`"capability"`,
+	} {
+		if !strings.Contains(schemaDoc, required) {
+			t.Errorf("result schema missing %s", required)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "..", "v2")); !os.IsNotExist(err) {
+		t.Fatal("obsolete v2 contract directory must be removed")
+	}
+}
+
+func TestCanonicalV1DigestManifestCoversAllContractJSON(t *testing.T) {
+	root := filepath.Join(repoRoot(t), "contracts", "sonar-local", "v1")
+	manifestData, err := os.ReadFile(filepath.Join(root, "SHA256SUMS"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, required := range []string{`"$schema": "https://json-schema.org/draft/2020-12/schema"`, `"schemaVersion": 1`, `"sonar-local-result"`} {
-		if !strings.Contains(string(schemaDoc), required) {
-			t.Errorf("result schema missing %s", required)
+	listed := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(manifestData)), "\n") {
+		parts := strings.SplitN(line, "  ", 2)
+		if len(parts) != 2 || len(parts[0]) != 64 {
+			t.Fatalf("malformed SHA256SUMS line %q", line)
 		}
+		listed[parts[1]] = parts[0]
+	}
+	actualFiles := map[string]bool{}
+	err = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			return nil
+		}
+		relative, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		relative = filepath.ToSlash(relative)
+		actualFiles[relative] = true
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(data)
+		digest := hex.EncodeToString(sum[:])
+		if listed[relative] != digest {
+			t.Errorf("digest mismatch for %s: manifest=%q actual=%q", relative, listed[relative], digest)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for relative := range actualFiles {
+		if _, ok := listed[relative]; !ok {
+			t.Errorf("SHA256SUMS is missing %s", relative)
+		}
+	}
+	for relative := range listed {
+		if !actualFiles[relative] {
+			t.Errorf("SHA256SUMS lists missing file %s", relative)
+		}
+	}
+}
+
+func TestCanonicalV1ConformanceManifest(t *testing.T) {
+	root := filepath.Join(repoRoot(t), "contracts", "sonar-local", "v1")
+	manifestPath := filepath.Join(root, "fixtures", "compatibility.json")
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest struct {
+		Contract string `json:"contract"`
+		Version  int    `json:"version"`
+		Cases    []struct {
+			File         string `json:"file"`
+			Schema       string `json:"schema"`
+			Valid        bool   `json:"valid"`
+			RuntimeValid *bool  `json:"runtimeValid"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Contract != ContractName || manifest.Version != ResultSchemaVersion || len(manifest.Cases) == 0 {
+		t.Fatalf("invalid conformance manifest: %+v", manifest)
+	}
+	for _, tc := range manifest.Cases {
+		t.Run(tc.File+"_"+filepath.Base(tc.Schema), func(t *testing.T) {
+			fixtureData, err := os.ReadFile(filepath.Join(filepath.Dir(manifestPath), filepath.FromSlash(tc.File)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			schemaData, err := os.ReadFile(filepath.Join(filepath.Dir(manifestPath), filepath.FromSlash(tc.Schema)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			compiler := jsonschema.NewCompiler()
+			schemaDoc, err := jsonschema.UnmarshalJSON(strings.NewReader(string(schemaData)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			object, ok := schemaDoc.(map[string]any)
+			if !ok {
+				t.Fatal("schema must be an object")
+			}
+			id, _ := object["$id"].(string)
+			if err := compiler.AddResource(id, object); err != nil {
+				t.Fatal(err)
+			}
+			schema, err := compiler.Compile(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			document, err := jsonschema.UnmarshalJSON(strings.NewReader(string(fixtureData)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			schemaErr := schema.Validate(document)
+			if tc.Valid && schemaErr != nil {
+				t.Fatalf("expected schema validity, got %v", schemaErr)
+			}
+			if !tc.Valid && schemaErr == nil {
+				t.Fatal("expected schema rejection")
+			}
+			if tc.Valid && tc.RuntimeValid != nil {
+				var result Result
+				if err := json.Unmarshal(fixtureData, &result); err != nil {
+					t.Fatal(err)
+				}
+				runtimeErr := result.Validate()
+				if *tc.RuntimeValid && runtimeErr != nil {
+					t.Fatalf("expected runtime validity, got %v", runtimeErr)
+				}
+				if !*tc.RuntimeValid && runtimeErr == nil {
+					t.Fatal("expected runtime validation rejection")
+				}
+			}
+		})
+	}
+}
+
+func TestParseResultRejectsMalformedUnknownAndTrailingContent(t *testing.T) {
+	example, err := os.ReadFile(filepath.Join(repoRoot(t), "contracts", "sonar-local", "v1", "example-preflight.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseResult(example); err != nil {
+		t.Fatalf("valid example rejected: %v", err)
+	}
+	for name, content := range map[string]string{
+		"malformed":      "{",
+		"unknown field":  strings.Replace(string(example), `"mode": "preflight",`, `"mode": "preflight", "extra": true,`, 1),
+		"trailing":       string(example) + `{"extra":true}`,
+		"unknown schema": strings.Replace(string(example), `"schemaVersion": 1`, `"schemaVersion": 2`, 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := ParseResult([]byte(content)); err == nil {
+				t.Fatal("expected parse/validation rejection")
+			}
+		})
+	}
+}
+
+func TestResultValidationRejectsMalformedContractFields(t *testing.T) {
+	base := NewResult(ModePreflight, "2026-12-30T12:00:00Z")
+	base.Candidate.CommitSHA = testCandidateSHA
+	base.Finalize()
+	if err := base.Validate(); err != nil {
+		t.Fatalf("valid base result rejected: %v", err)
+	}
+	validReport := CoverageReport{Language: LanguageGo, Format: FormatGoCoverprofile, Path: "coverage.out", Status: CoverageStatusAvailable, Bytes: 10, SHA256: strings.Repeat("a", 64)}
+	cases := []struct {
+		name   string
+		mutate func(*Result)
+	}{
+		{name: "schema", mutate: func(r *Result) { r.SchemaVersion = 99 }},
+		{name: "contract", mutate: func(r *Result) { r.Contract = "other" }},
+		{name: "mode", mutate: func(r *Result) { r.Mode = "other" }},
+		{name: "status", mutate: func(r *Result) { r.Status = "other" }},
+		{name: "exit", mutate: func(r *Result) { r.ExitCode = 9 }},
+		{name: "advisory", mutate: func(r *Result) { r.Advisory = false }},
+		{name: "generatedAt", mutate: func(r *Result) { r.GeneratedAt = "not-a-time" }},
+		{name: "coverage", mutate: func(r *Result) { r.Scope.Coverage = "other" }},
+		{name: "coverage mismatch", mutate: func(r *Result) {
+			r.Scope.Coverage = CoverageFull
+			r.Scope.Reports = []CoverageReport{validReport}
+			r.Scope.Coverage = CoveragePartial
+		}},
+		{name: "unsupported language", mutate: func(r *Result) {
+			r.Scope.Reports = []CoverageReport{{Language: "rust", Format: FormatLCOV, Path: "x", Status: CoverageStatusMissing}}
+		}},
+		{name: "language relabel", mutate: func(r *Result) {
+			r.Scope.Reports = []CoverageReport{{Language: LanguagePython, Format: FormatLCOV, Path: "x", Status: CoverageStatusMissing}}
+		}},
+		{name: "invalid coverage status", mutate: func(r *Result) {
+			r.Scope.Reports = []CoverageReport{{Language: LanguageGo, Format: FormatGoCoverprofile, Path: "x", Status: "other"}}
+		}},
+		{name: "invalid coverage digest", mutate: func(r *Result) {
+			r.Scope.Coverage = CoverageFull
+			r.Scope.Reports = []CoverageReport{{Language: LanguageGo, Format: FormatGoCoverprofile, Path: "x", Status: CoverageStatusAvailable, Bytes: 1}}
+		}},
+		{name: "unavailable report includes digest", mutate: func(r *Result) {
+			r.Scope.Reports = []CoverageReport{{Language: LanguageGo, Format: FormatGoCoverprofile, Path: "x", Status: CoverageStatusMissing, Bytes: 1, SHA256: strings.Repeat("a", 64)}}
+		}},
+		{name: "coverage path unsafe", mutate: func(r *Result) {
+			r.Scope.Reports = []CoverageReport{{Language: LanguageGo, Format: FormatGoCoverprofile, Path: "../x", Status: CoverageStatusMissing}}
+		}},
+		{name: "capability plan", mutate: func(r *Result) { r.Capability.Plan = "BOGUS" }},
+		{name: "capability visibility", mutate: func(r *Result) { r.Capability.ProjectVisibility = "BOGUS" }},
+		{name: "capability analysis mode", mutate: func(r *Result) { r.Capability.AnalysisMode = "BOGUS" }},
+		{name: "capability branch", mutate: func(r *Result) { r.Capability.BranchAnalysis = "BOGUS" }},
+		{name: "capability free eligible", mutate: func(r *Result) {
+			r.Capability = CapabilityEvidence{Plan: PlanFree, ProjectVisibility: VisibilityPublic, AnalysisMode: AnalysisModeCI, BranchAnalysis: BranchEligible}
+		}},
+		{name: "capability oss private eligible", mutate: func(r *Result) {
+			r.Capability = CapabilityEvidence{Plan: PlanOSS, ProjectVisibility: VisibilityPrivate, AnalysisMode: AnalysisModeCI, BranchAnalysis: BranchEligible}
+		}},
+		{name: "capability automatic eligible", mutate: func(r *Result) {
+			r.Capability = CapabilityEvidence{Plan: PlanPaid, ProjectVisibility: VisibilityPrivate, AnalysisMode: AnalysisModeAutomatic, BranchAnalysis: BranchEligible}
+		}},
+		{name: "capability unknown eligible", mutate: func(r *Result) {
+			r.Capability = CapabilityEvidence{Plan: CapabilityUnknown, ProjectVisibility: VisibilityPublic, AnalysisMode: AnalysisModeCI, BranchAnalysis: BranchEligible}
+		}},
+		{name: "task without id", mutate: func(r *Result) { r.Task = &TaskEvidence{Status: "SUCCESS", AnalysisID: "a"} }},
+		{name: "task revision invalid", mutate: func(r *Result) { r.Task = &TaskEvidence{ID: "t", Status: "SUCCESS", Revision: "bad"} }},
+		{name: "task revision mismatch", mutate: func(r *Result) {
+			r.Task = &TaskEvidence{ID: "t", Status: "SUCCESS", Revision: strings.Repeat("b", 40)}
+		}},
+		{name: "gate without task", mutate: func(r *Result) { r.Gate.Status = GatePassed }},
+		{name: "findings without task", mutate: func(r *Result) { r.FindingsStatus = FindingsAvailable }},
+		{name: "gate status", mutate: func(r *Result) { r.Gate.Status = "BOGUS" }},
+		{name: "gate condition", mutate: func(r *Result) { r.Gate.Conditions = []GateCondition{{}} }},
+		{name: "findingsStatus", mutate: func(r *Result) { r.FindingsStatus = "other" }},
+		{name: "findingsTotal", mutate: func(r *Result) { r.FindingsTotal = 2 }},
+		{name: "finding invalid", mutate: func(r *Result) {
+			r.Findings = []Finding{{Key: "k"}}
+			r.FindingsTotal = 1
+		}},
+		{name: "diagnostic severity", mutate: func(r *Result) { r.Diagnostics = []Diagnostic{{Code: "c", Severity: "bad", Message: "m"}} }},
+		{name: "diagnostic missing fields", mutate: func(r *Result) { r.Diagnostics = []Diagnostic{{Severity: "error"}} }},
+		{name: "limitations", mutate: func(r *Result) { r.Limitations = nil }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clone := base
+			tc.mutate(&clone)
+			if err := clone.Validate(); err == nil {
+				t.Fatal("expected validation failure")
+			}
+		})
+	}
+	validTask := base
+	validTask.Mode = ModeSubmit
+	validTask.Candidate.CommitSHA = testCandidateSHA
+	validTask.Task = &TaskEvidence{ID: "t", Status: "SUCCESS", AnalysisID: "a", Revision: testCandidateSHA}
+	validTask.Gate.Status = GatePassed
+	validTask.FindingsStatus = FindingsAvailable
+	validTask.Findings = []Finding{{
+		Key: "k", Rule: "r", Type: "BUG", Severity: "MAJOR", File: "src/a.py", Message: "m",
+		Link: "https://sonarcloud.io/project/issues?id=x&issues=k",
+	}}
+	validTask.FindingsTotal = 1
+	validTask.Scope.Coverage = CoverageFull
+	validTask.Scope.Reports = []CoverageReport{{
+		Language: LanguagePython, Format: FormatCobertura, Path: "coverage/python/coverage.xml",
+		Status: CoverageStatusAvailable, Bytes: 10, SHA256: strings.Repeat("a", 64),
+	}}
+	if err := validTask.Validate(); err != nil {
+		t.Fatalf("valid submitted task result rejected: %v", err)
 	}
 }
 
@@ -150,6 +422,9 @@ func TestTargetValidationAndProposalAreReservedAndUnique(t *testing.T) {
 	if _, err := ProposeTarget("local-", testCandidateSHA, strings.NewReader("short")); err == nil {
 		t.Fatal("short random source should fail")
 	}
+	if _, err := ProposeTarget("local-", "bad", strings.NewReader("12345678")); err == nil {
+		t.Fatal("invalid sha should fail")
+	}
 }
 
 func TestCoverageParsersAndStatusAreFailClosed(t *testing.T) {
@@ -167,7 +442,7 @@ func TestCoverageParsersAndStatusAreFailClosed(t *testing.T) {
 			t.Errorf("expected invalid Go coverage for %q", invalid)
 		}
 	}
-	validLCOV := []byte("SF:src/app.ts\nDA:1,1\nend_of_record\n")
+	validLCOV := []byte("SF:src/app.ts\nDA:1,1\nDA:2,0\nend_of_record\n")
 	if err := ParseLCOV(validLCOV); err != nil {
 		t.Fatal(err)
 	}
@@ -176,31 +451,83 @@ func TestCoverageParsersAndStatusAreFailClosed(t *testing.T) {
 		[]byte("SF:src/app.ts\nend_of_record\n"),
 		[]byte("SF:\nDA:1,1\nend_of_record\n"),
 		[]byte("SF:src/app.ts\nDA:1,1\n"),
+		[]byte("SF:src/app.ts\nDA:bad\nend_of_record\n"),
+		[]byte("DA:1,1\nend_of_record\n"),
+		[]byte("end_of_record\n"),
 		[]byte("SF:src/app.ts\nDA:1,1\nend_of_record\nSF:src/other.ts\n"),
 	} {
 		if err := ParseLCOV(invalid); err == nil {
 			t.Errorf("expected invalid LCOV for %q", invalid)
 		}
 	}
+	validCobertura := []byte(`<?xml version="1.0"?><coverage line-rate="0.5"><packages><package name="pkg"><classes><class name="A" filename="pkg/a.py"><lines><line number="1" hits="1"/></lines></class></classes></package></packages></coverage>`)
+	if err := ParseCobertura(validCobertura); err != nil {
+		t.Fatalf("valid Cobertura rejected: %v", err)
+	}
+	for _, invalid := range [][]byte{
+		nil,
+		[]byte(`<coverage/>`),
+		[]byte(`<notcoverage/>`),
+		[]byte(`<coverage><classes><class filename=""><lines><line number="1" hits="1"/></lines></class></classes></coverage>`),
+		[]byte(`<coverage><classes><class filename="a.py"><lines><line number="0" hits="1"/></lines></class></classes></coverage>`),
+		[]byte(`<coverage><classes><class filename="a.py"><lines><line number="1" hits="-1"/></lines></class></classes></coverage>`),
+		[]byte(`<coverage><classes><class filename="a.py"><lines><line number="1"/></lines></class></classes></coverage>`),
+		[]byte(`<coverage><classes><class filename="a.py"></class></classes></coverage>`),
+		[]byte(`<coverage><classes><class filename="..\\a.py"><lines><line number="1" hits="1"/></lines></class></classes></coverage>`),
+		[]byte(`<coverage><coverage/></coverage>`),
+	} {
+		if err := ParseCobertura(invalid); err == nil {
+			t.Errorf("expected invalid Cobertura for %q", invalid)
+		}
+	}
+	if err := ValidateCoverageReportData(FormatCobertura, validCobertura); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateCoverageReportData("unknown", validGo); err == nil {
+		t.Fatal("unknown format should fail")
+	}
 	if DigestData(validGo) == "" || len(DigestData(validGo)) != 64 {
 		t.Fatal("unexpected digest")
 	}
-	goReport := CoverageReport{Language: "go", Status: CoverageStatusAvailable, Bytes: 10, SHA256: strings.Repeat("a", 64)}
-	webReport := CoverageReport{Language: "javascript", Status: CoverageStatusAvailable, Bytes: 10, SHA256: strings.Repeat("b", 64)}
-	if got := ComputeCoverageStatus([]CoverageReport{goReport, webReport}); got != CoverageFull {
-		t.Fatalf("coverage status = %q", got)
+	goReport := CoverageReport{Language: LanguageGo, Format: FormatGoCoverprofile, Path: "go.out", Status: CoverageStatusAvailable, Bytes: 10, SHA256: strings.Repeat("a", 64)}
+	pyReport := CoverageReport{Language: LanguagePython, Format: FormatCobertura, Path: "py.xml", Status: CoverageStatusAvailable, Bytes: 10, SHA256: strings.Repeat("b", 64)}
+	tsReport := CoverageReport{Language: LanguageTypeScript, Format: FormatLCOV, Path: "ts.info", Status: CoverageStatusAvailable, Bytes: 10, SHA256: strings.Repeat("c", 64)}
+	if got := ComputeCoverageStatus([]CoverageReport{goReport, pyReport, tsReport}); got != CoverageFull {
+		t.Fatalf("mixed coverage status = %q", got)
 	}
-	if got := ComputeCoverageStatus([]CoverageReport{goReport}); got != CoveragePartial {
+	if got := ComputeCoverageStatus([]CoverageReport{goReport, {Path: "missing"}}); got != CoveragePartial {
 		t.Fatalf("partial coverage status = %q", got)
 	}
-	if got := ComputeCoverageStatus([]CoverageReport{{Language: "go", Status: CoverageStatusMissing}, {Language: "javascript", Status: CoverageStatusInvalid}}); got != CoverageUnavailable {
+	if got := ComputeCoverageStatus([]CoverageReport{{Status: CoverageStatusMissing}}); got != CoverageUnavailable {
 		t.Fatalf("unavailable coverage status = %q", got)
+	}
+	if got := ComputeCoverageStatus(nil); got != CoverageUnavailable {
+		t.Fatalf("empty coverage status = %q", got)
 	}
 	if err := ValidateCoverageDigest(goReport); err != nil {
 		t.Fatal(err)
 	}
-	if err := ValidateCoverageDigest(CoverageReport{Language: "go", Status: CoverageStatusMissing}); err == nil {
+	if err := ValidateCoverageDigest(CoverageReport{Language: LanguageGo, Status: CoverageStatusMissing}); err == nil {
 		t.Fatal("missing coverage should fail digest validation")
+	}
+	for _, format := range []string{FormatGoCoverprofile, FormatLCOV, FormatCobertura} {
+		switch format {
+		case FormatGoCoverprofile:
+			if err := ValidateCoverageLanguageFormat(LanguageGo, format); err != nil {
+				t.Fatal(err)
+			}
+		case FormatLCOV:
+			if err := ValidateCoverageLanguageFormat(LanguageJavaScript, format); err != nil {
+				t.Fatal(err)
+			}
+		case FormatCobertura:
+			if err := ValidateCoverageLanguageFormat(LanguagePython, format); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := ValidateCoverageLanguageFormat(LanguagePython, FormatGoCoverprofile); err == nil {
+		t.Fatal("relabeling should fail")
 	}
 }
 
@@ -235,6 +562,12 @@ func TestScannerMetadataAndFindingsNormalization(t *testing.T) {
 	if err := ValidateScannerMetadata(ScannerMetadata{ProjectKey: config.ProjectKey, ServerURL: "https://sonarcloud.io", DashboardURL: "https://sonarcloud.io/dashboard?id=x", CETaskID: "AY1"}, config, "local-aaaaaaaaaaaa-0123456789abcdef"); err == nil {
 		t.Fatal("wrong dashboard project should fail")
 	}
+	if err := ValidateScannerMetadata(ScannerMetadata{ProjectKey: config.ProjectKey, ServerURL: "https://sonarcloud.io", DashboardURL: "https://evil.invalid/dashboard", CETaskID: "AY1"}, config, "local-aaaaaaaaaaaa-0123456789abcdef"); err == nil {
+		t.Fatal("wrong dashboard host should fail")
+	}
+	if err := ValidateScannerMetadata(ScannerMetadata{ProjectKey: config.ProjectKey, ServerURL: "https://sonarcloud.io", DashboardURL: "https://sonarcloud.io/dashboard?id=" + config.ProjectKey + "&branch=other", CETaskID: "AY1"}, config, "local-aaaaaaaaaaaa-0123456789abcdef"); err == nil {
+		t.Fatal("wrong dashboard branch should fail")
+	}
 
 	raw := RawIssue{
 		Key: "issue-1", Rule: "go:S1", Type: "CODE_SMELL", Severity: "MAJOR",
@@ -242,7 +575,7 @@ func TestScannerMetadataAndFindingsNormalization(t *testing.T) {
 		Message: "Fix this.", Impacts: []struct {
 			SoftwareQuality string `json:"softwareQuality"`
 			Severity        string `json:"severity"`
-		}{{SoftwareQuality: "MAINTAINABILITY", Severity: "MEDIUM"}},
+		}{{SoftwareQuality: "MAINTAINABILITY", Severity: "MEDIUM"}, {SoftwareQuality: "", Severity: ""}},
 	}
 	findings, err := NormalizeFindings([]RawIssue{raw}, config, "local-aaaaaaaaaaaa-0123456789abcdef")
 	if err != nil {
@@ -270,6 +603,7 @@ func TestScannerMetadataAndFindingsNormalization(t *testing.T) {
 		{Key: "k", Rule: "r", Type: "BUG", Severity: "MAJOR", Component: "other:a", Project: config.ProjectKey, Message: "m"},
 		{Key: "k", Rule: "r", Type: "BUG", Severity: "MAJOR", Component: config.ProjectKey + ":../a", Project: config.ProjectKey, Message: "m"},
 		{Key: "k", Rule: "r", Type: "UNKNOWN", Severity: "MAJOR", Component: config.ProjectKey + ":a", Project: config.ProjectKey, Message: "m"},
+		{Key: "k", Rule: "r", Type: "BUG", Severity: "MAJOR", Component: config.ProjectKey + ":a", Project: config.ProjectKey, Message: "m", Line: -1},
 	} {
 		if _, err := NormalizeFindings([]RawIssue{invalid}, config, "local-aaaaaaaaaaaa-0123456789abcdef"); err == nil {
 			t.Errorf("expected invalid issue rejection: %+v", invalid)
@@ -295,55 +629,6 @@ func TestGateNormalizationAndResultValidation(t *testing.T) {
 	result.Finalize()
 	if err := result.Validate(); err != nil {
 		t.Fatalf("valid result rejected: %v", err)
-	}
-	invalid := result
-	invalid.ExitCode = 9
-	if err := invalid.Validate(); err == nil {
-		t.Fatal("exit/status mismatch should fail validation")
-	}
-	invalid = result
-	invalid.Advisory = false
-	if err := invalid.Validate(); err == nil {
-		t.Fatal("non-advisory result should fail validation")
-	}
-	invalid = result
-	invalid.Findings = []Finding{{Key: "x"}}
-	if err := invalid.Validate(); err == nil {
-		t.Fatal("findings total mismatch should fail validation")
-	}
-}
-
-func TestResultValidationRejectsMalformedContractFields(t *testing.T) {
-	base := NewResult(ModePreflight, "2026-12-30T12:00:00Z")
-	base.Candidate.CommitSHA = testCandidateSHA
-	base.Finalize()
-	if err := base.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	cases := []struct {
-		name   string
-		mutate func(*Result)
-	}{
-		{name: "schema", mutate: func(r *Result) { r.SchemaVersion = 2 }},
-		{name: "contract", mutate: func(r *Result) { r.Contract = "other" }},
-		{name: "mode", mutate: func(r *Result) { r.Mode = "other" }},
-		{name: "status", mutate: func(r *Result) { r.Status = "other" }},
-		{name: "exit", mutate: func(r *Result) { r.ExitCode = 9 }},
-		{name: "advisory", mutate: func(r *Result) { r.Advisory = false }},
-		{name: "generatedAt", mutate: func(r *Result) { r.GeneratedAt = "not-a-time" }},
-		{name: "coverage", mutate: func(r *Result) { r.Scope.Coverage = "other" }},
-		{name: "findingsStatus", mutate: func(r *Result) { r.FindingsStatus = "other" }},
-		{name: "findingsTotal", mutate: func(r *Result) { r.FindingsTotal = 2 }},
-		{name: "limitations", mutate: func(r *Result) { r.Limitations = nil }},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			clone := base
-			tc.mutate(&clone)
-			if err := clone.Validate(); err == nil {
-				t.Fatal("expected validation failure")
-			}
-		})
 	}
 	for status, want := range map[string]int{
 		StatusPassed: 0, StatusInvalid: 1, StatusBlocked: 2, StatusUnavailable: 3,

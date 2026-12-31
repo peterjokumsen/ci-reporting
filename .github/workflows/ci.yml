@@ -144,7 +144,7 @@ jobs:
       - name: SonarCloud analysis
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         with:
-          # Kept in sync with config/sonar-scanner.json by contract tests.
+          # Kept in sync with embedded scanner pin in internal/sonarlocal by contract tests.
           scannerVersion: 8.5.0.16571
           args: >
             -Dsonar.organization=${{ steps.auth.outputs.organization }}

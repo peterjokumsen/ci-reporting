@@ -7,18 +7,20 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
 
 const (
-	// ContractName identifies the versioned local result document.
+	// ContractName identifies the local result document.
 	ContractName = "sonar-local-result"
 
 	ModePreflight = "preflight"
@@ -47,18 +49,39 @@ const (
 	CoverageStatusInvalid   = "invalid"
 	CoverageStatusStale     = "stale"
 
-	GateNotEvaluated = "not-evaluated"
+	LanguageGo         = "go"
+	LanguageJavaScript = "javascript"
+	LanguageTypeScript = "typescript"
+	LanguagePython     = "python"
+
+	FormatGoCoverprofile = "go-coverprofile"
+	FormatLCOV           = "lcov"
+	FormatCobertura      = "cobertura"
+
+	NotEvaluated           = "not-evaluated"
+	CapabilityNotEvaluated = NotEvaluated
+	CapabilityUnknown      = "unknown"
+	PlanFree               = "FREE"
+	PlanOSS                = "OSS"
+	PlanPaid               = "PAID"
+	PlanTeam               = "TEAM"
+	PlanEnterprise         = "ENTERPRISE"
+	VisibilityPublic       = "public"
+	VisibilityPrivate      = "private"
+	AnalysisModeCI         = "ci-based"
+	AnalysisModeAutomatic  = "automatic"
+	BranchEligible         = "eligible"
+	BranchIneligible       = "ineligible"
+
+	GateNotEvaluated = NotEvaluated
 	GatePassed       = "passed"
 	GateFailed       = "failed"
 	GateWarning      = "warning"
 	GateUnknown      = "unknown"
 
-	FindingsNotEvaluated = "not-evaluated"
+	FindingsNotEvaluated = NotEvaluated
 	FindingsAvailable    = "available"
 	FindingsUnavailable  = "unavailable"
-
-	PlanTeam       = "TEAM"
-	PlanEnterprise = "ENTERPRISE"
 
 	LocalAnalysisUploadNotice = "Cloud submission uploads repository source files and coverage/analysis data to SonarCloud; run only with explicit authorization."
 )
@@ -71,26 +94,27 @@ var DefaultLimitations = []string{
 	"A local analysis never creates projects, changes settings, deletes branches/analyses or changes authentication.",
 }
 
-// Result is the versioned machine-readable local Sonar result contract.
+// Result is the canonical machine-readable local Sonar result contract.
 type Result struct {
-	SchemaVersion  int           `json:"schemaVersion"`
-	Contract       string        `json:"contract"`
-	Mode           string        `json:"mode"`
-	Status         string        `json:"status"`
-	ExitCode       int           `json:"exitCode"`
-	Advisory       bool          `json:"advisory"`
-	GeneratedAt    string        `json:"generatedAt"`
-	Candidate      Candidate     `json:"candidate"`
-	Project        Project       `json:"project"`
-	Submission     Submission    `json:"submission"`
-	Scope          Scope         `json:"scope"`
-	Task           *TaskEvidence `json:"task"`
-	Gate           Gate          `json:"gate"`
-	FindingsStatus string        `json:"findingsStatus"`
-	FindingsTotal  int           `json:"findingsTotal"`
-	Findings       []Finding     `json:"findings"`
-	Diagnostics    []Diagnostic  `json:"diagnostics"`
-	Limitations    []string      `json:"limitations"`
+	SchemaVersion  int                `json:"schemaVersion"`
+	Contract       string             `json:"contract"`
+	Mode           string             `json:"mode"`
+	Status         string             `json:"status"`
+	ExitCode       int                `json:"exitCode"`
+	Advisory       bool               `json:"advisory"`
+	GeneratedAt    string             `json:"generatedAt"`
+	Candidate      Candidate          `json:"candidate"`
+	Project        Project            `json:"project"`
+	Submission     Submission         `json:"submission"`
+	Scope          Scope              `json:"scope"`
+	Capability     CapabilityEvidence `json:"capability"`
+	Task           *TaskEvidence      `json:"task"`
+	Gate           Gate               `json:"gate"`
+	FindingsStatus string             `json:"findingsStatus"`
+	FindingsTotal  int                `json:"findingsTotal"`
+	Findings       []Finding          `json:"findings"`
+	Diagnostics    []Diagnostic       `json:"diagnostics"`
+	Limitations    []string           `json:"limitations"`
 }
 
 // Candidate identifies the clean committed local candidate and reference baseline.
@@ -116,6 +140,15 @@ type Project struct {
 	NamespacePrefix string `json:"namespacePrefix"`
 }
 
+// CapabilityEvidence records detected SonarCloud plan, project visibility and
+// analysis-mode eligibility.
+type CapabilityEvidence struct {
+	Plan              string `json:"plan"`
+	ProjectVisibility string `json:"projectVisibility"`
+	AnalysisMode      string `json:"analysisMode"`
+	BranchAnalysis    string `json:"branchAnalysis"`
+}
+
 // Submission reports whether cloud upload was requested/attempted and whether
 // developer credentials were configured. It never contains credential values.
 type Submission struct {
@@ -133,17 +166,20 @@ type Scope struct {
 // CoverageReport records one declared coverage report.
 type CoverageReport struct {
 	Language string `json:"language"`
+	Format   string `json:"format"`
 	Path     string `json:"path"`
 	Status   string `json:"status"`
 	Bytes    int64  `json:"bytes"`
 	SHA256   string `json:"sha256"`
 }
 
-// TaskEvidence records the exact Compute Engine task and analysis ID.
+// TaskEvidence records the exact Compute Engine task, analysis ID and verified
+// candidate revision.
 type TaskEvidence struct {
 	ID         string `json:"id"`
 	Status     string `json:"status"`
 	AnalysisID string `json:"analysisId"`
+	Revision   string `json:"revision,omitempty"`
 }
 
 // Gate records exact-analysis quality gate evidence.
@@ -191,17 +227,23 @@ type Diagnostic struct {
 // NewResult initializes a conservative result document.
 func NewResult(mode, generatedAt string) Result {
 	return Result{
-		SchemaVersion:  ResultSchemaVersion,
-		Contract:       ContractName,
-		Mode:           mode,
-		Status:         StatusPassed,
-		ExitCode:       ExitSuccess,
-		Advisory:       true,
-		GeneratedAt:    generatedAt,
-		Candidate:      Candidate{Baseline: Baseline{}},
-		Project:        Project{},
-		Submission:     Submission{},
-		Scope:          Scope{Coverage: CoverageUnavailable, Reports: []CoverageReport{}},
+		SchemaVersion: ResultSchemaVersion,
+		Contract:      ContractName,
+		Mode:          mode,
+		Status:        StatusPassed,
+		ExitCode:      ExitSuccess,
+		Advisory:      true,
+		GeneratedAt:   generatedAt,
+		Candidate:     Candidate{Baseline: Baseline{}},
+		Project:       Project{},
+		Submission:    Submission{},
+		Scope:         Scope{Coverage: CoverageUnavailable, Reports: []CoverageReport{}},
+		Capability: CapabilityEvidence{
+			Plan:              CapabilityNotEvaluated,
+			ProjectVisibility: CapabilityNotEvaluated,
+			AnalysisMode:      CapabilityNotEvaluated,
+			BranchAnalysis:    CapabilityNotEvaluated,
+		},
 		Task:           nil,
 		Gate:           Gate{Status: GateNotEvaluated, Conditions: []GateCondition{}},
 		FindingsStatus: FindingsNotEvaluated,
@@ -289,8 +331,82 @@ func statusRank(status string) int {
 	}
 }
 
+// ValidateCoverageLanguageFormat rejects relabeling coverage formats as other
+// languages and enforces the supported format matrix.
+func ValidateCoverageLanguageFormat(language, format string) error {
+	switch language {
+	case LanguageGo:
+		if format == FormatGoCoverprofile {
+			return nil
+		}
+	case LanguageJavaScript, LanguageTypeScript:
+		if format == FormatLCOV {
+			return nil
+		}
+	case LanguagePython:
+		if format == FormatCobertura {
+			return nil
+		}
+	default:
+		return fmt.Errorf("coverage language %q is not supported", language)
+	}
+	return fmt.Errorf("coverage language %q cannot use report format %q", language, format)
+}
+
+// ValidateCoverageReportData validates report content according to its format.
+func ValidateCoverageReportData(format string, data []byte) error {
+	switch format {
+	case FormatGoCoverprofile:
+		return ParseGoCoverage(data)
+	case FormatLCOV:
+		return ParseLCOV(data)
+	case FormatCobertura:
+		return ParseCobertura(data)
+	default:
+		return fmt.Errorf("coverage report format %q is not supported", format)
+	}
+}
+
+// ParseResult strictly parses and validates a result JSON document, rejecting
+// unknown fields, trailing content and unsupported schema versions.
+func ParseResult(data []byte) (Result, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	var result Result
+	if err := decoder.Decode(&result); err != nil {
+		return Result{}, fmt.Errorf("parse sonar-local result: %w", err)
+	}
+	var extra any
+	if decoder.Decode(&extra) != io.EOF {
+		return Result{}, errors.New("parse sonar-local result: unexpected trailing content")
+	}
+	if err := result.Validate(); err != nil {
+		return Result{}, err
+	}
+	return result, nil
+}
+
 // Validate checks result invariants independent of external systems.
 func (r Result) Validate() error {
+	if err := validateResultIdentity(r); err != nil {
+		return err
+	}
+	if err := validateResultScope(r); err != nil {
+		return err
+	}
+	if err := r.Capability.Validate(); err != nil {
+		return err
+	}
+	if err := validateTaskEvidence(r); err != nil {
+		return err
+	}
+	if err := validateGate(r.Gate); err != nil {
+		return err
+	}
+	return validateResultEvidence(r)
+}
+
+func validateResultIdentity(r Result) error {
 	if r.SchemaVersion != ResultSchemaVersion {
 		return fmt.Errorf("schemaVersion = %d, want %d", r.SchemaVersion, ResultSchemaVersion)
 	}
@@ -315,17 +431,202 @@ func (r Result) Validate() error {
 	if _, err := time.Parse(time.RFC3339, r.GeneratedAt); err != nil {
 		return fmt.Errorf("generatedAt: %w", err)
 	}
+	return nil
+}
+
+func validateResultScope(r Result) error {
 	if r.Scope.Coverage != CoverageFull && r.Scope.Coverage != CoveragePartial && r.Scope.Coverage != CoverageUnavailable {
 		return fmt.Errorf("scope.coverage = %q", r.Scope.Coverage)
 	}
 	if r.FindingsStatus != FindingsNotEvaluated && r.FindingsStatus != FindingsAvailable && r.FindingsStatus != FindingsUnavailable {
 		return fmt.Errorf("findingsStatus = %q", r.FindingsStatus)
 	}
+	for _, report := range r.Scope.Reports {
+		if err := validateCoverageReport(report); err != nil {
+			return err
+		}
+	}
+	if got := ComputeCoverageStatus(r.Scope.Reports); r.Scope.Coverage != got {
+		return fmt.Errorf("scope.coverage = %q, but reports compute %q", r.Scope.Coverage, got)
+	}
+	return nil
+}
+
+func validateResultEvidence(r Result) error {
 	if r.FindingsTotal != len(r.Findings) {
 		return fmt.Errorf("findingsTotal = %d, findings = %d", r.FindingsTotal, len(r.Findings))
 	}
+	for _, finding := range r.Findings {
+		if err := validateFinding(finding); err != nil {
+			return err
+		}
+	}
+	for _, diagnostic := range r.Diagnostics {
+		if err := validateDiagnostic(diagnostic); err != nil {
+			return err
+		}
+	}
 	if len(r.Limitations) == 0 {
 		return errors.New("limitations must disclose advisory semantics")
+	}
+	return nil
+}
+
+func validateDiagnostic(diagnostic Diagnostic) error {
+	if diagnostic.Code == "" || diagnostic.Message == "" {
+		return errors.New("diagnostic code/message is required")
+	}
+	if diagnostic.Severity != "info" && diagnostic.Severity != "warning" && diagnostic.Severity != "error" {
+		return fmt.Errorf("diagnostic severity = %q", diagnostic.Severity)
+	}
+	return nil
+}
+
+func validateCoverageReport(report CoverageReport) error {
+	if err := validateRelativePath("coverage report path", report.Path); err != nil {
+		return err
+	}
+	if err := ValidateCoverageLanguageFormat(report.Language, report.Format); err != nil {
+		return err
+	}
+	switch report.Status {
+	case CoverageStatusAvailable:
+		if report.Bytes <= 0 || !shaPattern.MatchString(report.SHA256) {
+			return fmt.Errorf("coverage report %s has invalid size/digest", report.Path)
+		}
+	case CoverageStatusMissing, CoverageStatusInvalid, CoverageStatusStale:
+		if report.Bytes != 0 || report.SHA256 != "" {
+			return fmt.Errorf("coverage report %s with status %s must not include size/digest", report.Path, report.Status)
+		}
+	default:
+		return fmt.Errorf("coverage report %s has invalid status %q", report.Path, report.Status)
+	}
+	return nil
+}
+
+// Validate verifies capability evidence enums and deterministic coherence.
+func (c CapabilityEvidence) Validate() error {
+	planAllowed := map[string]bool{
+		CapabilityNotEvaluated: true, CapabilityUnknown: true,
+		PlanFree: true, PlanOSS: true, PlanPaid: true, PlanTeam: true, PlanEnterprise: true,
+	}
+	if !planAllowed[c.Plan] {
+		return fmt.Errorf("capability.plan = %q", c.Plan)
+	}
+	visibilityAllowed := map[string]bool{
+		CapabilityNotEvaluated: true, CapabilityUnknown: true, VisibilityPublic: true, VisibilityPrivate: true,
+	}
+	if !visibilityAllowed[c.ProjectVisibility] {
+		return fmt.Errorf("capability.projectVisibility = %q", c.ProjectVisibility)
+	}
+	modeAllowed := map[string]bool{
+		CapabilityNotEvaluated: true, CapabilityUnknown: true, AnalysisModeCI: true, AnalysisModeAutomatic: true,
+	}
+	if !modeAllowed[c.AnalysisMode] {
+		return fmt.Errorf("capability.analysisMode = %q", c.AnalysisMode)
+	}
+	branchAllowed := map[string]bool{
+		CapabilityNotEvaluated: true, CapabilityUnknown: true, BranchEligible: true, BranchIneligible: true,
+	}
+	if !branchAllowed[c.BranchAnalysis] {
+		return fmt.Errorf("capability.branchAnalysis = %q", c.BranchAnalysis)
+	}
+	if c.Plan == PlanFree && c.BranchAnalysis == BranchEligible {
+		return errors.New("capability FREE plan cannot be branch-analysis eligible")
+	}
+	if c.Plan == PlanOSS && c.ProjectVisibility != VisibilityPublic && c.BranchAnalysis == BranchEligible {
+		return errors.New("capability OSS branch analysis requires a verified public project")
+	}
+	if c.AnalysisMode != AnalysisModeCI && c.BranchAnalysis == BranchEligible {
+		return errors.New("capability branch analysis eligibility requires ci-based analysis mode")
+	}
+	if c.BranchAnalysis == BranchEligible {
+		switch c.Plan {
+		case PlanOSS, PlanPaid, PlanTeam, PlanEnterprise:
+		default:
+			return fmt.Errorf("capability plan %q cannot be branch-analysis eligible", c.Plan)
+		}
+	}
+	return nil
+}
+
+func validateTaskEvidence(r Result) error {
+	if r.Task == nil {
+		return validateTaskAbsent(r)
+	}
+	if strings.TrimSpace(r.Task.ID) == "" || strings.TrimSpace(r.Task.Status) == "" {
+		return errors.New("task evidence requires id and status")
+	}
+	if err := validateTaskRevision(r); err != nil {
+		return err
+	}
+	return validateTaskAnalysisEvidence(r)
+}
+
+func validateTaskAbsent(r Result) error {
+	if r.Gate.Status != GateNotEvaluated || r.FindingsStatus == FindingsAvailable {
+		return errors.New("gate/findings evidence requires task evidence")
+	}
+	return nil
+}
+
+func validateTaskRevision(r Result) error {
+	if r.Task.Revision == "" {
+		return nil
+	}
+	revision, ok := NormalizeSHA(r.Task.Revision)
+	if !ok {
+		return fmt.Errorf("task revision %q is not a normalized commit SHA", r.Task.Revision)
+	}
+	candidate, ok := NormalizeSHA(r.Candidate.CommitSHA)
+	if !ok || revision != candidate {
+		return fmt.Errorf("task revision %s does not match candidate commit %s", revision, r.Candidate.CommitSHA)
+	}
+	return nil
+}
+
+func validateTaskAnalysisEvidence(r Result) error {
+	if r.Gate.Status == GateNotEvaluated && r.FindingsStatus != FindingsAvailable {
+		return nil
+	}
+	if r.Task.AnalysisID == "" {
+		return errors.New("task analysisId is required when gate/findings evidence is evaluated")
+	}
+	if r.Task.Revision == "" || r.Task.Revision != r.Candidate.CommitSHA {
+		return errors.New("verified task revision is required when gate/findings evidence is evaluated")
+	}
+	return nil
+}
+
+func validateGate(gate Gate) error {
+	switch gate.Status {
+	case GateNotEvaluated, GatePassed, GateFailed, GateWarning, GateUnknown:
+	default:
+		return fmt.Errorf("gate.status = %q", gate.Status)
+	}
+	for _, condition := range gate.Conditions {
+		if condition.MetricKey == "" || condition.Status == "" {
+			return errors.New("gate condition requires metricKey and status")
+		}
+	}
+	return nil
+}
+
+func validateFinding(finding Finding) error {
+	if finding.Key == "" || finding.Rule == "" || finding.Message == "" || finding.Link == "" {
+		return errors.New("finding requires key, rule, message and link")
+	}
+	if !allowedFindingTypes[finding.Type] {
+		return fmt.Errorf("finding %s has invalid type %q", finding.Key, finding.Type)
+	}
+	if finding.Severity == "" {
+		return fmt.Errorf("finding %s is missing severity", finding.Key)
+	}
+	if finding.File == "" || strings.HasPrefix(finding.File, "/") || strings.Contains(finding.File, "\\") || hasParentSegment(finding.File) {
+		return fmt.Errorf("finding %s has unsafe file path %q", finding.Key, finding.File)
+	}
+	if finding.Line != nil && *finding.Line < 1 {
+		return fmt.Errorf("finding %s has invalid line %d", finding.Key, *finding.Line)
 	}
 	return nil
 }
@@ -390,6 +691,7 @@ var (
 	goCoverageLinePattern = regexp.MustCompile(`^.+:[0-9]+\.[0-9]+,[0-9]+\.[0-9]+ [0-9]+ [0-9]+$`)
 	goCoverageModePattern = regexp.MustCompile(`^mode: (set|count|atomic)$`)
 	shaPattern            = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	lcovDAPattern         = regexp.MustCompile(`^DA:[0-9]+,([0-9]+|-)?$`)
 )
 
 // ParseGoCoverage validates a Go coverage profile and requires real records.
@@ -415,35 +717,181 @@ func ParseGoCoverage(data []byte) error {
 	return nil
 }
 
+type lcovState struct {
+	sources int
+	records int
+	ends    int
+	open    bool
+}
+
 // ParseLCOV validates an LCOV report and requires at least one source and DA record.
 func ParseLCOV(data []byte) error {
-	sources, records, ends := 0, 0, 0
+	state := &lcovState{}
 	scanner := bufio.NewScanner(bytes.NewReader(data))
+	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		switch {
-		case strings.HasPrefix(line, "SF:"):
-			if strings.TrimSpace(strings.TrimPrefix(line, "SF:")) == "" {
-				return errors.New("LCOV contains an empty SF source entry")
-			}
-			sources++
-		case strings.HasPrefix(line, "DA:"):
-			if strings.TrimSpace(strings.TrimPrefix(line, "DA:")) == "" {
-				return errors.New("LCOV contains an empty DA record")
-			}
-			records++
-		case line == "end_of_record":
-			ends++
+		if err := state.consume(strings.TrimSpace(scanner.Text())); err != nil {
+			return err
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		return fmt.Errorf("read LCOV: %w", err)
 	}
-	if sources == 0 || records == 0 {
+	return state.validate()
+}
+
+func (s *lcovState) consume(line string) error {
+	switch {
+	case strings.HasPrefix(line, "SF:"):
+		return s.openSource(line)
+	case strings.HasPrefix(line, "DA:"):
+		return s.recordLine(line)
+	case line == "end_of_record":
+		return s.endSource()
+	}
+	return nil
+}
+
+func (s *lcovState) openSource(line string) error {
+	if s.open {
+		return errors.New("LCOV source record missing end_of_record")
+	}
+	if strings.TrimSpace(strings.TrimPrefix(line, "SF:")) == "" {
+		return errors.New("LCOV contains an empty SF source entry")
+	}
+	s.open = true
+	s.sources++
+	return nil
+}
+
+func (s *lcovState) recordLine(line string) error {
+	if !s.open || !lcovDAPattern.MatchString(line) {
+		return fmt.Errorf("LCOV contains invalid DA record %q", line)
+	}
+	s.records++
+	return nil
+}
+
+func (s *lcovState) endSource() error {
+	if !s.open {
+		return errors.New("LCOV contains end_of_record without an open source record")
+	}
+	s.open = false
+	s.ends++
+	return nil
+}
+
+func (s *lcovState) validate() error {
+	if s.open {
+		return errors.New("LCOV report has an unclosed source record")
+	}
+	if s.sources == 0 || s.records == 0 {
 		return errors.New("LCOV report contains no source/line coverage records")
 	}
-	if ends == 0 || ends != sources {
+	if s.ends == 0 || s.ends != s.sources {
 		return errors.New("LCOV report is incomplete: mismatched end_of_record markers")
+	}
+	return nil
+}
+
+type coberturaState struct {
+	rootSeen bool
+	classes  int
+	lines    int
+}
+
+// ParseCobertura validates a Python Cobertura XML report and requires real
+// class and line records with safe relative or absolute file references.
+func ParseCobertura(data []byte) error {
+	decoder := xml.NewDecoder(bytes.NewReader(data))
+	state := &coberturaState{}
+	for {
+		token, err := decoder.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("invalid Cobertura XML: %w", err)
+		}
+		start, ok := token.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		if err := state.consume(start); err != nil {
+			return err
+		}
+	}
+	return state.validate()
+}
+
+func (s *coberturaState) consume(start xml.StartElement) error {
+	switch start.Name.Local {
+	case "coverage":
+		if s.rootSeen {
+			return errors.New("Cobertura report has multiple coverage roots")
+		}
+		s.rootSeen = true
+	case "class":
+		s.classes++
+		return validateCoberturaClass(start)
+	case "line":
+		return s.consumeLine(start)
+	}
+	return nil
+}
+
+func validateCoberturaClass(start xml.StartElement) error {
+	filename := ""
+	for _, attr := range start.Attr {
+		if attr.Name.Local == "filename" {
+			filename = strings.TrimSpace(attr.Value)
+		}
+	}
+	if filename == "" || strings.Contains(filename, "\x00") || strings.Contains(filename, "\\") {
+		return errors.New("Cobertura class is missing a valid filename")
+	}
+	return nil
+}
+
+func (s *coberturaState) consumeLine(start xml.StartElement) error {
+	hits, number := -1, -1
+	for _, attr := range start.Attr {
+		switch attr.Name.Local {
+		case "hits":
+			value, err := parseCoberturaInt("hits", attr.Value, 0)
+			if err != nil {
+				return err
+			}
+			hits = value
+		case "number":
+			value, err := parseCoberturaInt("number", attr.Value, 1)
+			if err != nil {
+				return err
+			}
+			number = value
+		}
+	}
+	if hits < 0 || number < 1 {
+		return errors.New("Cobertura line is missing hits/number")
+	}
+	s.lines++
+	return nil
+}
+
+func parseCoberturaInt(field, raw string, minimum int) (int, error) {
+	value, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || value < minimum {
+		return 0, fmt.Errorf("Cobertura line has invalid %s %q", field, raw)
+	}
+	return value, nil
+}
+
+func (s *coberturaState) validate() error {
+	if !s.rootSeen {
+		return errors.New("Cobertura report is missing a coverage root")
+	}
+	if s.classes == 0 || s.lines == 0 {
+		return errors.New("Cobertura report contains no class/line coverage records")
 	}
 	return nil
 }
@@ -454,24 +902,26 @@ func DigestData(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// ComputeCoverageStatus requires every declared language report to be fresh
-// and valid before claiming full coverage.
+// ComputeCoverageStatus requires every declared report to be fresh and valid
+// before claiming full coverage.
 func ComputeCoverageStatus(reports []CoverageReport) string {
-	available := map[string]bool{}
-	anyAvailable := false
+	if len(reports) == 0 {
+		return CoverageUnavailable
+	}
+	available := 0
 	for _, report := range reports {
 		if report.Status == CoverageStatusAvailable {
-			available[report.Language] = true
-			anyAvailable = true
+			available++
 		}
 	}
-	if available["go"] && available["javascript"] && len(reports) == 2 {
+	switch {
+	case available == len(reports):
 		return CoverageFull
-	}
-	if anyAvailable {
+	case available > 0:
 		return CoveragePartial
+	default:
+		return CoverageUnavailable
 	}
-	return CoverageUnavailable
 }
 
 // ScannerMetadata is the parsed report-task metadata emitted by the scanner.
@@ -724,10 +1174,10 @@ func NormalizeSHA(value string) (string, bool) {
 // ValidateCoverageDigest verifies coverage report metadata integrity.
 func ValidateCoverageDigest(report CoverageReport) error {
 	if report.Status != CoverageStatusAvailable {
-		return fmt.Errorf("coverage report %s is %s", report.Language, report.Status)
+		return fmt.Errorf("coverage report %s is %s", report.Path, report.Status)
 	}
 	if report.Bytes <= 0 || !shaPattern.MatchString(report.SHA256) {
-		return fmt.Errorf("coverage report %s has invalid size/digest", report.Language)
+		return fmt.Errorf("coverage report %s has invalid size/digest", report.Path)
 	}
 	return nil
 }

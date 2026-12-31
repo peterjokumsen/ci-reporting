@@ -5,10 +5,10 @@
   "status": "findings",
   "exitCode": 5,
   "advisory": true,
-  "generatedAt": "2026-12-30T12:05:00Z",
+  "generatedAt": "2026-12-30T12:00:00Z",
   "candidate": {
     "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "branch": "feat/147-local-sonar-preflight",
+    "branch": "feat/152-sonar-local",
     "clean": true,
     "baseline": {
       "branch": "main",
@@ -16,8 +16,8 @@
     }
   },
   "project": {
-    "key": "peterjokumsen_ci-reporting",
-    "organization": "peterjokumsen",
+    "key": "example_project",
+    "organization": "example-org",
     "hostUrl": "https://sonarcloud.io",
     "targetBranch": "local-aaaaaaaaaaaa-0123456789abcdef",
     "namespacePrefix": "local-"
@@ -32,24 +32,33 @@
     "reports": [
       {
         "language": "go",
+        "format": "go-coverprofile",
         "path": "coverage/go/coverage.out",
         "status": "available",
         "bytes": 321,
         "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
       },
       {
-        "language": "javascript",
-        "path": "coverage/web/coverage-web.info",
+        "language": "python",
+        "format": "cobertura",
+        "path": "coverage/python/coverage.xml",
         "status": "available",
-        "bytes": 654,
-        "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        "bytes": 512,
+        "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
       }
     ]
+  },
+  "capability": {
+    "plan": "PAID",
+    "projectVisibility": "private",
+    "analysisMode": "ci-based",
+    "branchAnalysis": "eligible"
   },
   "task": {
     "id": "AY1234567890",
     "status": "SUCCESS",
-    "analysisId": "an-123456"
+    "analysisId": "an-123456",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   },
   "gate": {
     "status": "passed",
@@ -69,7 +78,7 @@
   "findings": [
     {
       "key": "AY-issue-1",
-      "rule": "go:S1192",
+      "rule": "python:S1481",
       "type": "CODE_SMELL",
       "severity": "MINOR",
       "impacts": [
@@ -78,10 +87,10 @@
           "severity": "LOW"
         }
       ],
-      "file": "internal/sonarlocal/example.go",
+      "file": "src/app.py",
       "line": 42,
-      "message": "Define a constant instead of duplicating this literal.",
-      "link": "https://sonarcloud.io/project/issues?branch=local-aaaaaaaaaaaa-0123456789abcdef&id=peterjokumsen_ci-reporting&issues=AY-issue-1"
+      "message": "Remove the unused local variable.",
+      "link": "https://sonarcloud.io/project/issues?branch=local-aaaaaaaaaaaa-0123456789abcdef&id=example_project&issues=AY-issue-1"
     }
   ],
   "diagnostics": [

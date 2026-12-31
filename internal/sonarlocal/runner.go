@@ -36,12 +36,23 @@ type CoveragePreparer interface {
 	Prepare(ctx context.Context, repoRoot string, config Config) (CoverageEvidence, error)
 }
 
-// ToolInfo identifies the verified cached scanner tool.
+// ToolInfo identifies the verified invocation-owned scanner tool. Close
+// releases the invocation copy and its cache lock and must be called after
+// scanner execution.
 type ToolInfo struct {
 	Path    string
 	Version string
 	Flavor  string
 	Cached  bool
+	release func() error
+}
+
+// Close releases the invocation-owned scanner distribution and cache lock.
+func (t ToolInfo) Close() error {
+	if t.release == nil {
+		return nil
+	}
+	return t.release()
 }
 
 // ToolProvider ensures the pinned scanner tool is available in the tool cache.
@@ -315,8 +326,13 @@ func (s *runState) prepareCoverage(ctx context.Context) (Result, bool) {
 	}
 	s.result.Scope.Reports = evidence.Reports
 	s.result.Scope.Coverage = ComputeCoverageStatus(evidence.Reports)
+	if coverageErr == nil {
+		if scopeErr := ValidateCoverageEvidenceConfig(s.request.Config, evidence.Reports); scopeErr != nil {
+			coverageErr = scopeErr
+		}
+	}
 	if coverageErr != nil || s.result.Scope.Coverage != CoverageFull {
-		message := "Fresh full-scope Go and Angular coverage reports are required; partial or affected-only coverage is not full parity."
+		message := "Fresh full-scope coverage reports for every configured command are required; partial or affected-only coverage is not full parity."
 		if coverageErr != nil {
 			message += " " + s.sanitize(coverageErr.Error())
 		}
@@ -399,8 +415,10 @@ func (s *runState) prepareScanner(ctx context.Context) (Result, bool) {
 		return s.fail(StatusUnavailable, "tool-unavailable", "Pinned SonarScanner tool could not be prepared: "+s.sanitize(toolErr.Error())), true
 	}
 	if tool.Path == "" {
+		_ = tool.Close()
 		return s.fail(StatusUnavailable, "tool-unavailable", "Pinned SonarScanner tool path is empty."), true
 	}
+	defer func() { _ = tool.Close() }()
 	workDir := filepath.Join(s.root, "dist", "sonar-local", "runs", s.target)
 	removeAll := s.runner.RemoveAll
 	if removeAll == nil {
@@ -466,6 +484,9 @@ func (s *runState) verifyAnalysisAndGate(ctx context.Context) (Result, bool) {
 			return s.fail(StatusBlocked, diagnosticAuthRejected, s.sanitize(analysisErr.Error())), true
 		}
 		return s.fail(StatusUnavailable, "analysis-attribution", s.sanitize(analysisErr.Error())), true
+	}
+	if s.result.Task != nil {
+		s.result.Task.Revision = s.result.Candidate.CommitSHA
 	}
 	gate, err := s.runner.Server.GetGate(ctx, s.request.Config.Organization, s.request.Config.ProjectKey, s.result.Task.AnalysisID)
 	if err != nil {

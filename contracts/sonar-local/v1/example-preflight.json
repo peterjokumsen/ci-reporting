@@ -8,7 +8,7 @@
   "generatedAt": "2026-12-30T12:00:00Z",
   "candidate": {
     "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "branch": "feat/147-local-sonar-preflight",
+    "branch": "feat/152-sonar-local",
     "clean": true,
     "baseline": {
       "branch": "main",
@@ -16,8 +16,8 @@
     }
   },
   "project": {
-    "key": "peterjokumsen_ci-reporting",
-    "organization": "peterjokumsen",
+    "key": "example_project",
+    "organization": "example-org",
     "hostUrl": "https://sonarcloud.io",
     "targetBranch": "local-aaaaaaaaaaaa-0123456789abcdef",
     "namespacePrefix": "local-"
@@ -32,6 +32,7 @@
     "reports": [
       {
         "language": "go",
+        "format": "go-coverprofile",
         "path": "coverage/go/coverage.out",
         "status": "available",
         "bytes": 321,
@@ -39,12 +40,19 @@
       },
       {
         "language": "javascript",
+        "format": "lcov",
         "path": "coverage/web/coverage-web.info",
         "status": "available",
         "bytes": 654,
         "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
       }
     ]
+  },
+  "capability": {
+    "plan": "not-evaluated",
+    "projectVisibility": "not-evaluated",
+    "analysisMode": "not-evaluated",
+    "branchAnalysis": "not-evaluated"
   },
   "task": null,
   "gate": {

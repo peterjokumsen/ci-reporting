@@ -65,14 +65,20 @@ projections above are frozen.
 ### Local developer tooling contract
 
 The local Sonar preflight/result contract is separate repository developer
-tooling, not a consumer report-viewer schema or public product API. Its v1
-schema and examples live under
-[`contracts/sonar-local/v1/`](../contracts/sonar-local/v1/result.schema.json),
-with invocation, exit codes, isolation and advisory semantics documented in
-[`docs/sonar-local.md`](sonar-local.md). The machine contract uses
-`schemaVersion: 1`, includes candidate/project/scope/task/gate/findings fields
-and never contains credentials. It does not alter the public CLI/workflow
-surface in `contracts/public-api.json`.
+tooling, not a consumer report-viewer schema or public product API. Its single
+canonical pre-v1 schema, examples, conformance fixtures and `SHA256SUMS` digest
+manifest live under
+[`contracts/sonar-local/v1/`](../contracts/sonar-local/v1/result.schema.json).
+The contract supports `go` coverprofile, LCOV (`javascript`/`typescript`) and
+Python Cobertura coverage, exact task revision/analysis provenance and explicit
+capability evidence while retaining status, exit-code, advisory and provenance
+semantics. There is no v2 contract or runtime schema-version selection; the
+intentional pre-1.0 compatibility break is communicated and pinned by exact
+release tag and digest verification. Invocation, configuration, exit codes,
+isolation, release-tag publication and advisory semantics are documented in
+[`docs/sonar-local.md`](sonar-local.md). The machine contract contains no
+credentials and does not alter the public CLI/workflow surface in
+`contracts/public-api.json`.
 
 ## Compatibility rules
 

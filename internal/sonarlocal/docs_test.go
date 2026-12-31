@@ -23,11 +23,22 @@ func TestLocalSonarDocumentationAndAgentGuidanceContract(t *testing.T) {
 		"scripts/sonar-local",
 		"scripts/prepare-go-coverage.sh",
 		"scripts/prepare-web-coverage.sh",
-		"config/sonar-scanner.json",
+		"sonar-local.json",
 		"8.5.0.16571",
 		"contracts/sonar-local/v1/result.schema.json",
 		"contracts/sonar-local/v1/example-preflight.json",
+		"contracts/sonar-local/v1/example-preflight-python.json",
+		"contracts/sonar-local/v1/example-preflight-typescript.json",
+		"contracts/sonar-local/v1/example-preflight-mixed.json",
 		"contracts/sonar-local/v1/example-submit-findings.json",
+		"contracts/sonar-local/v1/fixtures/compatibility.json",
+		"contracts/sonar-local/v1/SHA256SUMS",
+		"go-coverprofile",
+		"lcov",
+		"cobertura",
+		"sonar-project.properties",
+		"--config",
+		"--version",
 		"--submit",
 		"--target",
 		"SONAR_TOKEN",
@@ -57,7 +68,7 @@ func TestLocalSonarDocumentationAndAgentGuidanceContract(t *testing.T) {
 			t.Errorf("docs/sonar-local.md is missing %q", required)
 		}
 	}
-	for _, forbidden := range []string{"@latest", "memory" + "well", "mem" + "well"} {
+	for _, forbidden := range []string{"@latest", "contracts/sonar-local/v2", "--schema-version", "memory" + "well", "mem" + "well"} {
 		if strings.Contains(strings.ToLower(docs), forbidden) {
 			t.Errorf("docs/sonar-local.md contains forbidden text %q", forbidden)
 		}
@@ -125,6 +136,9 @@ func TestLocalSonarDocumentationAndAgentGuidanceContract(t *testing.T) {
 		if !strings.Contains(architecture, required) {
 			t.Errorf("docs/architecture.md is missing %q", required)
 		}
+	}
+	if strings.Contains(architecture, "contracts/sonar-local/v2") {
+		t.Error("docs/architecture.md must not reference obsolete v2 contract")
 	}
 	extensions := readContractFile(t, root, ".vscode/extensions.json")
 	if !strings.Contains(extensions, "SonarSource.sonarqube") {
