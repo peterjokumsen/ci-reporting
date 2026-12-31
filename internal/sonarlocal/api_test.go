@@ -68,7 +68,12 @@ func TestHTTPClientEndpointsUseBearerAndParseResponses(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(`{"organization":{"key":"org","subscription":"TEAM"}}`))
 		case "/api/components/show":
-			_, _ = w.Write([]byte(`{"component":{"key":"proj","organization":"org","qualifier":"TRK"}}`))
+			_, _ = w.Write([]byte(`{"component":{"key":"proj","organization":"org","qualifier":"TRK","visibility":"private"}}`))
+		case "/api/settings/values":
+			if r.URL.Query().Get("component") != "proj" || r.URL.Query().Get("keys") != "sonar.autoscan.enabled" {
+				t.Errorf("settings query = %q", r.URL.RawQuery)
+			}
+			_, _ = w.Write([]byte(`{"settings":[{"key":"sonar.autoscan.enabled","value":"false"}]}`))
 		case "/api/project_branches/list":
 			_, _ = w.Write([]byte(`{"branches":[{"name":"main","isMain":true},{"name":"feature","isMain":false}]}`))
 		case "/api/ce/task":
@@ -89,8 +94,12 @@ func TestHTTPClientEndpointsUseBearerAndParseResponses(t *testing.T) {
 		t.Fatalf("CheckOrganization = %+v, %v", org, err)
 	}
 	project, err := client.CheckProject(ctx, "org", "proj")
-	if err != nil || project.Key != "proj" || project.Organization != "org" || project.Qualifier != "TRK" {
+	if err != nil || project.Key != "proj" || project.Organization != "org" || project.Qualifier != "TRK" || project.Visibility != VisibilityPrivate {
 		t.Fatalf("CheckProject = %+v, %v", project, err)
+	}
+	mode, err := client.CheckAnalysisMode(ctx, "org", "proj")
+	if err != nil || mode.Mode != AnalysisModeCI || !mode.SettingPresent {
+		t.Fatalf("CheckAnalysisMode = %+v, %v", mode, err)
 	}
 	branches, err := client.ListBranches(ctx, "org", "proj")
 	if err != nil || len(branches) != 2 || branches[0].Name != "main" || !branches[0].IsMain || branches[1].Name != "feature" {
@@ -107,7 +116,7 @@ func TestHTTPClientEndpointsUseBearerAndParseResponses(t *testing.T) {
 	if authHeader != "Bearer secret-token" {
 		t.Fatalf("Authorization header = %q", authHeader)
 	}
-	if len(requests) < 5 {
+	if len(requests) < 6 {
 		t.Fatalf("requests not observed: %v", requests)
 	}
 }

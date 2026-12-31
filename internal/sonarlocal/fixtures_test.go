@@ -137,7 +137,7 @@ esac
 				Scanner:  &fakeScanner{},
 				Server: &fakeServer{
 					org:     OrganizationCapability{Subscription: PlanTeam},
-					project: ProjectCapability{Key: config.ProjectKey, Organization: config.Organization, Qualifier: "TRK"},
+					project: ProjectCapability{Key: config.ProjectKey, Organization: config.Organization, Qualifier: "TRK", Visibility: VisibilityPrivate},
 				},
 				Now:   func() time.Time { return time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC) },
 				Sleep: func(context.Context, time.Duration) error { return nil },
