@@ -66,6 +66,7 @@ type fakeSnapshotter struct {
 	verifyCalls int
 	removed     int
 	root        string
+	manifest    SnapshotManifest
 	err         error
 	verifyErr   error
 	onVerify    func(call int, snapshot CandidateSnapshot, allowed []string)
@@ -80,7 +81,7 @@ func (f *fakeSnapshotter) Create(ctx context.Context, repoRoot, commitSHA string
 	if root == "" {
 		root = repoRoot
 	}
-	return CandidateSnapshot{Root: root}, nil
+	return CandidateSnapshot{Root: root, Manifest: f.manifest}, nil
 }
 
 func (f *fakeSnapshotter) Verify(ctx context.Context, repoRoot string, snapshot CandidateSnapshot, reports []CoverageReport, config Config, allowedGenerated []string) error {
