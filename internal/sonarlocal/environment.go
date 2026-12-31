@@ -157,8 +157,7 @@ func validStructuredJSONValue(value string, depth int) bool {
 	if err := decoder.Decode(&payload); err != nil {
 		return false
 	}
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
+	if err := decoder.Decode(new(any)); err != io.EOF {
 		return false
 	}
 	return structuredJSONValueSafe(payload, depth)
@@ -218,70 +217,93 @@ func validArgumentEnvironmentValue(value string) bool {
 
 func splitEnvironmentArguments(value string) ([]string, bool) {
 	var tokens []string
-	var current strings.Builder
-	started := false
-	var quote byte
-	for index := 0; index < len(value); index++ {
-		character := value[index]
-		if character == 0 {
+	for len(value) > 0 {
+		for len(value) > 0 && isArgumentWhitespace(value[0]) {
+			value = value[1:]
+		}
+		if value == "" {
+			break
+		}
+		token, rest, ok := readEnvironmentArgument(value)
+		if !ok {
 			return nil, false
 		}
-		switch {
-		case quote == 0 && (character == ' ' || character == '\t' || character == '\n' || character == '\r'):
-			if started {
-				tokens = append(tokens, current.String())
-				current.Reset()
-				started = false
-			}
-		case quote == 0 && (character == '\'' || character == '"'):
-			quote = character
-			started = true
-		case quote != 0 && character == quote:
-			quote = 0
-		case character == '\\' && quote != '\'':
-			if index+1 >= len(value) {
-				return nil, false
-			}
-			index++
-			current.WriteByte(value[index])
-			started = true
-		default:
-			current.WriteByte(character)
-			started = true
-		}
-	}
-	if quote != 0 {
-		return nil, false
-	}
-	if started {
-		tokens = append(tokens, current.String())
+		tokens = append(tokens, token)
+		value = rest
 	}
 	return tokens, true
 }
 
-func environmentArgumentsSafe(tokens []string) bool {
-	for _, token := range tokens {
-		if isSensitiveEnvValue(token) {
-			return false
+func readEnvironmentArgument(value string) (string, string, bool) {
+	var current strings.Builder
+	var quote byte
+	for index := 0; index < len(value); index++ {
+		character := value[index]
+		if character == 0 {
+			return "", "", false
 		}
-		if strings.HasPrefix(token, "-") && isSensitiveOptionName(token) {
-			return false
+		if quote == 0 && isArgumentWhitespace(character) {
+			return current.String(), value[index+1:], true
 		}
-		separator := strings.IndexByte(token, '=')
-		if separator < 0 {
+		if quote == 0 && isArgumentQuote(character) {
+			quote = character
 			continue
 		}
-		key, value := token[:separator], token[separator+1:]
-		if isSensitiveOptionName(key) || isSensitiveEnvValue(value) {
-			return false
+		if quote != 0 && character == quote {
+			quote = 0
+			continue
 		}
-		if value != token && (strings.HasPrefix(value, "-") || strings.Contains(value, " -") || strings.Contains(value, "--")) {
-			if !validArgumentEnvironmentValue(value) {
-				return false
+		if character == '\\' && quote != '\'' {
+			if index+1 >= len(value) {
+				return "", "", false
 			}
+			index++
+		}
+		current.WriteByte(value[index])
+	}
+	if quote != 0 {
+		return "", "", false
+	}
+	return current.String(), "", true
+}
+
+func isArgumentWhitespace(character byte) bool {
+	return character == ' ' || character == '\t' || character == '\n' || character == '\r'
+}
+
+func isArgumentQuote(character byte) bool {
+	return character == '\'' || character == '"'
+}
+
+func environmentArgumentsSafe(tokens []string) bool {
+	for _, token := range tokens {
+		if !environmentArgumentSafe(token) {
+			return false
 		}
 	}
 	return true
+}
+
+func environmentArgumentSafe(token string) bool {
+	if isSensitiveEnvValue(token) || (strings.HasPrefix(token, "-") && isSensitiveOptionName(token)) {
+		return false
+	}
+	separator := strings.IndexByte(token, '=')
+	if separator < 0 {
+		return true
+	}
+	key, value := token[:separator], token[separator+1:]
+	if isSensitiveOptionName(key) || isSensitiveEnvValue(value) {
+		return false
+	}
+	if needsNestedArgumentValidation(value) {
+		return validArgumentEnvironmentValue(value)
+	}
+	return true
+}
+
+func needsNestedArgumentValidation(value string) bool {
+	return strings.HasPrefix(value, "-") || strings.Contains(value, " -") || strings.Contains(value, "--")
 }
 
 func isSensitiveOptionName(name string) bool {
