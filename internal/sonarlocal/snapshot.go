@@ -955,46 +955,52 @@ func verifySnapshotSource(snapshotRoot string, source SnapshotSourceFile) error 
 	defer func() { _ = snapshotFS.Close() }()
 	switch source.Kind {
 	case snapshotSourceRegular:
-		info, clean, err := snapshotFS.lstat(snapshotSourceResource, source.Path)
-		if err != nil {
-			return fmt.Errorf("committed snapshot source %s is missing or unsafe: %w", source.Path, err)
-		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("committed snapshot source %s was replaced", source.Path)
-		}
-		if runtime.GOOS != "windows" && (info.Mode().Perm()&0o111 != 0) != (source.Mode == "100755") {
-			return fmt.Errorf("committed snapshot source %s mode changed", source.Path)
-		}
-		data, err := snapshotFS.root.ReadFile(clean)
-		if err != nil {
-			return fmt.Errorf("committed snapshot source %s is missing or unsafe: %w", source.Path, err)
-		}
-		digest := DigestData(data)
-		if int64(len(data)) != source.Bytes || digest != source.SHA256 || digest != source.GitBlobSHA256 {
-			return fmt.Errorf("committed snapshot source %s changed", source.Path)
-		}
+		return verifySnapshotRegularSource(snapshotFS, source)
 	case snapshotSourceSymlink:
-		info, clean, err := snapshotFS.lstatFinalAllowSymlink("committed snapshot symlink", source.Path)
-		if err != nil {
-			return err
-		}
-		if info.Mode()&os.ModeSymlink == 0 {
-			return fmt.Errorf("committed snapshot symlink %s was replaced", source.Path)
-		}
-		target, err := snapshotFS.root.Readlink(clean)
-		if err != nil || target != source.LinkTarget {
-			return fmt.Errorf("committed snapshot symlink %s target changed", source.Path)
-		}
-		if DigestData([]byte(target)) != source.GitBlobSHA256 {
-			return fmt.Errorf("committed snapshot symlink %s does not match Git blob identity", source.Path)
-		}
-		if err := validateSnapshotSymlinkTarget(source.Path, target); err != nil {
-			return err
-		}
+		return verifySnapshotSymlinkSource(snapshotFS, source)
 	default:
 		return fmt.Errorf("committed snapshot source %s has unsupported kind %q", source.Path, source.Kind)
 	}
+}
+
+func verifySnapshotRegularSource(snapshotFS *repoFS, source SnapshotSourceFile) error {
+	info, clean, err := snapshotFS.lstat(snapshotSourceResource, source.Path)
+	if err != nil {
+		return fmt.Errorf("committed snapshot source %s is missing or unsafe: %w", source.Path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("committed snapshot source %s was replaced", source.Path)
+	}
+	if runtime.GOOS != "windows" && (info.Mode().Perm()&0o111 != 0) != (source.Mode == "100755") {
+		return fmt.Errorf("committed snapshot source %s mode changed", source.Path)
+	}
+	data, err := snapshotFS.root.ReadFile(clean)
+	if err != nil {
+		return fmt.Errorf("committed snapshot source %s is missing or unsafe: %w", source.Path, err)
+	}
+	digest := DigestData(data)
+	if int64(len(data)) != source.Bytes || digest != source.SHA256 || digest != source.GitBlobSHA256 {
+		return fmt.Errorf("committed snapshot source %s changed", source.Path)
+	}
 	return nil
+}
+
+func verifySnapshotSymlinkSource(snapshotFS *repoFS, source SnapshotSourceFile) error {
+	info, clean, err := snapshotFS.lstatFinalAllowSymlink("committed snapshot symlink", source.Path)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return fmt.Errorf("committed snapshot symlink %s was replaced", source.Path)
+	}
+	target, err := snapshotFS.root.Readlink(clean)
+	if err != nil || target != source.LinkTarget {
+		return fmt.Errorf("committed snapshot symlink %s target changed", source.Path)
+	}
+	if DigestData([]byte(target)) != source.GitBlobSHA256 {
+		return fmt.Errorf("committed snapshot symlink %s does not match Git blob identity", source.Path)
+	}
+	return validateSnapshotSymlinkTarget(source.Path, target)
 }
 
 func verifySnapshotTree(snapshotRoot string, expectedFiles map[string]string, allowedGenerated []string) error {
