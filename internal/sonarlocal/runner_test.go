@@ -1316,4 +1316,21 @@ func TestRunnerPostFindingsAttributionRacesFailClosed(t *testing.T) {
 		}
 		checkResult(t, result)
 	})
+	t.Run("snapshot changes during findings retrieval", func(t *testing.T) {
+		s := newScenario(t)
+		s.server.onIssues = func() {
+			s.snapshot.verifyErr = errors.New("snapshot source changed")
+		}
+		s.server.issues = []RawIssue{{Key: "issue-1", Rule: "go:S1", Type: "CODE_SMELL", Severity: "MAJOR", Component: s.config.ProjectKey + ":a.go", Project: s.config.ProjectKey, Message: "m"}}
+		request := s.request(true, "secret-token")
+		request.Target = testTarget
+		result := s.runner.Run(context.Background(), request)
+		if result.Status != StatusUnavailable || !hasDiagnostic(result, "snapshot-changed", "error") {
+			t.Fatalf("findings snapshot race result: %+v", result)
+		}
+		if result.FindingsStatus != FindingsUnavailable || len(result.Findings) != 0 {
+			t.Fatalf("racing findings must not be published: %+v", result)
+		}
+		checkResult(t, result)
+	})
 }

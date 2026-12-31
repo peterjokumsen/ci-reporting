@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 )
@@ -39,14 +40,24 @@ type SnapshotManifest struct {
 	Reports       []SnapshotReportEvidence
 }
 
-// SnapshotSourceFile records one committed tree entry verified in the snapshot.
+// SnapshotSourceFile records one committed tree entry verified in the snapshot
+// and bound to its immutable Git tree object and blob content.
 type SnapshotSourceFile struct {
-	Path       string
-	Kind       string
-	Mode       string
-	Bytes      int64
-	SHA256     string
-	LinkTarget string
+	Path          string
+	Kind          string
+	Mode          string
+	GitObjectID   string
+	GitBlobSHA256 string
+	Bytes         int64
+	SHA256        string
+	LinkTarget    string
+}
+
+type snapshotTreeEntry struct {
+	Mode     string
+	ObjectID string
+	Path     string
+	Kind     string
 }
 
 // SnapshotReportEvidence distinguishes raw prepared report bytes from the
@@ -89,6 +100,7 @@ const (
 var (
 	goCoverageRecordPattern = regexp.MustCompile(`^(.+):([0-9]+\.[0-9]+,[0-9]+\.[0-9]+ [0-9]+ [0-9]+)$`)
 	modulePathPattern       = regexp.MustCompile(`^module\s+([^\s]+)\s*$`)
+	snapshotObjectIDPattern = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 )
 
 // Create adds a detached worktree at commitSHA and copies declared coverage
@@ -177,7 +189,7 @@ func populateSnapshotWorktree(ctx context.Context, repoRoot, dir, sha string) er
 	if err := os.Remove(dir); err != nil {
 		return fmt.Errorf("prepare snapshot directory: %w", err)
 	}
-	if err := runSnapshotGit(ctx, repoRoot, "worktree", "add", "--detach", "--quiet", dir, sha); err != nil {
+	if err := runSnapshotGit(ctx, repoRoot, "worktree", "add", "--detach", "--no-checkout", "--quiet", dir, sha); err != nil {
 		return fmt.Errorf("create candidate worktree: %w", err)
 	}
 	head, err := snapshotHead(ctx, dir)
@@ -186,6 +198,9 @@ func populateSnapshotWorktree(ctx context.Context, repoRoot, dir, sha string) er
 	}
 	if head != sha {
 		return fmt.Errorf("candidate worktree HEAD %q does not match %s", head, sha)
+	}
+	if err := materializeSnapshotTree(ctx, dir, sha); err != nil {
+		return fmt.Errorf("materialize candidate snapshot: %w", err)
 	}
 	return nil
 }
@@ -293,91 +308,217 @@ func snapshotGitFileDigest(worktreeRoot string) (string, error) {
 	return DigestData(data), nil
 }
 
-func buildSnapshotSources(ctx context.Context, snapshotRoot, sha string) ([]SnapshotSourceFile, map[string]string, error) {
+func listSnapshotTree(ctx context.Context, snapshotRoot, sha string) ([]snapshotTreeEntry, error) {
 	output, err := runSnapshotGitOutput(ctx, snapshotRoot, "ls-tree", "-r", "-z", "--full-tree", sha)
 	if err != nil {
-		return nil, nil, fmt.Errorf("list committed snapshot tree: %w", err)
+		return nil, fmt.Errorf("list committed snapshot tree: %w", err)
+	}
+	entries := make([]snapshotTreeEntry, 0)
+	seen := map[string]bool{}
+	for _, record := range bytes.Split(output, []byte{0}) {
+		if len(record) == 0 {
+			continue
+		}
+		entry, err := parseSnapshotTreeRecord(record)
+		if err != nil {
+			return nil, err
+		}
+		if seen[entry.Path] {
+			return nil, fmt.Errorf("duplicate committed snapshot path %q", entry.Path)
+		}
+		seen[entry.Path] = true
+		entries = append(entries, entry)
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
+	return entries, nil
+}
+
+func parseSnapshotTreeRecord(record []byte) (snapshotTreeEntry, error) {
+	tab := bytes.IndexByte(record, '\t')
+	if tab <= 0 || tab == len(record)-1 {
+		return snapshotTreeEntry{}, errors.New("committed snapshot tree entry is malformed")
+	}
+	meta := strings.Fields(string(record[:tab]))
+	if len(meta) != 3 {
+		return snapshotTreeEntry{}, errors.New("committed snapshot tree entry metadata is malformed")
+	}
+	mode, entryType, objectID, relative := meta[0], meta[1], meta[2], string(record[tab+1:])
+	if entryType != "blob" {
+		return snapshotTreeEntry{}, fmt.Errorf("unsupported committed snapshot entry %q type %q", relative, entryType)
+	}
+	if !snapshotObjectIDPattern.MatchString(objectID) {
+		return snapshotTreeEntry{}, fmt.Errorf("unsupported committed snapshot object id %q", objectID)
+	}
+	if _, err := cleanRepoRelativePath("committed snapshot path", relative); err != nil {
+		return snapshotTreeEntry{}, err
+	}
+	if err := validateSafeRepositoryPath("committed snapshot path", relative); err != nil {
+		return snapshotTreeEntry{}, err
+	}
+	kind := ""
+	switch mode {
+	case "100644", "100755":
+		kind = snapshotSourceRegular
+	case "120000":
+		kind = snapshotSourceSymlink
+	default:
+		return snapshotTreeEntry{}, fmt.Errorf("unsupported committed snapshot entry mode %q for %q", mode, relative)
+	}
+	return snapshotTreeEntry{Mode: mode, ObjectID: objectID, Path: relative, Kind: kind}, nil
+}
+
+func materializeSnapshotTree(ctx context.Context, snapshotRoot, sha string) error {
+	entries, err := listSnapshotTree(ctx, snapshotRoot, sha)
+	if err != nil {
+		return err
+	}
+	fsRoot, err := openRepoFS(snapshotRoot)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = fsRoot.Close() }()
+	for _, entry := range entries {
+		blob, err := runSnapshotGitOutput(ctx, snapshotRoot, "cat-file", "blob", entry.ObjectID)
+		if err != nil {
+			return fmt.Errorf("read committed snapshot blob %s for %q: %w", entry.ObjectID, entry.Path, err)
+		}
+		if err := writeSnapshotTreeEntry(fsRoot, entry, blob); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeSnapshotTreeEntry(fsRoot *repoFS, entry snapshotTreeEntry, blob []byte) error {
+	clean, err := cleanRepoRelativePath(snapshotSourceResource, entry.Path)
+	if err != nil {
+		return err
+	}
+	directory := filepath.Dir(clean)
+	if directory != "." {
+		if err := fsRoot.mkdirAll("snapshot source directory", filepath.ToSlash(directory)); err != nil {
+			return err
+		}
+	}
+	switch entry.Mode {
+	case "100644", "100755":
+		permissions := os.FileMode(0o644)
+		if entry.Mode == "100755" {
+			permissions = 0o755
+		}
+		file, err := fsRoot.root.OpenFile(clean, os.O_WRONLY|os.O_CREATE|os.O_EXCL, permissions)
+		if err != nil {
+			return fmt.Errorf("materialize committed snapshot source %q: %w", entry.Path, err)
+		}
+		_, writeErr := file.Write(blob)
+		closeErr := file.Close()
+		if writeErr != nil {
+			return fmt.Errorf("write committed snapshot source %q: %w", entry.Path, writeErr)
+		}
+		if closeErr != nil {
+			return fmt.Errorf("close committed snapshot source %q: %w", entry.Path, closeErr)
+		}
+		if entry.Mode == "100755" {
+			if err := fsRoot.root.Chmod(clean, permissions); err != nil {
+				return fmt.Errorf("set committed snapshot source mode %q: %w", entry.Path, err)
+			}
+		}
+	case "120000":
+		target := string(blob)
+		if err := validateSnapshotSymlinkTarget(entry.Path, target); err != nil {
+			return err
+		}
+		if err := fsRoot.root.Symlink(target, clean); err != nil {
+			return fmt.Errorf("materialize committed snapshot symlink %q: %w", entry.Path, err)
+		}
+	default:
+		return fmt.Errorf("unsupported committed snapshot entry mode %q for %q", entry.Mode, entry.Path)
+	}
+	return nil
+}
+
+func buildSnapshotSources(ctx context.Context, snapshotRoot, sha string) ([]SnapshotSourceFile, map[string]string, error) {
+	entries, err := listSnapshotTree(ctx, snapshotRoot, sha)
+	if err != nil {
+		return nil, nil, err
 	}
 	fsRoot, err := openRepoFS(snapshotRoot)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer func() { _ = fsRoot.Close() }()
-	sources := make([]SnapshotSourceFile, 0)
+	sources := make([]SnapshotSourceFile, 0, len(entries))
 	kinds := map[string]string{}
-	for _, record := range bytes.Split(output, []byte{0}) {
-		if len(record) == 0 {
-			continue
+	for _, entry := range entries {
+		blob, err := runSnapshotGitOutput(ctx, snapshotRoot, "cat-file", "blob", entry.ObjectID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("read committed snapshot blob %s for %q: %w", entry.ObjectID, entry.Path, err)
 		}
-		mode, relative, err := parseSnapshotTreeRecord(record)
+		source, err := snapshotSourceEntry(fsRoot, entry, blob)
 		if err != nil {
 			return nil, nil, err
 		}
-		if _, exists := kinds[relative]; exists {
-			return nil, nil, fmt.Errorf("duplicate committed snapshot path %q", relative)
-		}
-		entry, err := snapshotSourceEntry(fsRoot, mode, relative)
-		if err != nil {
-			return nil, nil, err
-		}
-		sources = append(sources, entry)
-		kinds[relative] = entry.Kind
+		sources = append(sources, source)
+		kinds[entry.Path] = entry.Kind
 	}
-	sort.Slice(sources, func(i, j int) bool { return sources[i].Path < sources[j].Path })
 	return sources, kinds, nil
 }
 
-func parseSnapshotTreeRecord(record []byte) (string, string, error) {
-	tab := bytes.IndexByte(record, '\t')
-	if tab <= 0 || tab == len(record)-1 {
-		return "", "", errors.New("committed snapshot tree entry is malformed")
+func snapshotSourceEntry(fsRoot *repoFS, entry snapshotTreeEntry, blob []byte) (SnapshotSourceFile, error) {
+	source := SnapshotSourceFile{
+		Path:          entry.Path,
+		Kind:          entry.Kind,
+		Mode:          entry.Mode,
+		GitObjectID:   entry.ObjectID,
+		GitBlobSHA256: DigestData(blob),
 	}
-	meta := strings.Fields(string(record[:tab]))
-	if len(meta) != 3 {
-		return "", "", errors.New("committed snapshot tree entry metadata is malformed")
-	}
-	mode, entryType, relative := meta[0], meta[1], string(record[tab+1:])
-	if entryType != "blob" {
-		return "", "", fmt.Errorf("unsupported committed snapshot entry %q type %q", relative, entryType)
-	}
-	if _, err := cleanRepoRelativePath("committed snapshot path", relative); err != nil {
-		return "", "", err
-	}
-	return mode, relative, nil
-}
-
-func snapshotSourceEntry(fsRoot *repoFS, mode, relative string) (SnapshotSourceFile, error) {
-	switch mode {
+	switch entry.Mode {
 	case "100644", "100755":
-		data, err := fsRoot.readRegularFile(snapshotSourceResource, relative)
+		info, clean, err := fsRoot.lstat(snapshotSourceResource, entry.Path)
 		if err != nil {
 			return SnapshotSourceFile{}, err
 		}
-		return SnapshotSourceFile{
-			Path:   relative,
-			Kind:   snapshotSourceRegular,
-			Mode:   mode,
-			Bytes:  int64(len(data)),
-			SHA256: DigestData(data),
-		}, nil
+		if !info.Mode().IsRegular() {
+			return SnapshotSourceFile{}, fmt.Errorf("committed snapshot source %q is not a regular file", entry.Path)
+		}
+		if runtime.GOOS != "windows" {
+			actualExecutable := info.Mode().Perm()&0o111 != 0
+			if actualExecutable != (entry.Mode == "100755") {
+				return SnapshotSourceFile{}, fmt.Errorf("committed snapshot source %q mode does not match Git tree", entry.Path)
+			}
+		}
+		data, err := fsRoot.root.ReadFile(clean)
+		if err != nil {
+			return SnapshotSourceFile{}, fmt.Errorf("read committed snapshot source %q: %w", entry.Path, err)
+		}
+		if !bytes.Equal(data, blob) {
+			return SnapshotSourceFile{}, fmt.Errorf("committed snapshot source %q content does not match Git blob %s", entry.Path, entry.ObjectID)
+		}
+		source.Bytes = int64(len(data))
+		source.SHA256 = DigestData(data)
+		return source, nil
 	case "120000":
-		info, clean, err := fsRoot.lstatFinalAllowSymlink("committed snapshot symlink", relative)
+		info, clean, err := fsRoot.lstatFinalAllowSymlink("committed snapshot symlink", entry.Path)
 		if err != nil {
 			return SnapshotSourceFile{}, err
 		}
 		if info.Mode()&os.ModeSymlink == 0 {
-			return SnapshotSourceFile{}, fmt.Errorf("committed snapshot symlink %q is not a symbolic link", relative)
+			return SnapshotSourceFile{}, fmt.Errorf("committed snapshot symlink %q is not a symbolic link", entry.Path)
 		}
 		target, err := fsRoot.root.Readlink(clean)
 		if err != nil {
-			return SnapshotSourceFile{}, fmt.Errorf("read committed snapshot symlink %q: %w", relative, err)
+			return SnapshotSourceFile{}, fmt.Errorf("read committed snapshot symlink %q: %w", entry.Path, err)
 		}
-		if err := validateSnapshotSymlinkTarget(relative, target); err != nil {
+		if target != string(blob) {
+			return SnapshotSourceFile{}, fmt.Errorf("committed snapshot symlink %q target does not match Git blob %s", entry.Path, entry.ObjectID)
+		}
+		if err := validateSnapshotSymlinkTarget(entry.Path, target); err != nil {
 			return SnapshotSourceFile{}, err
 		}
-		return SnapshotSourceFile{Path: relative, Kind: snapshotSourceSymlink, Mode: mode, LinkTarget: target}, nil
+		source.LinkTarget = target
+		return source, nil
 	default:
-		return SnapshotSourceFile{}, fmt.Errorf("unsupported committed snapshot entry mode %q for %q", mode, relative)
+		return SnapshotSourceFile{}, fmt.Errorf("unsupported committed snapshot entry mode %q for %q", entry.Mode, entry.Path)
 	}
 }
 
@@ -622,6 +763,9 @@ func verifySnapshotBinding(ctx context.Context, rootPath string, manifest Snapsh
 	if head != sha {
 		return fmt.Errorf("isolated snapshot HEAD %s does not match candidate %s", head, sha)
 	}
+	if err := verifySnapshotManifestAgainstTree(ctx, rootPath, manifest, sha); err != nil {
+		return err
+	}
 	expectedConfigDigest, err := snapshotConfigDigest(config)
 	if err != nil {
 		return err
@@ -635,6 +779,42 @@ func verifySnapshotBinding(ctx context.Context, rootPath string, manifest Snapsh
 	}
 	if manifest.GitFileSHA256 != "" && gitFileDigest != manifest.GitFileSHA256 {
 		return errors.New("isolated snapshot git metadata changed")
+	}
+	return nil
+}
+
+func verifySnapshotManifestAgainstTree(ctx context.Context, snapshotRoot string, manifest SnapshotManifest, sha string) error {
+	entries, err := listSnapshotTree(ctx, snapshotRoot, sha)
+	if err != nil {
+		return fmt.Errorf("verify immutable snapshot tree: %w", err)
+	}
+	if len(entries) != len(manifest.Sources) {
+		return fmt.Errorf("snapshot manifest source count does not match immutable Git tree at %s", sha)
+	}
+	expected := make(map[string]SnapshotSourceFile, len(manifest.Sources))
+	for _, source := range manifest.Sources {
+		if _, duplicate := expected[source.Path]; duplicate {
+			return fmt.Errorf("snapshot manifest contains duplicate source %q", source.Path)
+		}
+		expected[source.Path] = source
+	}
+	for _, entry := range entries {
+		source, ok := expected[entry.Path]
+		if !ok {
+			return fmt.Errorf("snapshot manifest is missing immutable Git tree entry %q", entry.Path)
+		}
+		if source.Mode != entry.Mode || source.Kind != entry.Kind || source.GitObjectID != entry.ObjectID {
+			return fmt.Errorf("snapshot manifest source %q does not match immutable Git tree at %s", entry.Path, sha)
+		}
+		delete(expected, entry.Path)
+	}
+	if len(expected) > 0 {
+		paths := make([]string, 0, len(expected))
+		for path := range expected {
+			paths = append(paths, path)
+		}
+		sort.Strings(paths)
+		return fmt.Errorf("snapshot manifest source %q is not present in immutable Git tree at %s", paths[0], sha)
 	}
 	return nil
 }
@@ -765,6 +945,9 @@ func verifySnapshotSource(snapshotRoot string, source SnapshotSourceFile) error 
 	if _, err := cleanRepoRelativePath(snapshotSourceResource, source.Path); err != nil {
 		return err
 	}
+	if source.GitObjectID == "" || source.GitBlobSHA256 == "" {
+		return fmt.Errorf("committed snapshot source %s is missing immutable Git identity", source.Path)
+	}
 	snapshotFS, err := openRepoFS(snapshotRoot)
 	if err != nil {
 		return err
@@ -772,11 +955,22 @@ func verifySnapshotSource(snapshotRoot string, source SnapshotSourceFile) error 
 	defer func() { _ = snapshotFS.Close() }()
 	switch source.Kind {
 	case snapshotSourceRegular:
-		data, err := snapshotFS.readRegularFile(snapshotSourceResource, source.Path)
+		info, clean, err := snapshotFS.lstat(snapshotSourceResource, source.Path)
 		if err != nil {
 			return fmt.Errorf("committed snapshot source %s is missing or unsafe: %w", source.Path, err)
 		}
-		if int64(len(data)) != source.Bytes || DigestData(data) != source.SHA256 {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("committed snapshot source %s was replaced", source.Path)
+		}
+		if runtime.GOOS != "windows" && (info.Mode().Perm()&0o111 != 0) != (source.Mode == "100755") {
+			return fmt.Errorf("committed snapshot source %s mode changed", source.Path)
+		}
+		data, err := snapshotFS.root.ReadFile(clean)
+		if err != nil {
+			return fmt.Errorf("committed snapshot source %s is missing or unsafe: %w", source.Path, err)
+		}
+		digest := DigestData(data)
+		if int64(len(data)) != source.Bytes || digest != source.SHA256 || digest != source.GitBlobSHA256 {
 			return fmt.Errorf("committed snapshot source %s changed", source.Path)
 		}
 	case snapshotSourceSymlink:
@@ -790,6 +984,9 @@ func verifySnapshotSource(snapshotRoot string, source SnapshotSourceFile) error 
 		target, err := snapshotFS.root.Readlink(clean)
 		if err != nil || target != source.LinkTarget {
 			return fmt.Errorf("committed snapshot symlink %s target changed", source.Path)
+		}
+		if DigestData([]byte(target)) != source.GitBlobSHA256 {
+			return fmt.Errorf("committed snapshot symlink %s does not match Git blob identity", source.Path)
 		}
 		if err := validateSnapshotSymlinkTarget(source.Path, target); err != nil {
 			return err

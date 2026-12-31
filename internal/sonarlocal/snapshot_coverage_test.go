@@ -136,7 +136,7 @@ func TestSnapshotTreeAndNormalizationFailureBranches(t *testing.T) {
 		[]byte("100644 blob abc"),
 		[]byte("160000 commit abc\tvendor"),
 	} {
-		if _, _, err := parseSnapshotTreeRecord(record); err == nil {
+		if _, err := parseSnapshotTreeRecord(record); err == nil {
 			t.Errorf("parseSnapshotTreeRecord(%q) should fail", record)
 		}
 	}

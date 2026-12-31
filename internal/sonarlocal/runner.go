@@ -720,6 +720,9 @@ func (s *runState) collectFindings(ctx context.Context) (Result, bool) {
 	if normalizeErr != nil {
 		return s.fail(StatusUnavailable, "findings-invalid", "Actionable findings evidence is invalid or incompletely attributed: "+s.sanitize(normalizeErr.Error())), true
 	}
+	if result, done := s.revalidateProvenance(ctx); done {
+		return result, true
+	}
 	s.result.Findings = findings
 	s.result.FindingsTotal = len(findings)
 	s.result.FindingsStatus = FindingsAvailable
