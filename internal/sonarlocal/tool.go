@@ -18,9 +18,10 @@ import (
 
 const (
 	maxScannerDownloadBytes  = 256 << 20
-	scannerBinaryName        = "sonar-scanner"
-	scannerWindowsBinaryName = "sonar-scanner.bat"
-	scannerCacheResource     = "scanner cache"
+	scannerBinaryName           = "sonar-scanner"
+	scannerWindowsBinaryName    = "sonar-scanner.bat"
+	scannerCacheResource        = "scanner cache"
+	scannerCacheDirectoryResource = "scanner cache directory"
 )
 
 // HTTPToolCache downloads, SHA-256 verifies, extracts and caches the pinned
@@ -35,6 +36,7 @@ type scannerCacheLayout struct {
 	markerRelative string
 	binaryRelative string
 	distribution   string
+	binaryName     string
 }
 
 func newScannerCacheLayout(config Config, flavor, binaryName string) (scannerCacheLayout, error) {
@@ -56,7 +58,12 @@ func newScannerCacheLayout(config Config, flavor, binaryName string) (scannerCac
 		markerRelative: filepath.Join(rootRelative, ".verified"),
 		binaryRelative: filepath.Join(rootRelative, distribution, "bin", binaryName),
 		distribution:   distribution,
+		binaryName:     binaryName,
 	}, nil
+}
+
+func scannerCacheMarker(version, flavor, expectedDigest string) string {
+	return version + "\n" + flavor + "\n" + expectedDigest + "\n"
 }
 
 func cachedScannerTool(fsRoot *repoFS, layout scannerCacheLayout, version, flavor, expectedMarker string) (ToolInfo, bool) {
@@ -96,11 +103,11 @@ func (c HTTPToolCache) Ensure(ctx context.Context, repoRoot string, config Confi
 		return ToolInfo{}, err
 	}
 	defer func() { _ = fsRoot.Close() }()
-	expectedMarker := config.Scanner.Version + "\n" + flavor + "\n" + expectedDigest + "\n"
+	expectedMarker := scannerCacheMarker(config.Scanner.Version, flavor, expectedDigest)
 	if cached, ok := cachedScannerTool(fsRoot, layout, config.Scanner.Version, flavor, expectedMarker); ok {
 		return cached, nil
 	}
-	if err := c.downloadAndCacheScanner(ctx, fsRoot, layout, config, flavor, binaryName, expectedDigest, expectedMarker); err != nil {
+	if err := c.downloadAndCacheScanner(ctx, fsRoot, layout, config, flavor, expectedDigest); err != nil {
 		return ToolInfo{}, err
 	}
 	return ToolInfo{
@@ -111,16 +118,16 @@ func (c HTTPToolCache) Ensure(ctx context.Context, repoRoot string, config Confi
 	}, nil
 }
 
-func (c HTTPToolCache) downloadAndCacheScanner(ctx context.Context, fsRoot *repoFS, layout scannerCacheLayout, config Config, flavor, binaryName, expectedDigest, expectedMarker string) error {
+func (c HTTPToolCache) downloadAndCacheScanner(ctx context.Context, fsRoot *repoFS, layout scannerCacheLayout, config Config, flavor, expectedDigest string) error {
 	if err := fsRoot.removeAll(scannerCacheResource, layout.rootRelative); err != nil {
 		return fmt.Errorf("clean invalid scanner cache: %w", err)
 	}
 	if layout.parentRelative != "." {
-		if err := fsRoot.mkdirAll("scanner cache directory", layout.parentRelative); err != nil {
+		if err := fsRoot.mkdirAll(scannerCacheDirectoryResource, layout.parentRelative); err != nil {
 			return err
 		}
 	}
-	parent, err := fsRoot.resolveExisting("scanner cache directory", layout.parentRelative)
+	parent, err := fsRoot.resolveExisting(scannerCacheDirectoryResource, layout.parentRelative)
 	if err != nil {
 		return err
 	}
@@ -130,11 +137,12 @@ func (c HTTPToolCache) downloadAndCacheScanner(ctx context.Context, fsRoot *repo
 		return err
 	}
 	defer os.Remove(archive)
-	return extractAndInstallScanner(fsRoot, layout, archive, config.Scanner.Version, binaryName, expectedMarker)
+	expectedMarker := scannerCacheMarker(config.Scanner.Version, flavor, expectedDigest)
+	return extractAndInstallScanner(fsRoot, layout, archive, config.Scanner.Version, layout.binaryName, expectedMarker)
 }
 
 func extractAndInstallScanner(fsRoot *repoFS, layout scannerCacheLayout, archive, version, binaryName, expectedMarker string) error {
-	parent, err := fsRoot.resolveExisting("scanner cache directory", layout.parentRelative)
+	parent, err := fsRoot.resolveExisting(scannerCacheDirectoryResource, layout.parentRelative)
 	if err != nil {
 		return err
 	}
