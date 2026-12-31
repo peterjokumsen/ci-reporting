@@ -157,7 +157,7 @@ func validStructuredJSONValue(value string, depth int) bool {
 	if err := decoder.Decode(&payload); err != nil {
 		return false
 	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
+	if decoder.Decode(new(any)) != io.EOF {
 		return false
 	}
 	return structuredJSONValueSafe(payload, depth)
@@ -236,35 +236,60 @@ func splitEnvironmentArguments(value string) ([]string, bool) {
 
 func readEnvironmentArgument(value string) (string, string, bool) {
 	var current strings.Builder
-	var quote byte
-	for index := 0; index < len(value); index++ {
+	for index := 0; index < len(value); {
+		character := value[index]
+		switch {
+		case character == 0:
+			return "", "", false
+		case isArgumentQuote(character):
+			next, ok := appendQuotedArgument(value, index, character, &current)
+			if !ok {
+				return "", "", false
+			}
+			index = next
+		case isArgumentWhitespace(character):
+			return current.String(), value[index+1:], true
+		case character == '\\':
+			next, ok := appendEscapedArgumentCharacter(value, index, &current)
+			if !ok {
+				return "", "", false
+			}
+			index = next
+		default:
+			current.WriteByte(character)
+			index++
+		}
+	}
+	return current.String(), "", true
+}
+
+func appendQuotedArgument(value string, start int, quote byte, current *strings.Builder) (int, bool) {
+	for index := start + 1; index < len(value); index++ {
 		character := value[index]
 		if character == 0 {
-			return "", "", false
+			return 0, false
 		}
-		if quote == 0 && isArgumentWhitespace(character) {
-			return current.String(), value[index+1:], true
-		}
-		if quote == 0 && isArgumentQuote(character) {
-			quote = character
-			continue
-		}
-		if quote != 0 && character == quote {
-			quote = 0
-			continue
+		if character == quote {
+			return index + 1, true
 		}
 		if character == '\\' && quote != '\'' {
 			if index+1 >= len(value) {
-				return "", "", false
+				return 0, false
 			}
 			index++
+			character = value[index]
 		}
-		current.WriteByte(value[index])
+		current.WriteByte(character)
 	}
-	if quote != 0 {
-		return "", "", false
+	return 0, false
+}
+
+func appendEscapedArgumentCharacter(value string, index int, current *strings.Builder) (int, bool) {
+	if index+1 >= len(value) || value[index+1] == 0 {
+		return 0, false
 	}
-	return current.String(), "", true
+	current.WriteByte(value[index+1])
+	return index + 2, true
 }
 
 func isArgumentWhitespace(character byte) bool {

@@ -240,6 +240,8 @@ func TestCoverageEnvironmentPerVariableValueValidation(t *testing.T) {
 		{"nx options malformed nested json string", "NX_TASKS_RUNNER_OPTIONS", `{"config":"{bad}"}`, false},
 		{"nx options credential url", "NX_TASKS_RUNNER_OPTIONS", `{"registry":"https://user:pass@registry.invalid"}`, false},
 		{"pytest safe", "PYTEST_ADDOPTS", `-q --maxfail=1 --cov=src --cov-report=xml:coverage.xml -k "not integration"`, true},
+		{"pytest escaped quoted value", "PYTEST_ADDOPTS", `-k "escaped \"quote\" value"`, true},
+		{"pytest escaped space", "PYTEST_ADDOPTS", `-k foo\ bar`, true},
 		{"pytest separate password", "PYTEST_ADDOPTS", "--password sentinel-audit", false},
 		{"pytest equals password", "PYTEST_ADDOPTS", "--password=sentinel-audit", false},
 		{"pytest passwd", "PYTEST_ADDOPTS", "--passwd sentinel-audit", false},
