@@ -17,10 +17,10 @@ import (
 )
 
 const (
-	maxScannerDownloadBytes  = 256 << 20
-	scannerBinaryName           = "sonar-scanner"
-	scannerWindowsBinaryName    = "sonar-scanner.bat"
-	scannerCacheResource        = "scanner cache"
+	maxScannerDownloadBytes       = 256 << 20
+	scannerBinaryName             = "sonar-scanner"
+	scannerWindowsBinaryName      = "sonar-scanner.bat"
+	scannerCacheResource          = "scanner cache"
 	scannerCacheDirectoryResource = "scanner cache directory"
 )
 
