@@ -170,7 +170,7 @@ func runCoverageCommand(ctx context.Context, repoRoot string, command CoverageCo
 	output := &tailBuffer{max: 64 << 10}
 	cmd := exec.CommandContext(ctx, executable, command.Argv[1:]...)
 	cmd.Dir = workingDir
-	cmd.Env = nonSecretEnvironment()
+	cmd.Env = coverageEnvironment()
 	cmd.Stdout = output
 	cmd.Stderr = output
 	if runErr := cmd.Run(); runErr != nil {
@@ -342,37 +342,6 @@ func resolveConfiguredExecutable(repoRoot, workingDir, executable string) (strin
 		return "", fmt.Errorf("executable %q is not executable", executable)
 	}
 	return filepath.Join(fsRoot.rootPath, clean), nil
-}
-
-// nonSecretEnvironment returns the current environment without credential-like
-// variables so coverage build/test subprocesses never inherit unrelated secrets.
-func nonSecretEnvironment() []string {
-	env := os.Environ()
-	filtered := make([]string, 0, len(env))
-	for _, entry := range env {
-		key, _, _ := strings.Cut(entry, "=")
-		if isSensitiveEnvKey(key) {
-			continue
-		}
-		filtered = append(filtered, entry)
-	}
-	return filtered
-}
-
-func isSensitiveEnvKey(key string) bool {
-	upper := strings.ToUpper(key)
-	for _, fragment := range []string{
-		"TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL",
-		"PRIVATE_KEY", "API_KEY", "ACCESS_KEY",
-	} {
-		if strings.Contains(upper, fragment) {
-			return true
-		}
-	}
-	if strings.Contains(upper, "AUTH") && !strings.HasPrefix(upper, "GIT_AUTHOR") {
-		return true
-	}
-	return false
 }
 
 func tailString(value string, limit int) string {

@@ -458,7 +458,7 @@ func TestCommandCoveragePreparerStripsSecretsAndSupportsWorkingDirectoryAndBareC
 	envFile := filepath.Join(repo, "env.txt")
 	writeExecutable(t, filepath.Join(bin, "fake-native"), `#!/usr/bin/env bash
 set -euo pipefail
-env | sort > "$MOCK_ENV_FILE"
+env | sort > "$PWD/../env.txt"
 mkdir -p ../coverage/out
 printf 'SF:src/app.ts\nDA:1,1\nend_of_record\n' > ../coverage/out/lcov.info
 `)
@@ -484,12 +484,15 @@ printf 'SF:src/app.ts\nDA:1,1\nend_of_record\n' > ../coverage/out/lcov.info
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("MOCK_ENV_FILE", envFile)
-	t.Setenv("SAFE_MARKER", "preserved")
+	safeCache := t.TempDir()
+	unsafeMarker := "must-not-leak-marker"
+	t.Setenv("SAFE_MARKER", unsafeMarker)
+	t.Setenv("TMPDIR", safeCache)
+	t.Setenv("GOCACHE", safeCache)
 	t.Setenv("SONAR_TOKEN", "must-not-leak-sonar")
 	t.Setenv("GITHUB_TOKEN", "must-not-leak-github")
 	t.Setenv("UNRELATED_SECRET", "must-not-leak-secret")
-	t.Setenv("GIT_AUTHOR_NAME", "preserved-git-author")
+	t.Setenv("GIT_AUTHOR_NAME", "must-not-leak-git-author")
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	evidence, err := (CommandCoveragePreparer{}).Prepare(context.Background(), repo, config)
 	if err != nil {
@@ -503,12 +506,12 @@ printf 'SF:src/app.ts\nDA:1,1\nend_of_record\n' > ../coverage/out/lcov.info
 		t.Fatal(err)
 	}
 	content := string(data)
-	for _, forbidden := range []string{"must-not-leak", "SONAR_TOKEN=", "GITHUB_TOKEN=", "UNRELATED_SECRET="} {
+	for _, forbidden := range []string{"must-not-leak", "SAFE_MARKER=", "SONAR_TOKEN=", "GITHUB_TOKEN=", "UNRELATED_SECRET=", "GIT_AUTHOR_NAME="} {
 		if strings.Contains(content, forbidden) {
 			t.Fatalf("coverage build environment leaked %q:\n%s", forbidden, content)
 		}
 	}
-	for _, required := range []string{"SAFE_MARKER=preserved", "GIT_AUTHOR_NAME=preserved-git-author", "PATH="} {
+	for _, required := range []string{"GOCACHE=" + safeCache, "TMPDIR=" + safeCache, "PATH="} {
 		if !strings.Contains(content, required) {
 			t.Fatalf("coverage build environment missing %q", required)
 		}

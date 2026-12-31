@@ -35,7 +35,7 @@ func newProvenanceGitCommand(ctx context.Context, repoRoot string, args ...strin
 }
 
 func provenanceGitEnvironment() []string {
-	env := nonSecretEnvironment()
+	env := safeSubprocessEnvironment()
 	filtered := make([]string, 0, len(env)+2)
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")
