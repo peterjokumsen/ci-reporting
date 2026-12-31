@@ -43,9 +43,15 @@ screenshots or production secrets.
   shared `scripts/archive-verification.sh` (backed by the canonical `internal/release/assets/archive-verification.sh` embedded by Go tooling) helper validate checksum
   line/filename/digest format and enforce compressed (300 MiB), per-entry
   (128 MiB), total decompressed (256 MiB), entry-count, duplicate, traversal and
-  symlink/regular-file restrictions before and during extraction. Consumer
-  workflows fetch that helper from the exact resolved workflow-ref commit (and
-  revalidate the ref did not move), without checking out consumer code.
+  symlink/regular-file restrictions before and during extraction, plus a
+  bounded decompressed stream limit (320 MiB default) that is enforced while
+  reading rather than after full expansion. Filesystem entry limits count all
+  extracted files and directories, including implicit parent directories, and
+  are enforced before/during extraction so failed extractions cannot exceed the
+  configured limit. Consumer workflows fetch that helper from
+  the exact resolved workflow-ref commit bound to the executing workflow's
+  immutable `job.workflow_sha` and revalidate the ref/tag did not move, without
+  checking out consumer code.
   Release/artifact downloads stream through bounded writers; oversized responses
   are rejected while reading rather than after buffering to memory or disk.
 - **Images and untrusted evidence:** PNG dimensions are checked with
