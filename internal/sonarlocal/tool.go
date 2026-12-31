@@ -14,15 +14,22 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 const (
 	maxScannerDownloadBytes       = 256 << 20
+	maxScannerUncompressedBytes   = 512 << 20
 	scannerBinaryName             = "sonar-scanner"
 	scannerWindowsBinaryName      = "sonar-scanner.bat"
+	scannerCacheArchiveName       = "archive.zip"
 	scannerCacheResource          = "scanner cache"
 	scannerCacheDirectoryResource = "scanner cache directory"
+	scannerCacheLockDirectory     = ".cache/sonar-local/locks"
+	scannerCacheLockPollInterval  = 10 * time.Millisecond
 )
+
+var errScannerCacheLocked = errors.New("scanner cache is already locked")
 
 // HTTPToolCache downloads, SHA-256 verifies, extracts and caches the pinned
 // SonarScanner distribution. Only the tool is cached, never candidate evidence.
@@ -31,12 +38,19 @@ type HTTPToolCache struct {
 }
 
 type scannerCacheLayout struct {
-	rootRelative   string
-	parentRelative string
-	markerRelative string
-	binaryRelative string
-	distribution   string
-	binaryName     string
+	rootRelative    string
+	parentRelative  string
+	archiveRelative string
+	binaryRelative  string
+	distribution    string
+	binaryName      string
+}
+
+func (l scannerCacheLayout) withRoot(rootRelative string) scannerCacheLayout {
+	l.rootRelative = rootRelative
+	l.archiveRelative = filepath.Join(rootRelative, scannerCacheArchiveName)
+	l.binaryRelative = filepath.Join(rootRelative, l.distribution, "bin", l.binaryName)
+	return l
 }
 
 func newScannerCacheLayout(config Config, flavor, binaryName string) (scannerCacheLayout, error) {
@@ -52,27 +66,19 @@ func newScannerCacheLayout(config Config, flavor, binaryName string) (scannerCac
 		return scannerCacheLayout{}, err
 	}
 	distribution := "sonar-scanner-" + config.Scanner.Version + "-" + flavor
-	return scannerCacheLayout{
+	layout := scannerCacheLayout{
 		rootRelative:   rootRelative,
 		parentRelative: filepath.Dir(rootRelative),
-		markerRelative: filepath.Join(rootRelative, ".verified"),
 		binaryRelative: filepath.Join(rootRelative, distribution, "bin", binaryName),
 		distribution:   distribution,
 		binaryName:     binaryName,
-	}, nil
-}
-
-func scannerCacheMarker(version, flavor, expectedDigest string) string {
-	return version + "\n" + flavor + "\n" + expectedDigest + "\n"
-}
-
-func cachedScannerTool(fsRoot *repoFS, layout scannerCacheLayout, version, flavor, expectedMarker string) (ToolInfo, bool) {
-	marker, err := fsRoot.readRegularFile("scanner cache marker", layout.markerRelative)
-	if err != nil || string(marker) != expectedMarker {
-		return ToolInfo{}, false
 	}
-	info, _, err := fsRoot.lstat("cached scanner binary", layout.binaryRelative)
-	if err != nil || !info.Mode().IsRegular() {
+	layout.archiveRelative = filepath.Join(rootRelative, scannerCacheArchiveName)
+	return layout, nil
+}
+
+func cachedScannerTool(fsRoot *repoFS, layout scannerCacheLayout, version, flavor, expectedDigest string) (ToolInfo, bool) {
+	if err := verifyScannerCacheLayout(fsRoot, layout, expectedDigest); err != nil {
 		return ToolInfo{}, false
 	}
 	return ToolInfo{
@@ -103,8 +109,12 @@ func (c HTTPToolCache) Ensure(ctx context.Context, repoRoot string, config Confi
 		return ToolInfo{}, err
 	}
 	defer func() { _ = fsRoot.Close() }()
-	expectedMarker := scannerCacheMarker(config.Scanner.Version, flavor, expectedDigest)
-	if cached, ok := cachedScannerTool(fsRoot, layout, config.Scanner.Version, flavor, expectedMarker); ok {
+	release, err := lockScannerCache(ctx, fsRoot, layout)
+	if err != nil {
+		return ToolInfo{}, err
+	}
+	defer func() { _ = release() }()
+	if cached, ok := cachedScannerTool(fsRoot, layout, config.Scanner.Version, flavor, expectedDigest); ok {
 		return cached, nil
 	}
 	if err := c.downloadAndCacheScanner(ctx, fsRoot, layout, config, flavor, expectedDigest); err != nil {
@@ -118,8 +128,55 @@ func (c HTTPToolCache) Ensure(ctx context.Context, repoRoot string, config Confi
 	}, nil
 }
 
+func lockScannerCache(ctx context.Context, fsRoot *repoFS, layout scannerCacheLayout) (func() error, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := fsRoot.mkdirAll("scanner cache lock directory", scannerCacheLockDirectory); err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256([]byte(layout.rootRelative))
+	lockRelative := filepath.Join(filepath.FromSlash(scannerCacheLockDirectory), "scanner-"+hex.EncodeToString(sum[:])+".lock")
+	cleanLock, err := fsRoot.validateNoSymlinks("scanner cache lock", lockRelative, true)
+	if err != nil {
+		return nil, err
+	}
+	file, err := fsRoot.root.OpenFile(cleanLock, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open scanner cache lock: %w", err)
+	}
+	for {
+		err = lockScannerCacheFile(file)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, errScannerCacheLocked) {
+			_ = file.Close()
+			return nil, fmt.Errorf("lock scanner cache: %w", err)
+		}
+		if err := sleepContext(ctx, scannerCacheLockPollInterval); err != nil {
+			_ = file.Close()
+			return nil, err
+		}
+	}
+	released := false
+	release := func() error {
+		if released {
+			return nil
+		}
+		released = true
+		unlockErr := unlockScannerCacheFile(file)
+		closeErr := file.Close()
+		if unlockErr != nil {
+			return unlockErr
+		}
+		return closeErr
+	}
+	return release, nil
+}
+
 func (c HTTPToolCache) downloadAndCacheScanner(ctx context.Context, fsRoot *repoFS, layout scannerCacheLayout, config Config, flavor, expectedDigest string) error {
-	if err := fsRoot.removeAll(scannerCacheResource, layout.rootRelative); err != nil {
+	if err := removeScannerCacheRoot(fsRoot, layout, expectedDigest); err != nil {
 		return fmt.Errorf("clean invalid scanner cache: %w", err)
 	}
 	if layout.parentRelative != "." {
@@ -137,11 +194,10 @@ func (c HTTPToolCache) downloadAndCacheScanner(ctx context.Context, fsRoot *repo
 		return err
 	}
 	defer os.Remove(archive)
-	expectedMarker := scannerCacheMarker(config.Scanner.Version, flavor, expectedDigest)
-	return extractAndInstallScanner(fsRoot, layout, archive, config.Scanner.Version, layout.binaryName, expectedMarker)
+	return extractAndInstallScanner(fsRoot, layout, archive, config.Scanner.Version, expectedDigest)
 }
 
-func extractAndInstallScanner(fsRoot *repoFS, layout scannerCacheLayout, archive, version, binaryName, expectedMarker string) error {
+func extractAndInstallScanner(fsRoot *repoFS, layout scannerCacheLayout, archive, version, expectedDigest string) error {
 	parent, err := fsRoot.resolveExisting(scannerCacheDirectoryResource, layout.parentRelative)
 	if err != nil {
 		return err
@@ -159,18 +215,33 @@ func extractAndInstallScanner(fsRoot *repoFS, layout scannerCacheLayout, archive
 	if err := extractZipSafely(archive, extractDir); err != nil {
 		return err
 	}
-	extractedBinary := filepath.Join(extractDir, layout.distribution, "bin", binaryName)
+	extractedBinary := filepath.Join(extractDir, layout.distribution, "bin", layout.binaryName)
 	if err := prepareExtractedScanner(extractedBinary, layout); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(extractDir, ".verified"), []byte(expectedMarker), 0o644); err != nil {
-		return fmt.Errorf("write scanner cache marker: %w", err)
+	cachedArchive := filepath.Join(extractDir, scannerCacheArchiveName)
+	if _, err := os.Lstat(cachedArchive); err == nil {
+		return errors.New("scanner archive conflicts with cache archive path")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect scanner cache archive path: %w", err)
 	}
-	cacheRootPath := filepath.Join(fsRoot.rootPath, layout.rootRelative)
-	if _, err := fsRoot.validateNoSymlinks(scannerCacheResource, layout.rootRelative, true); err != nil {
-		return err
+	if err := os.Rename(archive, cachedArchive); err != nil {
+		return fmt.Errorf("retain verified scanner archive in cache: %w", err)
 	}
-	if err := os.Rename(extractDir, cacheRootPath); err != nil {
+	stagingRelative, err := filepath.Rel(fsRoot.rootPath, extractDir)
+	if err != nil {
+		return fmt.Errorf("resolve scanner staging path: %w", err)
+	}
+	stagingRelative = filepath.ToSlash(stagingRelative)
+	if err := verifyScannerCacheLayout(fsRoot, layout.withRoot(stagingRelative), expectedDigest); err != nil {
+		return fmt.Errorf("verify extracted scanner cache: %w", err)
+	}
+	if _, err := fsRoot.root.Lstat(layout.rootRelative); err == nil {
+		return errors.New("scanner cache target appeared during installation; refusing overwrite")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect scanner cache target: %w", err)
+	}
+	if err := fsRoot.root.Rename(filepath.FromSlash(stagingRelative), layout.rootRelative); err != nil {
 		return fmt.Errorf("cache scanner tool: %w", err)
 	}
 	cleanupExtract = false
@@ -267,22 +338,17 @@ func extractZipSafely(archivePath, destination string) error {
 		return fmt.Errorf("open scanner archive: %w", err)
 	}
 	defer reader.Close()
-	if len(reader.File) == 0 || len(reader.File) > 10000 {
-		return errors.New("scanner archive has an invalid number of entries")
+	if _, err := indexScannerArchive(&reader.Reader); err != nil {
+		return err
 	}
 	base, err := filepath.Abs(destination)
 	if err != nil {
 		return fmt.Errorf("resolve extraction root: %w", err)
 	}
-	var total uint64
 	for _, entry := range reader.File {
 		target, entryErr := safeArchiveTarget(base, entry)
 		if entryErr != nil {
 			return entryErr
-		}
-		total += entry.UncompressedSize64
-		if total > 512<<20 {
-			return errors.New("scanner archive exceeds uncompressed size limit")
 		}
 		if entry.FileInfo().IsDir() {
 			if err := os.MkdirAll(target, 0o755); err != nil {
@@ -298,18 +364,14 @@ func extractZipSafely(archivePath, destination string) error {
 }
 
 func safeArchiveTarget(base string, entry *zip.File) (string, error) {
-	name := entry.Name
-	if name == "" || strings.Contains(name, "\\") || strings.HasPrefix(name, "/") || hasParentSegment(name) {
-		return "", fmt.Errorf("scanner archive contains unsafe path %q", name)
-	}
-	mode := entry.Mode()
-	if mode&os.ModeSymlink != 0 || (!mode.IsRegular() && !mode.IsDir()) {
-		return "", fmt.Errorf("scanner archive contains unsupported entry %q", name)
+	name, err := scannerArchiveEntryPath(entry)
+	if err != nil {
+		return "", err
 	}
 	target := filepath.Join(base, filepath.FromSlash(name))
 	relative, err := filepath.Rel(base, target)
-	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("scanner archive path escapes extraction root: %q", name)
+	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || relative == "." {
+		return "", fmt.Errorf("scanner archive path escapes extraction root: %q", entry.Name)
 	}
 	return target, nil
 }
@@ -331,7 +393,7 @@ func extractZipFile(entry *zip.File, target string) error {
 		_ = input.Close()
 		return fmt.Errorf("create scanner file %q: %w", entry.Name, err)
 	}
-	_, copyErr := io.Copy(output, io.LimitReader(input, 512<<20))
+	_, copyErr := io.Copy(output, io.LimitReader(input, maxScannerUncompressedBytes))
 	closeInputErr := input.Close()
 	closeOutputErr := output.Close()
 	if copyErr != nil {

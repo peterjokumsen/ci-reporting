@@ -306,35 +306,48 @@ func WriteRepositoryFileAtomic(repoRoot, relative string, data []byte, perm os.F
 	return fsRoot.writeAtomic("repository output", relative, data, perm)
 }
 
-// gitTrackedFile reports whether relative is tracked in the repository at root.
+// gitTrackedOutput returns Git's NUL-delimited tracked-file listing for relative.
 // Non-Git directories have no tracked files; Git failures fail closed.
-func gitTrackedFile(rootPath, relative string) (bool, error) {
+func gitTrackedOutput(rootPath, relative string) (string, error) {
 	if _, err := os.Lstat(filepath.Join(rootPath, ".git")); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return false, nil
+			return "", nil
 		}
-		return false, err
+		return "", err
 	}
 	gitPath, err := resolveCommand("git")
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	command := exec.Command(gitPath, "-C", rootPath, "ls-files", "--error-unmatch", "--", filepath.ToSlash(relative))
+	command := exec.Command(gitPath, "-C", rootPath, "ls-files", "-z", "--", filepath.ToSlash(relative))
 	command.Env = nonSecretEnvironment()
 	var stdout, stderr strings.Builder
 	command.Stdout = &stdout
 	command.Stderr = &stderr
-	err = command.Run()
-	if err == nil {
-		return true, nil
+	if err := command.Run(); err != nil {
+		message := strings.TrimSpace(stderr.String())
+		if message == "" {
+			message = err.Error()
+		}
+		return "", fmt.Errorf("git ls-files failed: %s", message)
 	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-		return false, nil
+	return stdout.String(), nil
+}
+
+// gitTrackedFile reports whether relative is tracked in the repository at root.
+func gitTrackedFile(rootPath, relative string) (bool, error) {
+	output, err := gitTrackedOutput(rootPath, relative)
+	if err != nil {
+		return false, err
 	}
-	message := strings.TrimSpace(stderr.String())
-	if message == "" {
-		message = err.Error()
+	return output != "", nil
+}
+
+// gitTrackedUnderPath reports whether any tracked file exists at or below relative.
+func gitTrackedUnderPath(rootPath, relative string) (bool, error) {
+	output, err := gitTrackedOutput(rootPath, relative)
+	if err != nil {
+		return false, err
 	}
-	return false, fmt.Errorf("git ls-files failed: %s", message)
+	return output != "", nil
 }

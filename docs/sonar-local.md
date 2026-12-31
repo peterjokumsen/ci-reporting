@@ -426,7 +426,13 @@ distinctly.
 - The official SonarScanner archive is downloaded only on explicit submission
   and verified against embedded pinned SHA-256 digests before extraction with
   path and size guards. Only the tool is cached under `.cache/`; candidate
-  evidence is regenerated per run. Branch analyses on a paid plan are not
+  evidence is regenerated per run. Every cache reuse re-verifies the retained
+  archive against the embedded pin and compares the executable, libraries and
+  runtime dependencies byte-for-byte (and executable modes) against that
+  archive; mutable markers or locally generated checksums are never trusted.
+  Cache access is serialized with an exclusive lock, and cleanup only removes
+  verifiably pinned, untracked cache directories, refusing unowned, tracked,
+  symlinked or external paths. Branch analyses on a paid plan are not
   automatically deleted (no cleanup without owner approval).
 
 ## Advisory semantics and limitations
