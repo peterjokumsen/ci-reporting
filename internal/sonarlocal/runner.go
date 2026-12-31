@@ -208,28 +208,25 @@ func (r Runner) Run(ctx context.Context, request Request) Result {
 }
 
 type runState struct {
-	runner       Runner
-	request      Request
-	result       Result
-	root         string
-	token        string
-	target       string
-	taskID       string
-	sanitize     func(string) string
-	candidate    GitCandidate
-	coverage     CoverageEvidence
-	releaseLock  func() error
-	snapshot     CandidateSnapshot
-	snapshotOpen bool
+	runner          Runner
+	request         Request
+	result          Result
+	root            string
+	token           string
+	target          string
+	taskID          string
+	sanitize        func(string) string
+	candidate       GitCandidate
+	coverage        CoverageEvidence
+	releaseLock     func() error
+	snapshot        CandidateSnapshot
+	snapshotOpen    bool
+	snapshotWorkDir string
 }
 
 func (s *runState) cleanup() {
-	if s.snapshotOpen {
-		snapshotter := s.runner.Snapshot
-		if snapshotter == nil {
-			snapshotter = identitySnapshotter{}
-		}
-		_ = snapshotter.Remove(context.Background(), s.root, s.snapshot)
+	if s.snapshotOpen && s.runner.Snapshot != nil {
+		_ = s.runner.Snapshot.Remove(context.Background(), s.root, s.snapshot)
 		s.snapshotOpen = false
 	}
 	if s.releaseLock != nil {
@@ -328,6 +325,9 @@ func (s *runState) initialize() (Result, bool) {
 	s.root = root
 	if s.runner.Git == nil || s.runner.Coverage == nil || s.runner.Tools == nil || s.runner.Scanner == nil || s.runner.Server == nil {
 		return s.fail(StatusInvalid, "runner-incomplete", "Local Sonar runner adapters are not configured."), true
+	}
+	if s.request.Submit && s.runner.Snapshot == nil {
+		return s.fail(StatusInvalid, "runner-incomplete", "Isolated candidate snapshot adapter is required for cloud submission."), true
 	}
 	return Result{}, false
 }
@@ -434,6 +434,15 @@ func (s *runState) revalidateProvenance(ctx context.Context) (Result, bool) {
 	if err := s.runner.Coverage.Verify(ctx, s.root, s.coverage); err != nil {
 		return s.fail(StatusUnavailable, "coverage-changed", "Coverage evidence changed or became invalid during execution; fail closed: "+s.sanitize(err.Error())), true
 	}
+	if s.snapshotOpen {
+		allowedGenerated := []string{}
+		if s.snapshotWorkDir != "" {
+			allowedGenerated = append(allowedGenerated, s.snapshotWorkDir)
+		}
+		if err := s.runner.Snapshot.Verify(ctx, s.root, s.snapshot, s.coverage.Reports, s.request.Config, allowedGenerated); err != nil {
+			return s.fail(StatusUnavailable, "snapshot-changed", "Isolated candidate snapshot changed or became invalid during execution; fail closed: "+s.sanitize(err.Error())), true
+		}
+	}
 	return Result{}, false
 }
 
@@ -498,16 +507,6 @@ func (s *runState) validateTargetAvailability(ctx context.Context) (Result, bool
 	return Result{}, false
 }
 
-type identitySnapshotter struct{}
-
-func (identitySnapshotter) Create(ctx context.Context, repoRoot, commitSHA string, reports []CoverageReport, config Config) (CandidateSnapshot, error) {
-	return CandidateSnapshot{Root: repoRoot}, nil
-}
-
-func (identitySnapshotter) Remove(ctx context.Context, repoRoot string, snapshot CandidateSnapshot) error {
-	return nil
-}
-
 func (s *runState) submit(ctx context.Context) Result {
 	if result, done := s.prepareScanner(ctx); done {
 		return result
@@ -544,11 +543,10 @@ func (s *runState) prepareScanner(ctx context.Context) (Result, bool) {
 	if result, done := s.validateTargetAvailability(ctx); done {
 		return result, true
 	}
-	snapshotter := s.runner.Snapshot
-	if snapshotter == nil {
-		snapshotter = identitySnapshotter{}
+	if s.runner.Snapshot == nil {
+		return s.fail(StatusInvalid, "runner-incomplete", "Isolated candidate snapshot adapter is required for cloud submission."), true
 	}
-	snapshot, snapshotErr := snapshotter.Create(ctx, s.root, s.result.Candidate.CommitSHA, s.coverage.Reports, s.request.Config)
+	snapshot, snapshotErr := s.runner.Snapshot.Create(ctx, s.root, s.result.Candidate.CommitSHA, s.coverage.Reports, s.request.Config)
 	if snapshotErr != nil {
 		return s.fail(StatusUnavailable, "snapshot-unavailable", "Isolated candidate snapshot could not be prepared: "+s.sanitize(snapshotErr.Error())), true
 	}
@@ -558,16 +556,22 @@ func (s *runState) prepareScanner(ctx context.Context) (Result, bool) {
 	if result, done := s.revalidateProvenance(ctx); done {
 		return result, true
 	}
-	workDir := filepath.Join(scanRoot, "dist", "sonar-local", "runs", s.target)
-	removeAll := s.runner.RemoveAll
-	if removeAll == nil {
-		removeAll = os.RemoveAll
+	workDirRelative := filepath.ToSlash(filepath.Join("dist", "sonar-local", "runs", s.target))
+	if snapshotWorkDirConflict(snapshot, workDirRelative) {
+		return s.fail(StatusBlocked, "workdir-conflict", "Scanner working directory conflicts with committed or prepared snapshot evidence."), true
 	}
-	_ = removeAll(workDir)
-	if err := os.MkdirAll(workDir, 0o755); err != nil {
+	if err := prepareSnapshotWorkDir(scanRoot, workDirRelative, s.runner.RemoveAll); err != nil {
 		return s.fail(StatusUnavailable, "workdir-unavailable", "Scanner working directory could not be created: "+s.sanitize(err.Error())), true
 	}
-	defer func() { _ = removeAll(workDir) }()
+	s.snapshotWorkDir = workDirRelative
+	defer func() {
+		_ = removeSnapshotWorkDir(scanRoot, workDirRelative, s.runner.RemoveAll)
+		s.snapshotWorkDir = ""
+	}()
+	workDir := filepath.Join(scanRoot, filepath.FromSlash(workDirRelative))
+	if result, done := s.revalidateProvenance(ctx); done {
+		return result, true
+	}
 	metadataPath := filepath.Join(workDir, "report-task.txt")
 	args, err := s.request.Config.ScannerArgs(scanRoot, s.target, s.result.Candidate.Baseline.Branch, workDir, metadataPath)
 	if err != nil {
@@ -843,6 +847,64 @@ func validateIsolatedAnalysis(analyses []AnalysisSummary, analysisID, candidateS
 	}
 	analysis.Revision = revision
 	return analysis, nil
+}
+
+func snapshotWorkDirConflict(snapshot CandidateSnapshot, relative string) bool {
+	for _, source := range snapshot.Manifest.Sources {
+		if snapshotPathsOverlap(relative, source.Path) {
+			return true
+		}
+	}
+	for _, report := range snapshot.Manifest.Reports {
+		if snapshotPathsOverlap(relative, report.Path) {
+			return true
+		}
+	}
+	return false
+}
+
+func snapshotPathsOverlap(left, right string) bool {
+	left = filepath.ToSlash(filepath.Clean(filepath.FromSlash(left)))
+	right = filepath.ToSlash(filepath.Clean(filepath.FromSlash(right)))
+	return left == right || strings.HasPrefix(left, right+"/") || strings.HasPrefix(right, left+"/")
+}
+
+func prepareSnapshotWorkDir(scanRoot, relative string, removeAll func(string) error) error {
+	if removeAll != nil {
+		return os.MkdirAll(filepath.Join(scanRoot, filepath.FromSlash(relative)), 0o755)
+	}
+	fsRoot, err := openRepoFS(scanRoot)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = fsRoot.Close() }()
+	return fsRoot.mkdirAll("scanner working directory", relative)
+}
+
+func removeSnapshotWorkDir(scanRoot, relative string, removeAll func(string) error) error {
+	if removeAll != nil {
+		return removeAll(filepath.Join(scanRoot, filepath.FromSlash(relative)))
+	}
+	fsRoot, err := openRepoFS(scanRoot)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = fsRoot.Close() }()
+	if err := fsRoot.removeAll("scanner working directory", relative); err != nil {
+		return err
+	}
+	parent := filepath.ToSlash(filepath.Dir(filepath.FromSlash(relative)))
+	for parent != "." && parent != "/" && parent != "" {
+		clean, err := cleanRepoRelativePath("scanner working directory parent", parent)
+		if err != nil {
+			break
+		}
+		if err := fsRoot.root.Remove(clean); err != nil {
+			break
+		}
+		parent = filepath.ToSlash(filepath.Dir(filepath.FromSlash(parent)))
+	}
+	return nil
 }
 
 func defaultDuration(value, fallback time.Duration) time.Duration {

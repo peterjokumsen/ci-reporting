@@ -62,10 +62,13 @@ func (f *fakeLocker) Lock(ctx context.Context, repoRoot, target string) (func() 
 }
 
 type fakeSnapshotter struct {
-	calls   int
-	removed int
-	root    string
-	err     error
+	calls       int
+	verifyCalls int
+	removed     int
+	root        string
+	err         error
+	verifyErr   error
+	onVerify    func(call int, snapshot CandidateSnapshot, allowed []string)
 }
 
 func (f *fakeSnapshotter) Create(ctx context.Context, repoRoot, commitSHA string, reports []CoverageReport, config Config) (CandidateSnapshot, error) {
@@ -78,6 +81,14 @@ func (f *fakeSnapshotter) Create(ctx context.Context, repoRoot, commitSHA string
 		root = repoRoot
 	}
 	return CandidateSnapshot{Root: root}, nil
+}
+
+func (f *fakeSnapshotter) Verify(ctx context.Context, repoRoot string, snapshot CandidateSnapshot, reports []CoverageReport, config Config, allowedGenerated []string) error {
+	f.verifyCalls++
+	if f.onVerify != nil {
+		f.onVerify(f.verifyCalls, snapshot, allowedGenerated)
+	}
+	return f.verifyErr
 }
 
 func (f *fakeSnapshotter) Remove(ctx context.Context, repoRoot string, snapshot CandidateSnapshot) error {
@@ -912,6 +923,60 @@ func TestRunnerSubmitGateFindingsAndPriority(t *testing.T) {
 		result := s.runner.Run(context.Background(), request)
 		if result.Status != StatusUnavailable || result.FindingsStatus != FindingsUnavailable || !hasDiagnostic(result, "findings-invalid", "error") {
 			t.Fatalf("invalid findings result: %+v", result)
+		}
+		checkResult(t, result)
+	})
+}
+
+func TestRunnerSubmitRequiresSnapshotAdapterAndFailsClosedOnDrift(t *testing.T) {
+	t.Run("missing snapshot adapter", func(t *testing.T) {
+		s := newScenario(t)
+		s.runner.Snapshot = nil
+		request := s.request(true, "secret-token")
+		request.Target = testTarget
+		result := s.runner.Run(context.Background(), request)
+		if result.Status != StatusInvalid || !hasDiagnostic(result, "runner-incomplete", "error") {
+			t.Fatalf("missing snapshot result: %+v", result)
+		}
+		if s.coverage.calls != 0 || s.scanner.calls != 0 || s.snapshot.calls != 0 {
+			t.Fatalf("missing snapshot must fail before coverage/scanner: coverage=%d scanner=%d snapshot=%d", s.coverage.calls, s.scanner.calls, s.snapshot.calls)
+		}
+		checkResult(t, result)
+	})
+	t.Run("snapshot verification drift", func(t *testing.T) {
+		s := newScenario(t)
+		s.snapshot.verifyErr = errors.New("snapshot source changed")
+		request := s.request(true, "secret-token")
+		request.Target = testTarget
+		result := s.runner.Run(context.Background(), request)
+		if result.Status != StatusUnavailable || !hasDiagnostic(result, "snapshot-changed", "error") {
+			t.Fatalf("snapshot drift result: %+v", result)
+		}
+		if s.scanner.calls != 0 || s.snapshot.removed != 1 {
+			t.Fatalf("snapshot drift must not scan and must clean up: scanner=%d removed=%d", s.scanner.calls, s.snapshot.removed)
+		}
+		checkResult(t, result)
+	})
+	t.Run("snapshot mutation detected after scan during findings attribution", func(t *testing.T) {
+		s := newScenario(t)
+		var verifyAllowed [][]string
+		s.snapshot.onVerify = func(call int, snapshot CandidateSnapshot, allowed []string) {
+			verifyAllowed = append(verifyAllowed, append([]string(nil), allowed...))
+			if call >= 3 {
+				s.snapshot.verifyErr = errors.New("normalized coverage changed")
+			}
+		}
+		request := s.request(true, "secret-token")
+		request.Target = testTarget
+		result := s.runner.Run(context.Background(), request)
+		if result.Status != StatusUnavailable || !hasDiagnostic(result, "snapshot-changed", "error") {
+			t.Fatalf("post-scan snapshot mutation result: %+v", result)
+		}
+		if s.scanner.calls != 1 || s.snapshot.removed != 1 {
+			t.Fatalf("scanner=%d removed=%d", s.scanner.calls, s.snapshot.removed)
+		}
+		if len(verifyAllowed) < 3 || len(verifyAllowed[0]) != 0 || len(verifyAllowed[1]) == 0 {
+			t.Fatalf("snapshot verification checkpoints missing: %+v", verifyAllowed)
 		}
 		checkResult(t, result)
 	})

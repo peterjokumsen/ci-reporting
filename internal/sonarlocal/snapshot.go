@@ -4,26 +4,74 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 )
 
-// CandidateSnapshot is an immutable worktree of the exact committed candidate.
+// CandidateSnapshot is an immutable, invocation-owned worktree of the exact
+// committed candidate plus normalized coverage evidence.
 type CandidateSnapshot struct {
-	Root string
+	Root      string
+	CommitSHA string
+	Token     string
+	Manifest  SnapshotManifest
 }
 
-// WorkspaceSnapshotter creates and removes isolated candidate worktrees used
-// for scanner execution so ignored/untracked files cannot leak into analysis.
+// SnapshotManifest binds committed source contents, relevant configuration and
+// raw/normalized coverage evidence to an isolated snapshot invocation.
+type SnapshotManifest struct {
+	CommitSHA     string
+	ConfigDigest  string
+	GitFileSHA256 string
+	Sources       []SnapshotSourceFile
+	Reports       []SnapshotReportEvidence
+}
+
+// SnapshotSourceFile records one committed tree entry verified in the snapshot.
+type SnapshotSourceFile struct {
+	Path       string
+	Kind       string
+	Mode       string
+	Bytes      int64
+	SHA256     string
+	LinkTarget string
+}
+
+// SnapshotReportEvidence distinguishes raw prepared report bytes from the
+// normalized report bytes actually present in the scanner snapshot.
+type SnapshotReportEvidence struct {
+	Language         string
+	Format           string
+	Path             string
+	RawBytes         int64
+	RawSHA256        string
+	NormalizedBytes  int64
+	NormalizedSHA256 string
+}
+
+const (
+	snapshotSourceRegular = "regular"
+	snapshotSourceSymlink = "symlink"
+)
+
+// WorkspaceSnapshotter creates, verifies and removes isolated candidate
+// worktrees used for scanner execution so ignored/untracked files cannot leak
+// into analysis.
 type WorkspaceSnapshotter interface {
 	Create(ctx context.Context, repoRoot, commitSHA string, reports []CoverageReport, config Config) (CandidateSnapshot, error)
+	Verify(ctx context.Context, repoRoot string, snapshot CandidateSnapshot, reports []CoverageReport, config Config, allowedGenerated []string) error
 	Remove(ctx context.Context, repoRoot string, snapshot CandidateSnapshot) error
 }
 
@@ -46,99 +94,769 @@ func (GitWorktreeSnapshotter) Create(ctx context.Context, repoRoot, commitSHA st
 	if !ok {
 		return CandidateSnapshot{}, errors.New("candidate commit SHA is invalid")
 	}
-	parent := filepath.Join(repoRoot, filepath.FromSlash(snapshotParentRelative))
-	if err := os.MkdirAll(parent, 0o755); err != nil {
-		return CandidateSnapshot{}, fmt.Errorf("create snapshot parent: %w", err)
+	fsRoot, err := openRepoFS(repoRoot)
+	if err != nil {
+		return CandidateSnapshot{}, err
 	}
-	dir, err := os.MkdirTemp(parent, "candidate-")
+	defer func() { _ = fsRoot.Close() }()
+	if err := fsRoot.mkdirAll("snapshot parent", snapshotParentRelative); err != nil {
+		return CandidateSnapshot{}, err
+	}
+	parentPath, err := fsRoot.resolveExisting("snapshot parent", snapshotParentRelative)
+	if err != nil {
+		return CandidateSnapshot{}, err
+	}
+	dir, err := os.MkdirTemp(parentPath, "candidate-")
 	if err != nil {
 		return CandidateSnapshot{}, fmt.Errorf("create snapshot directory: %w", err)
 	}
-	if err := os.Remove(dir); err != nil {
-		return CandidateSnapshot{}, fmt.Errorf("prepare snapshot directory: %w", err)
+	token, err := newSnapshotToken()
+	if err != nil {
+		_ = os.Remove(dir)
+		return CandidateSnapshot{}, err
 	}
-	if err := runSnapshotGit(ctx, repoRoot, "worktree", "add", "--detach", "--quiet", dir, sha); err != nil {
-		_ = os.RemoveAll(dir)
-		return CandidateSnapshot{}, fmt.Errorf("create candidate worktree: %w", err)
+	snapshot := CandidateSnapshot{Root: dir, CommitSHA: sha, Token: token}
+	markerPath := dir + ".owner"
+	if err := writeSnapshotMarker(markerPath, token); err != nil {
+		_ = os.Remove(dir)
+		return CandidateSnapshot{}, err
 	}
-	snapshot := CandidateSnapshot{Root: dir}
 	cleanup := true
 	defer func() {
 		if cleanup {
-			_ = (GitWorktreeSnapshotter{}).Remove(context.Background(), repoRoot, snapshot)
+			_ = (GitWorktreeSnapshotter{}).Remove(context.Background(), fsRoot.rootPath, snapshot)
 		}
 	}()
-	head, err := gitOutput(ctx, dir, gitRevParseCommand, gitVerifyFlag, "HEAD")
+	if err := os.Remove(dir); err != nil {
+		return CandidateSnapshot{}, fmt.Errorf("prepare snapshot directory: %w", err)
+	}
+	if err := runSnapshotGit(ctx, fsRoot.rootPath, "worktree", "add", "--detach", "--quiet", dir, sha); err != nil {
+		return CandidateSnapshot{}, fmt.Errorf("create candidate worktree: %w", err)
+	}
+	head, err := snapshotHead(ctx, dir)
 	if err != nil {
 		return CandidateSnapshot{}, fmt.Errorf("verify candidate worktree HEAD: %w", err)
 	}
-	normalizedHead, ok := NormalizeSHA(head)
-	if !ok || normalizedHead != sha {
-		return CandidateSnapshot{}, fmt.Errorf("candidate worktree HEAD %q does not match %s", strings.TrimSpace(head), sha)
+	if head != sha {
+		return CandidateSnapshot{}, fmt.Errorf("candidate worktree HEAD %q does not match %s", head, sha)
+	}
+	gitFileDigest, err := snapshotGitFileDigest(dir)
+	if err != nil {
+		return CandidateSnapshot{}, err
+	}
+	sources, sourceKinds, err := buildSnapshotSources(ctx, dir, sha)
+	if err != nil {
+		return CandidateSnapshot{}, err
+	}
+	if err := validateSnapshotProjectProperties(dir, sources, config); err != nil {
+		return CandidateSnapshot{}, err
+	}
+	committedRegular := map[string]bool{}
+	for _, source := range sources {
+		if source.Kind == snapshotSourceRegular {
+			committedRegular[source.Path] = true
+		}
+	}
+	configDigest, err := snapshotConfigDigest(config)
+	if err != nil {
+		return CandidateSnapshot{}, err
+	}
+	manifest := SnapshotManifest{
+		CommitSHA:     sha,
+		ConfigDigest:  configDigest,
+		GitFileSHA256: gitFileDigest,
+		Sources:       sources,
+		Reports:       make([]SnapshotReportEvidence, 0, len(reports)),
 	}
 	modulePath := readModulePath(filepath.Join(dir, "go.mod"))
 	for _, report := range reports {
-		if report.Status != CoverageStatusAvailable {
-			return CandidateSnapshot{}, fmt.Errorf("coverage report %s is %s", report.Language, report.Status)
-		}
-		if err := validateRelativePath("coverage report path", report.Path); err != nil {
-			return CandidateSnapshot{}, err
-		}
-		if err := ValidateCoverageLanguageFormat(report.Language, report.Format); err != nil {
-			return CandidateSnapshot{}, err
-		}
-		source := filepath.Join(repoRoot, filepath.FromSlash(report.Path))
-		data, err := os.ReadFile(source)
-		if err != nil {
-			return CandidateSnapshot{}, fmt.Errorf("read coverage report %s: %w", report.Path, err)
-		}
-		if int64(len(data)) != report.Bytes || DigestData(data) != report.SHA256 {
-			return CandidateSnapshot{}, fmt.Errorf("coverage report %s changed before snapshot", report.Path)
-		}
-		workingDir, err := coverageCommandWorkingDirectory(config, report)
+		evidence, err := writeSnapshotReport(fsRoot, dir, report, config, modulePath, sourceKinds, committedRegular)
 		if err != nil {
 			return CandidateSnapshot{}, err
 		}
-		normalized, err := normalizeCoverageReportForSnapshot(data, report.Format, dir, repoRoot, workingDir, modulePath)
-		if err != nil {
-			return CandidateSnapshot{}, fmt.Errorf("normalize coverage report %s: %w", report.Path, err)
-		}
-		target := filepath.Join(dir, filepath.FromSlash(report.Path))
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return CandidateSnapshot{}, fmt.Errorf("create snapshot coverage directory: %w", err)
-		}
-		if err := os.WriteFile(target, normalized, 0o644); err != nil {
-			return CandidateSnapshot{}, fmt.Errorf("write snapshot coverage report %s: %w", report.Path, err)
-		}
+		manifest.Reports = append(manifest.Reports, evidence)
 	}
+	snapshot.Manifest = manifest
 	cleanup = false
 	return snapshot, nil
 }
 
-// Remove deletes the candidate worktree and prunes stale worktree metadata.
+func newSnapshotToken() (string, error) {
+	var buffer [16]byte
+	if _, err := rand.Read(buffer[:]); err != nil {
+		return "", fmt.Errorf("generate snapshot ownership token: %w", err)
+	}
+	return hex.EncodeToString(buffer[:]), nil
+}
+
+func writeSnapshotMarker(path, token string) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("create snapshot ownership marker: %w", err)
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(path)
+		}
+	}()
+	if _, err := file.WriteString(token + "\n"); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("write snapshot ownership marker: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("close snapshot ownership marker: %w", err)
+	}
+	cleanup = false
+	return nil
+}
+
+func snapshotHead(ctx context.Context, worktreeRoot string) (string, error) {
+	output, err := runSnapshotGitOutput(ctx, worktreeRoot, gitRevParseCommand, gitVerifyFlag, "HEAD")
+	if err != nil {
+		return "", err
+	}
+	sha, ok := NormalizeSHA(string(output))
+	if !ok {
+		return "", fmt.Errorf("invalid snapshot HEAD %q", strings.TrimSpace(string(output)))
+	}
+	return sha, nil
+}
+
+func snapshotGitFileDigest(worktreeRoot string) (string, error) {
+	fsRoot, err := openRepoFS(worktreeRoot)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = fsRoot.Close() }()
+	data, err := fsRoot.readRegularFile("snapshot git metadata", ".git")
+	if err != nil {
+		return "", err
+	}
+	if !bytes.HasPrefix(data, []byte("gitdir: ")) {
+		return "", errors.New("snapshot .git file does not reference an isolated worktree git dir")
+	}
+	return DigestData(data), nil
+}
+
+func buildSnapshotSources(ctx context.Context, snapshotRoot, sha string) ([]SnapshotSourceFile, map[string]string, error) {
+	output, err := runSnapshotGitOutput(ctx, snapshotRoot, "ls-tree", "-r", "-z", "--full-tree", sha)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list committed snapshot tree: %w", err)
+	}
+	fsRoot, err := openRepoFS(snapshotRoot)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = fsRoot.Close() }()
+	sources := make([]SnapshotSourceFile, 0)
+	kinds := map[string]string{}
+	for _, record := range bytes.Split(output, []byte{0}) {
+		if len(record) == 0 {
+			continue
+		}
+		tab := bytes.IndexByte(record, '\t')
+		if tab <= 0 || tab == len(record)-1 {
+			return nil, nil, errors.New("committed snapshot tree entry is malformed")
+		}
+		meta := strings.Fields(string(record[:tab]))
+		if len(meta) != 3 {
+			return nil, nil, errors.New("committed snapshot tree entry metadata is malformed")
+		}
+		mode, entryType, relative := meta[0], meta[1], string(record[tab+1:])
+		if entryType != "blob" {
+			return nil, nil, fmt.Errorf("unsupported committed snapshot entry %q type %q", relative, entryType)
+		}
+		if _, err := cleanRepoRelativePath("committed snapshot path", relative); err != nil {
+			return nil, nil, err
+		}
+		if _, exists := kinds[relative]; exists {
+			return nil, nil, fmt.Errorf("duplicate committed snapshot path %q", relative)
+		}
+		entry, err := snapshotSourceEntry(fsRoot, mode, relative)
+		if err != nil {
+			return nil, nil, err
+		}
+		sources = append(sources, entry)
+		kinds[relative] = entry.Kind
+	}
+	sort.Slice(sources, func(i, j int) bool { return sources[i].Path < sources[j].Path })
+	return sources, kinds, nil
+}
+
+func snapshotSourceEntry(fsRoot *repoFS, mode, relative string) (SnapshotSourceFile, error) {
+	switch mode {
+	case "100644", "100755":
+		data, err := fsRoot.readRegularFile("committed snapshot source", relative)
+		if err != nil {
+			return SnapshotSourceFile{}, err
+		}
+		return SnapshotSourceFile{
+			Path:   relative,
+			Kind:   snapshotSourceRegular,
+			Mode:   mode,
+			Bytes:  int64(len(data)),
+			SHA256: DigestData(data),
+		}, nil
+	case "120000":
+		info, clean, err := fsRoot.lstatFinalAllowSymlink("committed snapshot symlink", relative)
+		if err != nil {
+			return SnapshotSourceFile{}, err
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			return SnapshotSourceFile{}, fmt.Errorf("committed snapshot symlink %q is not a symbolic link", relative)
+		}
+		target, err := fsRoot.root.Readlink(clean)
+		if err != nil {
+			return SnapshotSourceFile{}, fmt.Errorf("read committed snapshot symlink %q: %w", relative, err)
+		}
+		if err := validateSnapshotSymlinkTarget(relative, target); err != nil {
+			return SnapshotSourceFile{}, err
+		}
+		return SnapshotSourceFile{Path: relative, Kind: snapshotSourceSymlink, Mode: mode, LinkTarget: target}, nil
+	default:
+		return SnapshotSourceFile{}, fmt.Errorf("unsupported committed snapshot entry mode %q for %q", mode, relative)
+	}
+}
+
+func validateSnapshotSymlinkTarget(relative, target string) error {
+	if target == "" || strings.ContainsRune(target, '\x00') || filepath.IsAbs(target) || strings.HasPrefix(target, "/") {
+		return fmt.Errorf("committed snapshot symlink %q has unsafe target %q", relative, target)
+	}
+	joined := filepath.ToSlash(filepath.Clean(filepath.Join(filepath.Dir(filepath.FromSlash(relative)), filepath.FromSlash(target))))
+	if joined == ".." || strings.HasPrefix(joined, "../") || filepath.IsAbs(joined) {
+		return fmt.Errorf("committed snapshot symlink %q escapes the repository: %q", relative, target)
+	}
+	return nil
+}
+
+func validateSnapshotProjectProperties(snapshotRoot string, sources []SnapshotSourceFile, config Config) error {
+	found := false
+	for _, source := range sources {
+		if source.Path != ProjectPropertiesPath {
+			continue
+		}
+		found = true
+		if source.Kind != snapshotSourceRegular {
+			return fmt.Errorf("%s in committed snapshot is not a regular file", ProjectPropertiesPath)
+		}
+	}
+	if !found {
+		return nil
+	}
+	data, err := ReadRepositoryFile(snapshotRoot, ProjectPropertiesPath)
+	if err != nil {
+		return err
+	}
+	properties, err := ParseProjectProperties(string(data))
+	if err != nil {
+		return err
+	}
+	if config.Organization != "" && properties["sonar.organization"] != config.Organization {
+		return errors.New("committed sonar-project.properties organization does not match runtime configuration")
+	}
+	if config.ProjectKey != "" && properties["sonar.projectKey"] != config.ProjectKey {
+		return errors.New("committed sonar-project.properties project key does not match runtime configuration")
+	}
+	return nil
+}
+
+func snapshotConfigDigest(config Config) (string, error) {
+	data, err := json.Marshal(config)
+	if err != nil {
+		return "", fmt.Errorf("encode snapshot configuration evidence: %w", err)
+	}
+	return DigestData(data), nil
+}
+
+func writeSnapshotReport(repoFSRoot *repoFS, snapshotRoot string, report CoverageReport, config Config, modulePath string, sourceKinds map[string]string, committedRegular map[string]bool) (SnapshotReportEvidence, error) {
+	if report.Status != CoverageStatusAvailable {
+		return SnapshotReportEvidence{}, fmt.Errorf("coverage report %s is %s", report.Language, report.Status)
+	}
+	if err := validateRelativePath("coverage report path", report.Path); err != nil {
+		return SnapshotReportEvidence{}, err
+	}
+	if err := validateSafeRepositoryPath("coverage report path", report.Path); err != nil {
+		return SnapshotReportEvidence{}, err
+	}
+	if err := ValidateCoverageLanguageFormat(report.Language, report.Format); err != nil {
+		return SnapshotReportEvidence{}, err
+	}
+	if _, conflicts := sourceKinds[report.Path]; conflicts {
+		return SnapshotReportEvidence{}, fmt.Errorf("coverage report path %s conflicts with committed snapshot source", report.Path)
+	}
+	raw, err := repoFSRoot.readRegularFile("raw coverage report", report.Path)
+	if err != nil {
+		return SnapshotReportEvidence{}, fmt.Errorf("read coverage report %s: %w", report.Path, err)
+	}
+	if int64(len(raw)) != report.Bytes || DigestData(raw) != report.SHA256 {
+		return SnapshotReportEvidence{}, fmt.Errorf("coverage report %s changed before snapshot", report.Path)
+	}
+	workingDir, err := coverageCommandWorkingDirectory(config, report)
+	if err != nil {
+		return SnapshotReportEvidence{}, err
+	}
+	normalized, err := normalizeCoverageReportForSnapshot(raw, report.Format, snapshotRoot, repoFSRoot.rootPath, workingDir, modulePath)
+	if err != nil {
+		return SnapshotReportEvidence{}, fmt.Errorf("normalize coverage report %s: %w", report.Path, err)
+	}
+	if err := validateNormalizedCoverageSources(report.Format, normalized, modulePath, committedRegular); err != nil {
+		return SnapshotReportEvidence{}, fmt.Errorf("validate normalized coverage report %s: %w", report.Path, err)
+	}
+	snapshotFS, err := openRepoFS(snapshotRoot)
+	if err != nil {
+		return SnapshotReportEvidence{}, err
+	}
+	defer func() { _ = snapshotFS.Close() }()
+	if err := snapshotFS.writeAtomic("normalized coverage report", report.Path, normalized, 0o644); err != nil {
+		return SnapshotReportEvidence{}, err
+	}
+	return SnapshotReportEvidence{
+		Language:         report.Language,
+		Format:           report.Format,
+		Path:             report.Path,
+		RawBytes:         report.Bytes,
+		RawSHA256:        report.SHA256,
+		NormalizedBytes:  int64(len(normalized)),
+		NormalizedSHA256: DigestData(normalized),
+	}, nil
+}
+
+func validateNormalizedCoverageSources(format string, normalized []byte, modulePath string, committed map[string]bool) error {
+	switch format {
+	case FormatGoCoverprofile:
+		return validateNormalizedGoSources(normalized, modulePath, committed)
+	case FormatLCOV:
+		return validateNormalizedLCOVSources(normalized, committed)
+	case FormatCobertura:
+		return validateNormalizedCoberturaSources(normalized, committed)
+	default:
+		return fmt.Errorf("unsupported coverage format %q", format)
+	}
+}
+
+func requireCommittedCoverageSource(relative string, committed map[string]bool) error {
+	clean, err := cleanRepoRelativePath("coverage source path", relative)
+	if err != nil {
+		return err
+	}
+	slash := filepath.ToSlash(clean)
+	if !committed[slash] {
+		return fmt.Errorf("coverage source path %q is not a committed regular snapshot file", relative)
+	}
+	return nil
+}
+
+func validateNormalizedGoSources(normalized []byte, modulePath string, committed map[string]bool) error {
+	lines := strings.Split(strings.ReplaceAll(string(normalized), "\r\n", "\n"), "\n")
+	for index, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if index == 0 || trimmed == "" {
+			continue
+		}
+		match := goCoverageRecordPattern.FindStringSubmatch(trimmed)
+		if match == nil {
+			return fmt.Errorf("invalid normalized Go coverage record %q", trimmed)
+		}
+		source := strings.TrimSpace(match[1])
+		if modulePath != "" {
+			if !strings.HasPrefix(source, modulePath+"/") {
+				return fmt.Errorf("normalized Go coverage source %q is outside module %q", source, modulePath)
+			}
+			source = strings.TrimPrefix(source, modulePath+"/")
+		}
+		if err := requireCommittedCoverageSource(source, committed); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateNormalizedLCOVSources(normalized []byte, committed map[string]bool) error {
+	scanner := bufio.NewScanner(bytes.NewReader(normalized))
+	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if !strings.HasPrefix(line, "SF:") {
+			continue
+		}
+		if err := requireCommittedCoverageSource(strings.TrimSpace(strings.TrimPrefix(line, "SF:")), committed); err != nil {
+			return err
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("read normalized LCOV: %w", err)
+	}
+	return nil
+}
+
+func validateNormalizedCoberturaSources(normalized []byte, committed map[string]bool) error {
+	decoder := xml.NewDecoder(bytes.NewReader(normalized))
+	for {
+		token, err := decoder.Token()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("parse normalized Cobertura XML: %w", err)
+		}
+		start, ok := token.(xml.StartElement)
+		if !ok || start.Name.Local != "class" {
+			continue
+		}
+		for _, attr := range start.Attr {
+			if attr.Name.Local != "filename" {
+				continue
+			}
+			if err := requireCommittedCoverageSource(strings.TrimSpace(attr.Value), committed); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// Verify revalidates ownership, exact snapshot HEAD, committed source bytes,
+// configuration binding, raw/normalized report evidence and unexpected files.
+func (GitWorktreeSnapshotter) Verify(ctx context.Context, repoRoot string, snapshot CandidateSnapshot, reports []CoverageReport, config Config, allowedGenerated []string) error {
+	fsRoot, err := openRepoFS(repoRoot)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = fsRoot.Close() }()
+	rootRelative, _, rootPath, err := validateSnapshotLocation(fsRoot, snapshot)
+	if err != nil {
+		return err
+	}
+	info, _, err := fsRoot.lstat("snapshot root", rootRelative)
+	if err != nil || !info.IsDir() {
+		return errors.New("isolated candidate snapshot directory is missing or unsafe")
+	}
+	sha, ok := NormalizeSHA(snapshot.CommitSHA)
+	if !ok {
+		return errors.New("snapshot candidate commit SHA is invalid")
+	}
+	manifest := snapshot.Manifest
+	if manifest.CommitSHA != sha {
+		return errors.New("snapshot manifest commit does not match candidate commit")
+	}
+	head, err := snapshotHead(ctx, rootPath)
+	if err != nil {
+		return fmt.Errorf("verify isolated snapshot HEAD: %w", err)
+	}
+	if head != sha {
+		return fmt.Errorf("isolated snapshot HEAD %s does not match candidate %s", head, sha)
+	}
+	expectedConfigDigest, err := snapshotConfigDigest(config)
+	if err != nil {
+		return err
+	}
+	if manifest.ConfigDigest != expectedConfigDigest {
+		return errors.New("isolated snapshot configuration binding changed")
+	}
+	gitFileDigest, err := snapshotGitFileDigest(rootPath)
+	if err != nil {
+		return err
+	}
+	if manifest.GitFileSHA256 != "" && gitFileDigest != manifest.GitFileSHA256 {
+		return errors.New("isolated snapshot git metadata changed")
+	}
+	if err := verifySnapshotReports(rootPath, manifest, reports); err != nil {
+		return err
+	}
+	expectedFiles := map[string]string{".git": snapshotSourceRegular}
+	for _, source := range manifest.Sources {
+		if err := verifySnapshotSource(rootPath, source); err != nil {
+			return err
+		}
+		expectedFiles[source.Path] = source.Kind
+	}
+	for _, report := range manifest.Reports {
+		expectedFiles[report.Path] = snapshotSourceRegular
+	}
+	return verifySnapshotTree(rootPath, expectedFiles, allowedGenerated)
+}
+
+func validateSnapshotLocation(fsRoot *repoFS, snapshot CandidateSnapshot) (string, string, string, error) {
+	if strings.TrimSpace(snapshot.Root) == "" {
+		return "", "", "", errors.New("snapshot root is missing")
+	}
+	if strings.TrimSpace(snapshot.Token) == "" {
+		return "", "", "", errors.New("snapshot ownership token is missing")
+	}
+	absolute, err := filepath.Abs(snapshot.Root)
+	if err != nil {
+		return "", "", "", err
+	}
+	relative, err := filepath.Rel(fsRoot.rootPath, absolute)
+	if err != nil {
+		return "", "", "", err
+	}
+	relative = filepath.ToSlash(relative)
+	base := filepath.Base(filepath.FromSlash(relative))
+	if filepath.ToSlash(filepath.Dir(filepath.FromSlash(relative))) != snapshotParentRelative || !strings.HasPrefix(base, "candidate-") {
+		return "", "", "", errors.New("snapshot root is outside the invocation-owned snapshot directory")
+	}
+	clean, err := cleanRepoRelativePath("snapshot root", relative)
+	if err != nil {
+		return "", "", "", err
+	}
+	marker, err := cleanRepoRelativePath("snapshot ownership marker", snapshotParentRelative+"/"+base+".owner")
+	if err != nil {
+		return "", "", "", err
+	}
+	markerData, err := fsRoot.readRegularFile("snapshot ownership marker", filepath.ToSlash(marker))
+	if err != nil {
+		return "", "", "", fmt.Errorf("snapshot ownership marker is invalid: %w", err)
+	}
+	if strings.TrimSpace(string(markerData)) != snapshot.Token {
+		return "", "", "", errors.New("snapshot ownership marker does not match invocation token")
+	}
+	return filepath.ToSlash(clean), filepath.ToSlash(marker), filepath.Join(fsRoot.rootPath, clean), nil
+}
+
+func verifySnapshotReports(snapshotRoot string, manifest SnapshotManifest, reports []CoverageReport) error {
+	if len(manifest.Reports) != len(reports) {
+		return errors.New("snapshot normalized report count does not match prepared coverage evidence")
+	}
+	expectedRaw := make(map[string]CoverageReport, len(reports))
+	for _, report := range reports {
+		key := reportKey(report.Language, report.Format, report.Path)
+		if _, exists := expectedRaw[key]; exists {
+			return fmt.Errorf("duplicate prepared coverage report %s", report.Path)
+		}
+		expectedRaw[key] = report
+	}
+	snapshotFS, err := openRepoFS(snapshotRoot)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = snapshotFS.Close() }()
+	seen := map[string]bool{}
+	for _, report := range manifest.Reports {
+		key := reportKey(report.Language, report.Format, report.Path)
+		raw, ok := expectedRaw[key]
+		if !ok {
+			return fmt.Errorf("snapshot report %s is not declared by prepared coverage evidence", report.Path)
+		}
+		if seen[key] {
+			return fmt.Errorf("duplicate snapshot report %s", report.Path)
+		}
+		seen[key] = true
+		if raw.Status != CoverageStatusAvailable || raw.Bytes != report.RawBytes || raw.SHA256 != report.RawSHA256 {
+			return fmt.Errorf("raw coverage evidence for %s changed after snapshot creation", report.Path)
+		}
+		data, err := snapshotFS.readRegularFile("normalized coverage report", report.Path)
+		if err != nil {
+			return fmt.Errorf("read normalized coverage report %s: %w", report.Path, err)
+		}
+		if int64(len(data)) != report.NormalizedBytes || DigestData(data) != report.NormalizedSHA256 {
+			return fmt.Errorf("normalized coverage report %s changed in the isolated snapshot", report.Path)
+		}
+		if err := ValidateCoverageReportData(report.Format, data); err != nil {
+			return fmt.Errorf("normalized coverage report %s is invalid: %w", report.Path, err)
+		}
+	}
+	if len(seen) != len(expectedRaw) {
+		return errors.New("snapshot reports do not cover all prepared coverage evidence")
+	}
+	return nil
+}
+
+func reportKey(language, format, path string) string {
+	return language + "\x00" + format + "\x00" + path
+}
+
+func verifySnapshotSource(snapshotRoot string, source SnapshotSourceFile) error {
+	if _, err := cleanRepoRelativePath("committed snapshot source", source.Path); err != nil {
+		return err
+	}
+	snapshotFS, err := openRepoFS(snapshotRoot)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = snapshotFS.Close() }()
+	switch source.Kind {
+	case snapshotSourceRegular:
+		data, err := snapshotFS.readRegularFile("committed snapshot source", source.Path)
+		if err != nil {
+			return fmt.Errorf("committed snapshot source %s is missing or unsafe: %w", source.Path, err)
+		}
+		if int64(len(data)) != source.Bytes || DigestData(data) != source.SHA256 {
+			return fmt.Errorf("committed snapshot source %s changed", source.Path)
+		}
+	case snapshotSourceSymlink:
+		info, clean, err := snapshotFS.lstatFinalAllowSymlink("committed snapshot symlink", source.Path)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			return fmt.Errorf("committed snapshot symlink %s was replaced", source.Path)
+		}
+		target, err := snapshotFS.root.Readlink(clean)
+		if err != nil || target != source.LinkTarget {
+			return fmt.Errorf("committed snapshot symlink %s target changed", source.Path)
+		}
+		if err := validateSnapshotSymlinkTarget(source.Path, target); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("committed snapshot source %s has unsupported kind %q", source.Path, source.Kind)
+	}
+	return nil
+}
+
+func verifySnapshotTree(snapshotRoot string, expectedFiles map[string]string, allowedGenerated []string) error {
+	allowedPrefixes := make([]string, 0, len(allowedGenerated))
+	for _, prefix := range allowedGenerated {
+		if strings.TrimSpace(prefix) == "" {
+			continue
+		}
+		clean, err := cleanRepoRelativePath("allowed snapshot generated path", prefix)
+		if err != nil {
+			return err
+		}
+		allowedPrefixes = append(allowedPrefixes, filepath.ToSlash(clean))
+	}
+	expectedDirs := map[string]bool{}
+	addParents(expectedDirs, expectedFiles)
+	for _, prefix := range allowedPrefixes {
+		addParents(expectedDirs, map[string]string{prefix: "dir"})
+		for _, ancestor := range parentDirectories(prefix) {
+			expectedDirs[ancestor] = true
+		}
+	}
+	seen := map[string]bool{}
+	err := filepath.WalkDir(snapshotRoot, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if path == snapshotRoot {
+			return nil
+		}
+		relative, err := filepath.Rel(snapshotRoot, path)
+		if err != nil {
+			return err
+		}
+		relative = filepath.ToSlash(relative)
+		if relative == ".git" {
+			seen[relative] = true
+			return nil
+		}
+		if isAllowedGenerated(relative, allowedPrefixes) {
+			if entry.Type()&os.ModeSymlink != 0 {
+				return fmt.Errorf("isolated snapshot generated path %s is a symbolic link", relative)
+			}
+			return nil
+		}
+		if entry.IsDir() {
+			if !expectedDirs[relative] {
+				return fmt.Errorf("isolated snapshot contains unexpected directory %s", relative)
+			}
+			return nil
+		}
+		expectedKind, ok := expectedFiles[relative]
+		if !ok {
+			return fmt.Errorf("isolated snapshot contains unexpected generated or untracked file %s", relative)
+		}
+		seen[relative] = true
+		actualKind := snapshotSourceRegular
+		if entry.Type()&os.ModeSymlink != 0 {
+			actualKind = snapshotSourceSymlink
+		}
+		if actualKind != expectedKind {
+			return fmt.Errorf("isolated snapshot entry %s kind changed", relative)
+		}
+		if entry.Type().IsRegular() || entry.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		return fmt.Errorf("isolated snapshot entry %s has unsupported file type", relative)
+	})
+	if err != nil {
+		return err
+	}
+	for name := range expectedFiles {
+		if !seen[name] {
+			return fmt.Errorf("isolated snapshot is missing expected file %s", name)
+		}
+	}
+	return nil
+}
+
+func addParents(dirs map[string]bool, files map[string]string) {
+	for name := range files {
+		for _, parent := range parentDirectories(name) {
+			dirs[parent] = true
+		}
+	}
+}
+
+func parentDirectories(relative string) []string {
+	var parents []string
+	current := filepath.ToSlash(filepath.Dir(filepath.FromSlash(relative)))
+	for current != "." && current != "/" && current != "" {
+		parents = append(parents, current)
+		current = filepath.ToSlash(filepath.Dir(filepath.FromSlash(current)))
+	}
+	return parents
+}
+
+func isAllowedGenerated(relative string, prefixes []string) bool {
+	for _, prefix := range prefixes {
+		if relative == prefix || strings.HasPrefix(relative, prefix+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// Remove deletes only the invocation-owned candidate worktree and marker.
 func (GitWorktreeSnapshotter) Remove(ctx context.Context, repoRoot string, snapshot CandidateSnapshot) error {
 	if snapshot.Root == "" {
 		return nil
 	}
-	removeErr := runSnapshotGit(ctx, repoRoot, "worktree", "remove", "--force", snapshot.Root)
-	if removeErr != nil {
-		_ = os.RemoveAll(snapshot.Root)
-	}
-	pruneErr := runSnapshotGit(ctx, repoRoot, "worktree", "prune")
-	if removeErr != nil {
-		return removeErr
-	}
-	return pruneErr
-}
-
-func runSnapshotGit(ctx context.Context, repoRoot string, args ...string) error {
-	gitPath, err := resolveCommand("git")
+	fsRoot, err := openRepoFS(repoRoot)
 	if err != nil {
 		return err
 	}
+	defer func() { _ = fsRoot.Close() }()
+	rootRelative, markerRelative, rootPath, err := validateSnapshotLocation(fsRoot, snapshot)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	rootInfo, rootErr := fsRoot.root.Lstat(rootRelative)
+	if rootErr == nil {
+		if !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
+			return errors.New("snapshot root is not a safe invocation-owned directory")
+		}
+		if err := runSnapshotGit(ctx, fsRoot.rootPath, "worktree", "remove", "--force", rootPath); err != nil {
+			errs = append(errs, err)
+			if removeErr := fsRoot.removeAll("snapshot root", rootRelative); removeErr != nil {
+				errs = append(errs, removeErr)
+			}
+		}
+	} else if !errors.Is(rootErr, fs.ErrNotExist) {
+		return rootErr
+	}
+	if err := fsRoot.root.Remove(markerRelative); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		errs = append(errs, fmt.Errorf("remove snapshot ownership marker: %w", err))
+	}
+	return errors.Join(errs...)
+}
+
+func runSnapshotGit(ctx context.Context, repoRoot string, args ...string) error {
+	_, err := runSnapshotGitOutput(ctx, repoRoot, args...)
+	return err
+}
+
+func runSnapshotGitOutput(ctx context.Context, repoRoot string, args ...string) ([]byte, error) {
+	gitPath, err := resolveCommand("git")
+	if err != nil {
+		return nil, err
+	}
 	cmd := exec.CommandContext(ctx, gitPath, append([]string{"-C", repoRoot}, args...)...)
 	cmd.Env = nonSecretEnvironment()
-	var stdout, stderr strings.Builder
+	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -146,9 +864,9 @@ func runSnapshotGit(ctx context.Context, repoRoot string, args ...string) error 
 		if message == "" {
 			message = strings.TrimSpace(stdout.String())
 		}
-		return fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, message)
+		return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, message)
 	}
-	return nil
+	return stdout.Bytes(), nil
 }
 
 func coverageCommandWorkingDirectory(config Config, report CoverageReport) (string, error) {
@@ -332,21 +1050,36 @@ func resolveSnapshotSourcePath(snapshotRoot, originalRoot, workingDir, raw strin
 	if workingDir != "" && workingDir != "." {
 		candidates = append([]string{filepath.ToSlash(filepath.Join(workingDir, relative))}, candidates...)
 	}
+	var matches []string
 	for _, candidate := range candidates {
 		if err := validateSnapshotSourceExists(snapshotRoot, candidate); err == nil {
-			return candidate, nil
+			matches = append(matches, candidate)
 		}
 	}
-	return "", fmt.Errorf("coverage source path %q is not present in the committed snapshot", raw)
+	if len(matches) == 0 {
+		return "", fmt.Errorf("coverage source path %q is not present in the committed snapshot", raw)
+	}
+	if len(matches) > 1 {
+		return "", fmt.Errorf("coverage source path %q is ambiguous across %s", raw, strings.Join(matches, ", "))
+	}
+	return matches[0], nil
 }
 
 func validateSnapshotSourceExists(snapshotRoot, relative string) error {
-	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(relative)))
-	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || filepath.IsAbs(clean) || strings.Contains(clean, "\\") {
+	clean, err := cleanRepoRelativePath("coverage source path", relative)
+	if err != nil {
+		return fmt.Errorf("coverage source path %q is unsafe: %w", relative, err)
+	}
+	slash := filepath.ToSlash(clean)
+	if slash == ".git" || strings.HasPrefix(slash, ".git/") {
 		return fmt.Errorf("coverage source path %q is unsafe", relative)
 	}
-	target := filepath.Join(snapshotRoot, filepath.FromSlash(clean))
-	info, err := os.Lstat(target)
+	fsRoot, err := openRepoFS(snapshotRoot)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = fsRoot.Close() }()
+	info, _, err := fsRoot.lstat("coverage source path", slash)
 	if err != nil || !info.Mode().IsRegular() {
 		return fmt.Errorf("coverage source path %q is missing or not a committed regular file", relative)
 	}

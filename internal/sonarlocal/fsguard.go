@@ -118,6 +118,27 @@ func (r *repoFS) lstat(name, relative string) (os.FileInfo, string, error) {
 	return info, clean, nil
 }
 
+func (r *repoFS) lstatFinalAllowSymlink(name, relative string) (os.FileInfo, string, error) {
+	clean, err := cleanRepoRelativePath(name, relative)
+	if err != nil {
+		return nil, "", err
+	}
+	if clean == "." {
+		return nil, "", fmt.Errorf("%s %q is not a snapshot entry", name, relative)
+	}
+	parent := filepath.Dir(clean)
+	if parent != "." {
+		if _, err := r.validateNoSymlinks(name+" parent", filepath.ToSlash(parent), false); err != nil {
+			return nil, "", err
+		}
+	}
+	info, err := r.root.Lstat(clean)
+	if err != nil {
+		return nil, "", err
+	}
+	return info, clean, nil
+}
+
 func (r *repoFS) readRegularFile(name, relative string) ([]byte, error) {
 	info, clean, err := r.lstat(name, relative)
 	if err != nil {
@@ -271,6 +292,20 @@ func writeAndCloseTemp(file *os.File, data []byte, perm os.FileMode) error {
 		return err
 	}
 	return file.Close()
+}
+
+func (r *repoFS) removeAll(name, relative string) error {
+	clean, err := r.validateNoSymlinks(name, relative, true)
+	if err != nil {
+		return err
+	}
+	if clean == "." {
+		return fmt.Errorf("%s %q must not remove the repository root", name, relative)
+	}
+	if err := r.root.RemoveAll(clean); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("remove %s %q: %w", name, relative, err)
+	}
+	return nil
 }
 
 func (r *repoFS) resolveExisting(name, relative string) (string, error) {

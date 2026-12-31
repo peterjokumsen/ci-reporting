@@ -19,7 +19,34 @@ func main() {
 	os.Exit(runCLI(os.Args[1:], os.Stdout, os.Stderr, os.Getenv))
 }
 
+type cliRuntime struct {
+	newServer func(config sonarlocal.Config, token string) (sonarlocal.SonarServer, error)
+	tools     sonarlocal.ToolProvider
+	scanner   sonarlocal.ScannerRunner
+	snapshot  sonarlocal.WorkspaceSnapshotter
+	locker    sonarlocal.TargetLocker
+}
+
+func defaultCLIRuntime() cliRuntime {
+	return cliRuntime{
+		newServer: func(config sonarlocal.Config, token string) (sonarlocal.SonarServer, error) {
+			return sonarlocal.NewHTTPClient(sonarlocal.HTTPOptions{
+				BaseURL: config.HostURL,
+				Token:   token,
+			})
+		},
+		tools:    sonarlocal.HTTPToolCache{HTTPClient: &http.Client{Timeout: 2 * time.Minute}},
+		scanner:  sonarlocal.CommandScanner{},
+		snapshot: sonarlocal.GitWorktreeSnapshotter{},
+		locker:   sonarlocal.FileTargetLock{},
+	}
+}
+
 func runCLI(args []string, stdout, stderr io.Writer, getenv func(string) string) int {
+	return runCLIWithRuntime(args, stdout, stderr, getenv, defaultCLIRuntime())
+}
+
+func runCLIWithRuntime(args []string, stdout, stderr io.Writer, getenv func(string) string, runtime cliRuntime) int {
 	flags := flag.NewFlagSet("sonar-local", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	submit := flags.Bool("submit", false, "Explicitly upload source and coverage/analysis data to an isolated SonarCloud branch target (requires SONAR_TOKEN and --target)")
@@ -78,10 +105,7 @@ func runCLI(args []string, stdout, stderr io.Writer, getenv func(string) string)
 		return code
 	}
 	token := strings.TrimSpace(getenv("SONAR_TOKEN"))
-	client, err := sonarlocal.NewHTTPClient(sonarlocal.HTTPOptions{
-		BaseURL: config.HostURL,
-		Token:   token,
-	})
+	client, err := runtime.newServer(config, token)
 	if err != nil {
 		result := sonarlocal.NewResult(mode, time.Now().UTC().Format(time.RFC3339))
 		result.RecordFailure(sonarlocal.StatusInvalid, "error", "config-invalid", "Sonar API client configuration is invalid: "+err.Error())
@@ -93,9 +117,11 @@ func runCLI(args []string, stdout, stderr io.Writer, getenv func(string) string)
 	runner := sonarlocal.Runner{
 		Git:      sonarlocal.CommandGitInspector{},
 		Coverage: sonarlocal.CommandCoveragePreparer{},
-		Tools:    sonarlocal.HTTPToolCache{HTTPClient: &http.Client{Timeout: 2 * time.Minute}},
-		Scanner:  sonarlocal.CommandScanner{},
+		Tools:    runtime.tools,
+		Scanner:  runtime.scanner,
 		Server:   client,
+		Locker:   runtime.locker,
+		Snapshot: runtime.snapshot,
 	}
 	result := runner.Run(context.Background(), sonarlocal.Request{
 		RepoRoot:        root,
