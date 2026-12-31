@@ -109,7 +109,7 @@ func detectLocalAssetContract(tag string, names map[string]struct{}) (AssetContr
 	return "", errors.New("staged release assets do not match a complete release asset set")
 }
 
-func firstUnexpectedName(names map[string]struct{}, allowed map[string]struct{}) (string, bool) {
+func firstUnexpectedName(names, allowed map[string]struct{}) (string, bool) {
 	for name := range names {
 		if _, ok := allowed[name]; !ok {
 			return name, true
