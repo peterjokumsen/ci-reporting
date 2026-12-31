@@ -13,7 +13,10 @@ import (
 	"time"
 )
 
-const maxCoverageReportBytes = 64 << 20
+const (
+	maxCoverageReportBytes = 64 << 20
+	coverageReportResource = "coverage report"
+)
 
 // CommandCoveragePreparer executes configured coverage commands and validates
 // every declared report before any scanner submission.

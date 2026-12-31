@@ -20,6 +20,7 @@ const (
 	maxScannerDownloadBytes  = 256 << 20
 	scannerBinaryName        = "sonar-scanner"
 	scannerWindowsBinaryName = "sonar-scanner.bat"
+	scannerCacheResource     = "scanner cache"
 )
 
 // HTTPToolCache downloads, SHA-256 verifies, extracts and caches the pinned
