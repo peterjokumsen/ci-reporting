@@ -297,7 +297,7 @@ func reconcileDraftAssets(ctx context.Context, client *Client, release *Release,
 		return err
 	}
 	for _, name := range assetNamesForContract(tag, contract) {
-		if err := reconcileDraftAsset(ctx, client, release.ID, tag, name, contract, local[name], opts); err != nil {
+		if err := reconcileDraftAsset(ctx, client, release.ID, name, contract, local[name], opts); err != nil {
 			return err
 		}
 	}
@@ -362,11 +362,11 @@ type draftAssetReconciler struct {
 	retry     uploadRetryState
 }
 
-func reconcileDraftAsset(ctx context.Context, client *Client, releaseID int64, tag, name string, contract AssetContract, local []byte, opts PublishOptions) error {
+func reconcileDraftAsset(ctx context.Context, client *Client, releaseID int64, name string, contract AssetContract, local []byte, opts PublishOptions) error {
 	reconciler := &draftAssetReconciler{
 		client:    client,
 		releaseID: releaseID,
-		tag:       tag,
+		tag:       opts.Tag,
 		contract:  contract,
 		name:      name,
 		local:     local,
