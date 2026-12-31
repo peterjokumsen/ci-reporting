@@ -454,10 +454,10 @@ jobs:
       contents: read
       actions: read
       pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      snapshot_status: ${{ steps.snapshot.outputs.snapshot_status }}
+      snapshot_reason: ${{ steps.snapshot.outputs.snapshot_reason }}
+      snapshot_run_id: ${{ steps.snapshot.outputs.snapshot_run_id }}
     concurrency:
       group: ci-report-pages-publish
       cancel-in-progress: false
@@ -559,18 +559,36 @@ jobs:
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
+          name: github-pages-${{ github.run_attempt }}
           path: dist/site
+
+  deploy-pages:
+    needs: [resolve, source-report, publish-pages]
+    if: needs.publish-pages.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: ci-report-pages-publish
+      cancel-in-progress: false
+    steps:
       - name: Deploy trusted report to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
       - name: Append trusted Pages summary
         if: always()
         shell: bash
         env:
           PAGE_URL: ${{ steps.deployment.outputs.page_url }}
-          SNAPSHOT_STATUS: ${{ steps.snapshot.outputs.snapshot_status }}
-          SNAPSHOT_REASON: ${{ steps.snapshot.outputs.snapshot_reason }}
-          SNAPSHOT_RUN_ID: ${{ steps.snapshot.outputs.snapshot_run_id }}
+          SNAPSHOT_STATUS: ${{ needs.publish-pages.outputs.snapshot_status }}
+          SNAPSHOT_REASON: ${{ needs.publish-pages.outputs.snapshot_reason }}
+          SNAPSHOT_RUN_ID: ${{ needs.publish-pages.outputs.snapshot_run_id }}
           RUN_ID: ${{ needs.resolve.outputs.run_id }}
           RUN_ATTEMPT: ${{ needs.resolve.outputs.run_attempt }}
           RUN_URL: ${{ needs.resolve.outputs.run_url }}
@@ -599,7 +617,7 @@ jobs:
 
   prepare:
     env:
-      CI_REPORT_VERSION: v0.1.0
+      CI_REPORT_VERSION: v0.7.0
     needs: resolve
     if: >-
       (github.event_name == 'workflow_run' &&
@@ -696,7 +714,7 @@ jobs:
 
   released-report:
     env:
-      CI_REPORT_VERSION: v0.1.0
+      CI_REPORT_VERSION: v0.7.0
     needs: prepare
     if: needs.prepare.outputs.available == 'true'
     runs-on: ubuntu-latest
@@ -976,7 +994,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-publish.yml@v0.1.0
+    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-publish.yml@v0.7.0
     with:
       report_artifact_name: ci-report-released-${{ needs.prepare.outputs.release_tag }}-report
       output_dir: dist/ci-report/released-site
@@ -984,11 +1002,11 @@ jobs:
       kind: nightly
       max_prs: '5'
       run_url: ${{ needs.prepare.outputs.run_url }}
-      ci_report_version: v0.1.0
+      ci_report_version: v0.7.0
 
   released-summary:
     env:
-      CI_REPORT_VERSION: v0.1.0
+      CI_REPORT_VERSION: v0.7.0
     needs: [prepare, released-report, released-publish]
     if: ${{ always() && needs.prepare.result != 'skipped' }}
     runs-on: ubuntu-latest
@@ -1027,7 +1045,7 @@ jobs:
               echo "- Pinned release: [${RELEASE_TAG:-$CI_REPORT_VERSION}](${RELEASE_URL:-unavailable}) (ID \`${RELEASE_ID:-unknown}\`)."
               echo "- Source CI run: [ci #${RUN_ID:-unknown} attempt ${RUN_ATTEMPT:-unknown}](${RUN_URL:-unavailable})."
               echo "- Verified CLI/viewer assets from \`${CI_REPORT_VERSION}\` checksums and versions; report build: \`${REPORT_RESULT:-unknown}\`."
-              echo "- Reusable publish workflow \`@v0.1.0\` result: \`${PUBLISH_RESULT:-unknown}\`; artifact \`${PUBLISHED_ARTIFACT:-unavailable}\`."
+              echo "- Reusable publish workflow \`@${CI_REPORT_VERSION}\` result: \`${PUBLISH_RESULT:-unknown}\`; artifact \`${PUBLISHED_ARTIFACT:-unavailable}\`."
               echo "- Released report artifact: \`ci-report-released-${RELEASE_TAG:-$CI_REPORT_VERSION}-report\` (artifact-only; no Pages deployment)."
             fi
           } >> "$GITHUB_STEP_SUMMARY"

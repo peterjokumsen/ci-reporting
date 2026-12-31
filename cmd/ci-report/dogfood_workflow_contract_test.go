@@ -433,7 +433,8 @@ func TestDogfoodWorkflowContracts(t *testing.T) {
 		"permissions:\n      contents: read\n      actions: read",
 		"permissions:\n      contents: read\n      actions: read\n      checks: read\n      pull-requests: read",
 		"permissions:\n      contents: read\n      actions: read\n      checks: read",
-		"permissions:\n      contents: read\n      actions: read\n      pages: write\n      id-token: write",
+		"permissions:\n      contents: read\n      actions: read\n      pages: write",
+		"permissions:\n      pages: write\n      id-token: write",
 		"persist-credentials: false",
 		"scripts/resolve-dogfood-source.sh",
 		"scripts/fetch-ci-artifacts.sh",
@@ -478,6 +479,7 @@ func TestDogfoodWorkflowContracts(t *testing.T) {
 		"artifact-only",
 		"run artifacts",
 		"publish-pages:",
+		"deploy-pages:",
 		"needs: [resolve, source-report]",
 		"needs.source-report.outputs.report_state == 'built'",
 		"needs.resolve.outputs.trusted == 'true'",
@@ -535,7 +537,22 @@ func TestDogfoodWorkflowContracts(t *testing.T) {
 	}
 
 	pages := workflowJobBlock(t, workflow, "publish-pages")
-	requireText(t, "publish-pages", pages, "pages: write", "id-token: write")
+	requireText(t, "publish-pages", pages,
+		"pages: write",
+		"name: github-pages-${{ github.run_attempt }}",
+		"actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf",
+	)
+	rejectText(t, "publish-pages", pages, "id-token: write", "actions/deploy-pages@")
+	deploy := workflowJobBlock(t, workflow, "deploy-pages")
+	requireText(t, "deploy-pages", deploy,
+		"needs: [resolve, source-report, publish-pages]",
+		"if: needs.publish-pages.result == 'success'",
+		"pages: write",
+		"id-token: write",
+		"environment:\n      name: github-pages\n      url: ${{ steps.deployment.outputs.page_url }}",
+		"actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346",
+		"artifact_name: github-pages-${{ github.run_attempt }}",
+	)
 	for _, job := range []string{"resolve", "source-report", "prepare", "released-report", "released-publish", "released-summary", "report-minimal", "report-rich"} {
 		block := workflowJobBlock(t, workflow, job)
 		if strings.Contains(block, "pages: write") || strings.Contains(block, "id-token: write") {
@@ -623,7 +640,7 @@ func TestDogfoodConsumerLaneContracts(t *testing.T) {
 func TestDogfoodTriggerMatrixContracts(t *testing.T) {
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, ".github/workflows/dogfood.yml")
-	for _, job := range []string{"resolve", "source-report", "prepare", "released-report", "released-publish", "released-summary", "publish-pages", "report-minimal", "report-rich"} {
+	for _, job := range []string{"resolve", "source-report", "prepare", "released-report", "released-publish", "released-summary", "publish-pages", "deploy-pages", "report-minimal", "report-rich"} {
 		if !strings.Contains(workflow, "  "+job+":") {
 			t.Errorf("dogfood.yml missing job %s", job)
 		}
@@ -631,6 +648,7 @@ func TestDogfoodTriggerMatrixContracts(t *testing.T) {
 	requireText(t, "dogfood.yml trigger matrix", workflow,
 		"needs: resolve",
 		"needs: [resolve, source-report]",
+		"needs: [resolve, source-report, publish-pages]",
 		"needs: prepare",
 		"needs: [prepare, released-report]",
 		"needs: [prepare, released-report, released-publish]",
@@ -685,8 +703,8 @@ func TestDogfoodDocumentationContracts(t *testing.T) {
 		"expected-coverage.json",
 		"ci-report baseline",
 		"ci-report compare",
-		"v0.1.0",
-		"reusable-publish.yml@v0.1.0",
+		"v0.7.0",
+		"reusable-publish.yml@v0.7.0",
 		"artifact-only",
 		"blocked summary",
 		"no fallback",
@@ -707,7 +725,7 @@ func TestDogfoodDocumentationContracts(t *testing.T) {
 	requireText(t, "docs/release.md", releaseDoc,
 		"dogfood.yml",
 		"ci_report_version",
-		"v0.1.0",
+		"v0.7.0",
 		"blocked",
 	)
 	readme := readContractFile(t, root, "README.md")
