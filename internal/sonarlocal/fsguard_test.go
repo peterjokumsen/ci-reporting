@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -317,4 +318,77 @@ func TestConfigAndResultPathContainmentRejectsSymlinks(t *testing.T) {
 			t.Fatal("empty repo root must fail")
 		}
 	})
+}
+
+func TestFilesystemGuardFailureBranches(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "file"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, "dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fsRoot, err := openRepoFS(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = fsRoot.Close() }()
+	if _, err := fsRoot.removeRegularFile("test", "dir"); err == nil {
+		t.Fatal("removeRegularFile on directory should fail")
+	}
+	if err := fsRoot.mkdirAll("test", "file"); err == nil {
+		t.Fatal("mkdirAll over file should fail")
+	}
+	if err := fsRoot.removeAll("test", "."); err == nil {
+		t.Fatal("removeAll on repository root should fail")
+	}
+	if err := fsRoot.writeAtomic("test", ".", []byte("x"), 0o644); err == nil {
+		t.Fatal("writeAtomic to repository root should fail")
+	}
+	t.Run("git failures fail closed", func(t *testing.T) {
+		invalid := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(invalid, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(invalid, "tracked"), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		invalidFS, err := openRepoFS(invalid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = invalidFS.Close() }()
+		if _, err := invalidFS.removeRegularFile("test", "tracked"); err == nil {
+			t.Fatal("tracked status lookup failure should fail closed")
+		}
+		if err := WriteRepositoryFileAtomic(invalid, "tracked", []byte("y"), 0o644); err == nil {
+			t.Fatal("tracked status lookup failure should fail output write")
+		}
+	})
+	t.Run("missing git executable fails closed", func(t *testing.T) {
+		t.Setenv("PATH", "")
+		gitRepo := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(gitRepo, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := gitTrackedFile(gitRepo, "file"); err == nil {
+			t.Fatal("missing git executable should fail tracked lookup")
+		}
+	})
+	if runtime.GOOS != "windows" {
+		t.Run("read-only output directory fails closed", func(t *testing.T) {
+			readOnly := t.TempDir()
+			dir := filepath.Join(readOnly, "out")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(dir, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = os.Chmod(dir, 0o755) }()
+			if err := WriteRepositoryFileAtomic(readOnly, "out/result.json", []byte("x"), 0o644); err == nil {
+				t.Fatal("write into read-only directory should fail")
+			}
+		})
+	}
 }

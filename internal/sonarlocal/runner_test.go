@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -295,6 +296,60 @@ func TestRunnerClosesScannerToolAfterSuccessAndFailure(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRunnerScannerWorkdirAndToolLifecycleFailureBranches(t *testing.T) {
+	t.Run("empty tool path closes tool", func(t *testing.T) {
+		s := newScenario(t)
+		released := 0
+		tools := &emptyPathTools{release: func() error { released++; return nil }}
+		s.runner.Tools = tools
+		request := s.request(true, "secret-token")
+		request.Target = testTarget
+		result := s.runner.Run(context.Background(), request)
+		if result.Status != StatusUnavailable || !hasDiagnostic(result, "tool-unavailable", "error") {
+			t.Fatalf("empty tool path result: %+v", result)
+		}
+		if released != 1 {
+			t.Fatalf("empty path tool release calls = %d", released)
+		}
+		checkResult(t, result)
+	})
+	t.Run("nil removeAll and workdir creation failure", func(t *testing.T) {
+		s := newScenario(t)
+		s.runner.RemoveAll = nil
+		request := s.request(true, "secret-token")
+		request.Target = testTarget
+		request.RepoRoot = t.TempDir()
+		result := s.runner.Run(context.Background(), request)
+		if result.Status != StatusPassed {
+			t.Fatalf("nil RemoveAll submission failed: %+v", result)
+		}
+		checkResult(t, result)
+
+		blocked := newScenario(t)
+		blocked.runner.RemoveAll = func(string) error { return nil }
+		fileRoot := filepath.Join(t.TempDir(), "not-a-directory")
+		if err := os.WriteFile(fileRoot, []byte("file"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		blockedRequest := blocked.request(true, "secret-token")
+		blockedRequest.Target = testTarget
+		blockedRequest.RepoRoot = fileRoot
+		blockedResult := blocked.runner.Run(context.Background(), blockedRequest)
+		if blockedResult.Status != StatusUnavailable || !hasDiagnostic(blockedResult, "workdir-unavailable", "error") {
+			t.Fatalf("workdir failure result: %+v", blockedResult)
+		}
+		checkResult(t, blockedResult)
+	})
+}
+
+type emptyPathTools struct {
+	release func() error
+}
+
+func (t *emptyPathTools) Ensure(context.Context, string, Config) (ToolInfo, error) {
+	return ToolInfo{release: t.release}, nil
 }
 
 func TestRunnerPreflightPassesWithoutCloudSubmission(t *testing.T) {
