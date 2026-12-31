@@ -168,7 +168,11 @@ resolve_release_asset_contract() {
     return 1
   fi
   if response="$(gh api "repos/${repo}/contents/${path}?ref=${commit}" 2>&1)"; then
-    printf 'standalone\n'
+    if [[ "$response" == *'"message":"Not Found"'* ]]; then
+      printf 'legacy\n'
+    else
+      printf 'standalone\n'
+    fi
     return 0
   fi
   if [[ "$response" == *"HTTP 404"* || "$response" == *"Not Found"* || "$response" == *'"message":"Not Found"'* ]]; then

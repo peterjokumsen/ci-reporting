@@ -214,6 +214,14 @@ func TestVerifyReleaseAssetsSupportsHistoricalLegacySetAndRejectsMismatch(t *tes
 	} else if !strings.Contains(string(output), "standalone release asset contract") {
 		t.Fatalf("unexpected standalone mismatch output: %s", output)
 	}
+	if err := os.WriteFile(filepath.Join(releaseDir, "ci-report-cli-"+tag+"-linux-amd64.tar.gz.sha256"), []byte(strings.Repeat("0", 64)+"  ci-report-cli-"+tag+"-linux-amd64.tar.gz\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := exec.Command("bash", script, tag, releaseDir).CombinedOutput(); err == nil {
+		t.Fatal("corrupted legacy checksum must fail verification")
+	} else if !strings.Contains(string(output), "checksum mismatch") {
+		t.Fatalf("unexpected corrupted legacy checksum error: %s", output)
+	}
 	// Legacy source commits cannot be packaged as standalone sonar-local unreleased assets.
 	legacySource := t.TempDir()
 	if err := os.WriteFile(filepath.Join(legacySource, "go.mod"), []byte("module example.com/legacy\n"), 0o644); err != nil {

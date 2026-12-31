@@ -76,6 +76,50 @@ func TestLegacyReleaseContractsFromVerifiedSourceProvenance(t *testing.T) {
 		}
 	})
 
+	t.Run("published partial and corrupted assets fail closed", func(t *testing.T) {
+		m := newMockGitHub(t)
+		m.legacySource[testSHA] = true
+		setupValidRelease(m, testReleaseID, tag, testSHA, false)
+		addReleaseAssets(m, testReleaseID, legacy, map[string]bool{cliArchiveName(tag): true})
+		client := newTestClient(t, m, nil)
+		if err := Publish(t.Context(), client, PublishOptions{Mode: ModeVerifyPublished, ReleaseID: testReleaseID, Tag: tag, SHA: testSHA}); err == nil {
+			t.Fatal("legacy release missing archive must fail verification")
+		}
+		if mutations := m.mutationCounts(); len(mutations) != 0 {
+			t.Fatalf("partial legacy verification mutated release: %v", mutations)
+		}
+		m2 := newMockGitHub(t)
+		m2.legacySource[testSHA] = true
+		setupValidRelease(m2, testReleaseID, tag, testSHA, false)
+		corrupt := map[string][]byte{}
+		for name, data := range legacy {
+			corrupt[name] = append([]byte(nil), data...)
+		}
+		corrupt[cliArchiveName(tag)] = append(corrupt[cliArchiveName(tag)], []byte("corrupt")...)
+		addReleaseAssets(m2, testReleaseID, corrupt, nil)
+		client2 := newTestClient(t, m2, nil)
+		if err := Publish(t.Context(), client2, PublishOptions{Mode: ModeVerifyPublished, ReleaseID: testReleaseID, Tag: tag, SHA: testSHA}); err == nil {
+			t.Fatal("legacy release with corrupted archive/checksum must fail verification")
+		}
+		m3 := newMockGitHub(t)
+		setupValidRelease(m3, testReleaseID, tag, testSHA, false)
+		partialStandalone := make(map[string][]byte)
+		for name, data := range standalone {
+			if strings.HasPrefix(name, "sonar-local-"+tag+"-windows-") {
+				continue
+			}
+			partialStandalone[name] = data
+		}
+		addReleaseAssets(m3, testReleaseID, partialStandalone, nil)
+		client3 := newTestClient(t, m3, nil)
+		if err := Publish(t.Context(), client3, PublishOptions{Mode: ModeVerifyPublished, ReleaseID: testReleaseID, Tag: tag, SHA: testSHA}); err == nil {
+			t.Fatal("standalone release missing platform asset must fail verification")
+		}
+		if mutations := m3.mutationCounts(); len(mutations) != 0 {
+			t.Fatalf("partial standalone verification mutated release: %v", mutations)
+		}
+	})
+
 	t.Run("legacy pending draft recovery", func(t *testing.T) {
 		m := newMockGitHub(t)
 		m.legacySource[testSHA] = true

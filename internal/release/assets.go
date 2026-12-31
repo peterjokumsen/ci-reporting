@@ -89,62 +89,58 @@ func sonarLocalArchiveName(tag, platform string) string {
 }
 
 func detectLocalAssetContract(tag string, names map[string]struct{}) (AssetContract, error) {
-	legacy := assetSetForContract(tag, AssetContractLegacy)
-	standalone := assetSetForContract(tag, AssetContractStandalone)
-	all := map[string]struct{}{}
-	for name := range legacy {
-		all[name] = struct{}{}
+	legacyNames := assetNamesForContract(tag, AssetContractLegacy)
+	standaloneNames := assetNamesForContract(tag, AssetContractStandalone)
+	allowed := assetSetForContract(tag, AssetContractStandalone)
+	if unexpected, ok := firstUnexpectedName(names, allowed); ok {
+		return "", fmt.Errorf("unexpected file in staged release assets: %s", unexpected)
 	}
-	for name := range standalone {
-		all[name] = struct{}{}
+	if exactNameSet(names, legacyNames) {
+		return AssetContractLegacy, nil
 	}
-	for name := range names {
-		if _, ok := all[name]; !ok {
-			return "", fmt.Errorf("unexpected file in staged release assets: %s", name)
-		}
+	if exactNameSet(names, standaloneNames) {
+		return AssetContractStandalone, nil
 	}
-	if len(names) == len(standalone) {
-		matches := true
-		for name := range standalone {
-			if _, ok := names[name]; !ok {
-				matches = false
-				break
-			}
-		}
-		if matches {
-			return AssetContractStandalone, nil
-		}
+	expected := legacyNames
+	if hasSonarLocalAssetName(names) {
+		expected = standaloneNames
 	}
-	if len(names) == len(legacy) {
-		matches := true
-		for name := range legacy {
-			if _, ok := names[name]; !ok {
-				matches = false
-				break
-			}
-		}
-		if matches {
-			return AssetContractLegacy, nil
-		}
-	}
-	if len(names) > len(legacy) && len(names) < len(standalone) {
-		for _, name := range assetNamesForContract(tag, AssetContractStandalone) {
-			if _, ok := names[name]; !ok {
-				return "", fmt.Errorf("missing release asset %s", name)
-			}
-		}
-	}
-	for _, name := range assetNamesForContract(tag, AssetContractLegacy) {
-		if _, ok := names[name]; !ok {
-			return "", fmt.Errorf("missing release asset %s", name)
-		}
-	}
-	for _, name := range assetNamesForContract(tag, AssetContractStandalone) {
+	for _, name := range expected {
 		if _, ok := names[name]; !ok {
 			return "", fmt.Errorf("missing release asset %s", name)
 		}
 	}
 	return "", errors.New("staged release assets do not match a complete release asset set")
+}
+
+func firstUnexpectedName(names map[string]struct{}, allowed map[string]struct{}) (string, bool) {
+	for name := range names {
+		if _, ok := allowed[name]; !ok {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+func exactNameSet(names map[string]struct{}, expected []string) bool {
+	if len(names) != len(expected) {
+		return false
+	}
+	for _, name := range expected {
+		if _, ok := names[name]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func hasSonarLocalAssetName(names map[string]struct{}) bool {
+	for name := range names {
+		if strings.HasPrefix(name, "sonar-local-") {
+			return true
+		}
+	}
+	return false
 }
 
 // LoadAndVerifyLocalAssets reads a complete staged legacy or standalone asset
@@ -238,7 +234,11 @@ func verifyAssetSet(ctx context.Context, tag string, files map[string][]byte) er
 	}
 	contract, err := detectLocalAssetContract(tag, names)
 	if err != nil {
-		if strings.HasPrefix(err.Error(), "unexpected file") || strings.HasPrefix(err.Error(), "missing release asset") {
+		message := err.Error()
+		if strings.HasPrefix(message, "unexpected file in staged release assets: ") {
+			return fmt.Errorf("unexpected release asset %s", strings.TrimPrefix(message, "unexpected file in staged release assets: "))
+		}
+		if strings.HasPrefix(message, "missing release asset") || strings.HasPrefix(message, "unexpected release asset") {
 			return err
 		}
 		return errors.New("unexpected release asset")

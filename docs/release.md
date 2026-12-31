@@ -515,7 +515,7 @@ when any invariant fails. Status/failure diagnostics distinguish:
 | Interrupted upload/publish | Draft remains; rerun reconciliation or wait for automatic pending-draft dispatch. |
 | Published complete release | Duplicate dispatch verifies all required assets and returns success without mutation. |
 | Published missing/partial/duplicate/mismatched asset | Fail closed as published-asset incident; do not overwrite assets; publish a corrected version. |
-| Invalid local packaging/assets/checksum/archive | Fail before API calls; fix build/package output and rerun offline `ci-release verify`/rehearsal. |
+| Invalid local packaging/assets/checksum/archive | Fail before any remote mutation after read-only release/source-provenance validation; fix build/package output and rerun offline `ci-release verify`/rehearsal. |
 
 Additional failure classifications:
 - **Permission/authentication** (`401`/non-rate-limited `403`): credentials lack
