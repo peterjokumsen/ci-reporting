@@ -79,7 +79,12 @@ type WorkspaceSnapshotter interface {
 // candidate commit and copies normalized, validated coverage evidence into them.
 type GitWorktreeSnapshotter struct{}
 
-const snapshotParentRelative = "dist/sonar-local/snapshots"
+const (
+	snapshotParentRelative    = "dist/sonar-local/snapshots"
+	snapshotSourceResource    = "committed snapshot source"
+	snapshotCoverageSourceRes = "coverage source path"
+	snapshotRootResource      = "snapshot root"
+)
 
 var (
 	goCoverageRecordPattern = regexp.MustCompile(`^(.+):([0-9]+\.[0-9]+,[0-9]+\.[0-9]+ [0-9]+ [0-9]+)$`)
@@ -344,7 +349,7 @@ func parseSnapshotTreeRecord(record []byte) (string, string, error) {
 func snapshotSourceEntry(fsRoot *repoFS, mode, relative string) (SnapshotSourceFile, error) {
 	switch mode {
 	case "100644", "100755":
-		data, err := fsRoot.readRegularFile("committed snapshot source", relative)
+		data, err := fsRoot.readRegularFile(snapshotSourceResource, relative)
 		if err != nil {
 			return SnapshotSourceFile{}, err
 		}
@@ -493,7 +498,7 @@ func validateNormalizedCoverageSources(format string, normalized []byte, moduleP
 }
 
 func requireCommittedCoverageSource(relative string, committed map[string]bool) error {
-	clean, err := cleanRepoRelativePath("coverage source path", relative)
+	clean, err := cleanRepoRelativePath(snapshotCoverageSourceRes, relative)
 	if err != nil {
 		return err
 	}
@@ -595,7 +600,7 @@ func validateSnapshotRoot(fsRoot *repoFS, snapshot CandidateSnapshot) (string, s
 	if err != nil {
 		return "", "", "", err
 	}
-	info, _, err := fsRoot.lstat("snapshot root", rootRelative)
+	info, _, err := fsRoot.lstat(snapshotRootResource, rootRelative)
 	if err != nil || !info.IsDir() {
 		return "", "", "", errors.New("isolated candidate snapshot directory is missing or unsafe")
 	}
@@ -671,7 +676,7 @@ func validateSnapshotLocation(fsRoot *repoFS, snapshot CandidateSnapshot) (strin
 	if filepath.ToSlash(filepath.Dir(filepath.FromSlash(relative))) != snapshotParentRelative || !strings.HasPrefix(base, "candidate-") {
 		return "", "", "", errors.New("snapshot root is outside the invocation-owned snapshot directory")
 	}
-	clean, err := cleanRepoRelativePath("snapshot root", relative)
+	clean, err := cleanRepoRelativePath(snapshotRootResource, relative)
 	if err != nil {
 		return "", "", "", err
 	}
@@ -757,7 +762,7 @@ func reportKey(language, format, path string) string {
 }
 
 func verifySnapshotSource(snapshotRoot string, source SnapshotSourceFile) error {
-	if _, err := cleanRepoRelativePath("committed snapshot source", source.Path); err != nil {
+	if _, err := cleanRepoRelativePath(snapshotSourceResource, source.Path); err != nil {
 		return err
 	}
 	snapshotFS, err := openRepoFS(snapshotRoot)
@@ -767,7 +772,7 @@ func verifySnapshotSource(snapshotRoot string, source SnapshotSourceFile) error 
 	defer func() { _ = snapshotFS.Close() }()
 	switch source.Kind {
 	case snapshotSourceRegular:
-		data, err := snapshotFS.readRegularFile("committed snapshot source", source.Path)
+		data, err := snapshotFS.readRegularFile(snapshotSourceResource, source.Path)
 		if err != nil {
 			return fmt.Errorf("committed snapshot source %s is missing or unsafe: %w", source.Path, err)
 		}
@@ -942,7 +947,7 @@ func (GitWorktreeSnapshotter) Remove(ctx context.Context, repoRoot string, snaps
 		}
 		if err := runSnapshotGit(ctx, fsRoot.rootPath, "worktree", "remove", "--force", rootPath); err != nil {
 			errs = append(errs, err)
-			if removeErr := fsRoot.removeAll("snapshot root", rootRelative); removeErr != nil {
+			if removeErr := fsRoot.removeAll(snapshotRootResource, rootRelative); removeErr != nil {
 				errs = append(errs, removeErr)
 			}
 		}
@@ -1195,7 +1200,7 @@ func existingSnapshotSources(snapshotRoot string, candidates []string) []string 
 }
 
 func validateSnapshotSourceExists(snapshotRoot, relative string) error {
-	clean, err := cleanRepoRelativePath("coverage source path", relative)
+	clean, err := cleanRepoRelativePath(snapshotCoverageSourceRes, relative)
 	if err != nil {
 		return fmt.Errorf("coverage source path %q is unsafe: %w", relative, err)
 	}
@@ -1208,7 +1213,7 @@ func validateSnapshotSourceExists(snapshotRoot, relative string) error {
 		return err
 	}
 	defer func() { _ = fsRoot.Close() }()
-	info, _, err := fsRoot.lstat("coverage source path", slash)
+	info, _, err := fsRoot.lstat(snapshotCoverageSourceRes, slash)
 	if err != nil || !info.Mode().IsRegular() {
 		return fmt.Errorf("coverage source path %q is missing or not a committed regular file", relative)
 	}

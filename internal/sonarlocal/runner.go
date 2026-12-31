@@ -170,7 +170,10 @@ func sleepContext(ctx context.Context, delay time.Duration) error {
 	}
 }
 
-const diagnosticAuthRejected = "auth-rejected"
+const (
+	diagnosticAuthRejected     = "auth-rejected"
+	diagnosticRunnerIncomplete = "runner-incomplete"
+)
 
 // Run executes read-only preflight by default and isolated cloud analysis only
 // when Submit is explicitly requested.
@@ -332,10 +335,10 @@ func (s *runState) initialize() (Result, bool) {
 	}
 	s.root = root
 	if s.runner.Git == nil || s.runner.Coverage == nil || s.runner.Tools == nil || s.runner.Scanner == nil || s.runner.Server == nil {
-		return s.fail(StatusInvalid, "runner-incomplete", "Local Sonar runner adapters are not configured."), true
+		return s.fail(StatusInvalid, diagnosticRunnerIncomplete, "Local Sonar runner adapters are not configured."), true
 	}
 	if s.request.Submit && s.runner.Snapshot == nil {
-		return s.fail(StatusInvalid, "runner-incomplete", "Isolated candidate snapshot adapter is required for cloud submission."), true
+		return s.fail(StatusInvalid, diagnosticRunnerIncomplete, "Isolated candidate snapshot adapter is required for cloud submission."), true
 	}
 	return Result{}, false
 }
@@ -567,7 +570,7 @@ func (s *runState) ensureScannerTool(ctx context.Context) (Result, bool) {
 
 func (s *runState) createScannerSnapshot(ctx context.Context) (Result, bool) {
 	if s.runner.Snapshot == nil {
-		return s.fail(StatusInvalid, "runner-incomplete", "Isolated candidate snapshot adapter is required for cloud submission."), true
+		return s.fail(StatusInvalid, diagnosticRunnerIncomplete, "Isolated candidate snapshot adapter is required for cloud submission."), true
 	}
 	snapshot, snapshotErr := s.runner.Snapshot.Create(ctx, s.root, s.result.Candidate.CommitSHA, s.coverage.Reports, s.request.Config)
 	if snapshotErr != nil {
