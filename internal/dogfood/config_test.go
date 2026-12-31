@@ -110,16 +110,27 @@ func TestConfigGateAndAdaptersMatchCIWorkflow(t *testing.T) {
 		}
 	}
 	for _, adapter := range config.Tests {
-		if adapter.ID == "go-unit" && adapter.Job != "go-test" {
-			t.Errorf("go-unit job = %q, want go-test", adapter.Job)
-		}
-		if adapter.ID == "go-unit" && adapter.Producer != "go-test" {
-			t.Errorf("go-unit producer = %q, want go-test", adapter.Producer)
+		switch adapter.ID {
+		case "go-unit":
+			if adapter.Job != "go-test" || adapter.Producer != "go-test" {
+				t.Errorf("go-unit job/producer = %q/%q, want go-test/go-test", adapter.Job, adapter.Producer)
+			}
+		case "web-unit":
+			if adapter.Job != "web-test" || adapter.Producer != "web-test" {
+				t.Errorf("web-unit job/producer = %q/%q, want web-test/web-test", adapter.Job, adapter.Producer)
+			}
 		}
 	}
 	for _, adapter := range config.Coverage {
-		if adapter.ID == "go" && adapter.Job != "go-test" {
-			t.Errorf("go coverage job = %q, want go-test", adapter.Job)
+		switch adapter.ID {
+		case "go":
+			if adapter.Job != "go-test" {
+				t.Errorf("go coverage job = %q, want go-test", adapter.Job)
+			}
+		case "web":
+			if adapter.Job != "web-test" {
+				t.Errorf("web coverage job = %q, want web-test", adapter.Job)
+			}
 		}
 	}
 }

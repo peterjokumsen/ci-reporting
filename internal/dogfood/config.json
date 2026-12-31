@@ -18,7 +18,11 @@
       },
       {
         "id": "web",
-        "label": "Web tests and build"
+        "label": "Web build and candidate viewer"
+      },
+      {
+        "id": "web-test",
+        "label": "Web unit tests and coverage"
       },
       {
         "id": "sonar",
@@ -85,8 +89,8 @@
       "id": "web-unit",
       "label": "Angular viewer unit tests",
       "platform": "node",
-      "producer": "web",
-      "job": "web",
+      "producer": "web-test",
+      "job": "web-test",
       "adapter": "vitest-json",
       "path": "web-test.json",
       "diagnosticKey": "web"
@@ -116,7 +120,7 @@
     {
       "id": "web",
       "label": "Angular viewer",
-      "job": "web",
+      "job": "web-test",
       "adapter": "lcov",
       "path": "lcov.info",
       "source": "web-coverage/lcov.info",

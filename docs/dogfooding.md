@@ -7,15 +7,18 @@ documented in [workflows.md](workflows.md) and [web/README.md](../web/README.md)
 
 ## CI evidence
 
-The authoritative `ci` workflow produces evidence alongside the required
-`ci-success` gate; it does not change required jobs or CI behavior.
+The authoritative `ci` workflow separates compilation (`build`, `web`) from
+unit tests (`go-test`, `web-test`) so both pairs run concurrently. SonarCloud
+consumes only the two unit-test coverage artifacts, and `ci-success` requires
+success of every mandatory job. Evidence is produced alongside the required
+`ci-success` gate; this does not change consumer contracts.
 
 | Artifact | Produced by | Contents | Retention |
 |---|---|---|---|
 | `go-coverage` | `go-test` | `coverage.out` | 14 days |
 | `go-test-results` | `go-test` | `go-test.json` (`go test -json`) | 14 days |
-| `web-coverage` | `web` | `coverage-web.info` (LCOV) | 14 days |
-| `web-test-results` | `web` | `unit-test-results.json` (Vitest JSON) | 14 days |
+| `web-coverage` | `web-test` | `coverage-web.info` (LCOV) | 14 days |
+| `web-test-results` | `web-test` | `unit-test-results.json` (Vitest JSON) | 14 days |
 | `e2e-results` | `e2e` | `e2e-results.json` (Playwright JSON) | 14 days |
 | `viewer-screenshots` | `e2e` | deterministic production viewer screenshots (baseline source) | 30 days |
 | `dogfood-config` | `build` | `.github/ci-report/expected-coverage.json` | 14 days |

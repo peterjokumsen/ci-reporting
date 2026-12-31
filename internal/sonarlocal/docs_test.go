@@ -189,7 +189,7 @@ func TestCIAndReleaseWorkflowsRetainAuthoritativeSonarGates(t *testing.T) {
 	}
 	sonarBlock := workflow[sonarStart:e2eStart]
 	for _, required := range []string{
-		"needs: [go-test, web]",
+		"needs: [go-test, web-test]",
 		"permissions:\n      contents: read\n      id-token: write",
 		"SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad",
 		"project-key: " + config.ProjectKey,
@@ -212,7 +212,7 @@ func TestCIAndReleaseWorkflowsRetainAuthoritativeSonarGates(t *testing.T) {
 		}
 	}
 	for _, required := range []string{
-		"needs: [build, go-format, go-test, web, sonar, e2e]",
+		"needs: [build, go-format, go-test, web, web-test, sonar, e2e]",
 		"if [ \"${{ needs.sonar.result }}\" != \"success\" ]",
 		"./scripts/prepare-go-coverage.sh coverage.out go-test.json",
 		"./scripts/prepare-web-coverage.sh coverage-web.info",

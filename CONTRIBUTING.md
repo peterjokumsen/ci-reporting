@@ -26,8 +26,8 @@ or Rulesets):
   gate); dismiss stale reviews if approvals are ever enabled.
 - **Require status checks**: `ci-success` (aggregate job in
   `.github/workflows/ci.yml` covering `build`, `go-format`, `go-test`, `web`,
-  `sonar` and `e2e`) and the SonarCloud quality gate. Do not bypass security
-  checks, coverage or branch protection.
+  `web-test`, `sonar` and `e2e`) and the SonarCloud quality gate. Do not
+  bypass security checks, coverage or branch protection.
 - **Require linear history** (squash or rebase merges only), **block force
   pushes**, **block branch deletion**, and restrict pushes to maintainers via PR.
 
@@ -149,7 +149,9 @@ workflow snippet.
 ## CI, coverage and SonarCloud
 
 - Required gate: `ci-success`, aggregating `build`, `go-format`, `go-test`,
-  `web`, `sonar` and `e2e` in `.github/workflows/ci.yml`.
+  `web`, `web-test`, `sonar` and `e2e` in `.github/workflows/ci.yml`.
+  Compilation (`build`, `web`) and unit tests (`go-test`, `web-test`) run
+  concurrently; `sonar` depends only on `go-test` and `web-test`.
 - Go and Angular coverage are uploaded as artifacts and imported by SonarCloud
   CI-based analysis (secretless auth); Automatic Analysis is disabled.
 - Quality gate requires at least 80% new-code coverage and no more than 3%
