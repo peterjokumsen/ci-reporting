@@ -334,17 +334,9 @@ func gitTrackedOutput(rootPath, relative string) (string, error) {
 	return stdout.String(), nil
 }
 
-// gitTrackedFile reports whether relative is tracked in the repository at root.
+// gitTrackedFile reports whether relative, or any tracked file below it when
+// relative is a directory, is tracked in the repository at root.
 func gitTrackedFile(rootPath, relative string) (bool, error) {
-	output, err := gitTrackedOutput(rootPath, relative)
-	if err != nil {
-		return false, err
-	}
-	return output != "", nil
-}
-
-// gitTrackedUnderPath reports whether any tracked file exists at or below relative.
-func gitTrackedUnderPath(rootPath, relative string) (bool, error) {
 	output, err := gitTrackedOutput(rootPath, relative)
 	if err != nil {
 		return false, err

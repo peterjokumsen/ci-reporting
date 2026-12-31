@@ -141,60 +141,88 @@ func verifyScannerCacheTree(fsRoot *repoFS, layout scannerCacheLayout, index sca
 	if err != nil {
 		return err
 	}
-	seenFiles := map[string]bool{}
-	seenDirs := map[string]bool{}
-	err = filepath.WalkDir(rootPath, func(current string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if current == rootPath {
-			return nil
-		}
-		relative, err := filepath.Rel(rootPath, current)
-		if err != nil {
-			return err
-		}
-		relative = filepath.ToSlash(relative)
-		if entry.Type()&os.ModeSymlink != 0 {
-			return fmt.Errorf("cached scanner path %q is a symbolic link", relative)
-		}
-		if entry.IsDir() {
-			if !index.dirs[relative] {
-				return fmt.Errorf("cached scanner cache contains unexpected directory %q", relative)
-			}
-			seenDirs[relative] = true
-			return nil
-		}
-		if !entry.Type().IsRegular() {
-			return fmt.Errorf("cached scanner path %q has unsupported file type", relative)
-		}
-		if relative == scannerCacheArchiveName {
-			seenFiles[relative] = true
-			return nil
-		}
-		zipEntry, ok := index.files[relative]
-		if !ok {
-			return fmt.Errorf("cached scanner cache contains unexpected file %q", relative)
-		}
-		if err := verifyCachedScannerFile(fsRoot, layout, relative, zipEntry, entry); err != nil {
-			return err
-		}
-		seenFiles[relative] = true
+	verifier := scannerCacheTreeVerifier{
+		fsRoot:    fsRoot,
+		layout:    layout,
+		index:     index,
+		rootPath:  rootPath,
+		seenFiles: map[string]bool{},
+		seenDirs:  map[string]bool{},
+	}
+	if err := filepath.WalkDir(rootPath, verifier.verifyEntry); err != nil {
+		return err
+	}
+	return verifier.verifyComplete()
+}
+
+type scannerCacheTreeVerifier struct {
+	fsRoot    *repoFS
+	layout    scannerCacheLayout
+	index     scannerArchiveIndex
+	rootPath  string
+	seenFiles map[string]bool
+	seenDirs  map[string]bool
+}
+
+func (v *scannerCacheTreeVerifier) verifyEntry(current string, entry fs.DirEntry, walkErr error) error {
+	if walkErr != nil {
+		return walkErr
+	}
+	if current == v.rootPath {
 		return nil
-	})
+	}
+	relative, err := filepath.Rel(v.rootPath, current)
 	if err != nil {
 		return err
 	}
-	if !seenFiles[scannerCacheArchiveName] {
+	relative = filepath.ToSlash(relative)
+	if entry.Type()&os.ModeSymlink != 0 {
+		return fmt.Errorf("cached scanner path %q is a symbolic link", relative)
+	}
+	if entry.IsDir() {
+		return v.verifyDirectory(relative)
+	}
+	if !entry.Type().IsRegular() {
+		return fmt.Errorf("cached scanner path %q has unsupported file type", relative)
+	}
+	return v.verifyFile(relative, entry)
+}
+
+func (v *scannerCacheTreeVerifier) verifyDirectory(relative string) error {
+	if !v.index.dirs[relative] {
+		return fmt.Errorf("cached scanner cache contains unexpected directory %q", relative)
+	}
+	v.seenDirs[relative] = true
+	return nil
+}
+
+func (v *scannerCacheTreeVerifier) verifyFile(relative string, entry fs.DirEntry) error {
+	if relative == scannerCacheArchiveName {
+		v.seenFiles[relative] = true
+		return nil
+	}
+	zipEntry, ok := v.index.files[relative]
+	if !ok {
+		return fmt.Errorf("cached scanner cache contains unexpected file %q", relative)
+	}
+	if err := verifyCachedScannerFile(v.fsRoot, v.layout, relative, zipEntry, entry); err != nil {
+		return err
+	}
+	v.seenFiles[relative] = true
+	return nil
+}
+
+func (v *scannerCacheTreeVerifier) verifyComplete() error {
+	if !v.seenFiles[scannerCacheArchiveName] {
 		return errors.New("cached scanner archive is missing")
 	}
-	for name := range index.files {
-		if !seenFiles[name] {
+	for name := range v.index.files {
+		if !v.seenFiles[name] {
 			return fmt.Errorf("cached scanner file %q is missing", name)
 		}
 	}
-	for name := range index.dirs {
-		if !seenDirs[name] {
+	for name := range v.index.dirs {
+		if !v.seenDirs[name] {
 			return fmt.Errorf("cached scanner directory %q is missing", name)
 		}
 	}
@@ -300,7 +328,7 @@ func removeScannerCacheRoot(fsRoot *repoFS, layout scannerCacheLayout, expectedD
 	if !cachedScannerArchiveMatches(fsRoot, layout, expectedDigest) {
 		return errors.New("scanner cache is not verifiably managed; refusing cleanup")
 	}
-	tracked, err := gitTrackedUnderPath(fsRoot.rootPath, layout.rootRelative)
+	tracked, err := gitTrackedFile(fsRoot.rootPath, layout.rootRelative)
 	if err != nil {
 		return fmt.Errorf("check tracked scanner cache contents: %w", err)
 	}
