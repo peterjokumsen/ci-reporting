@@ -30,13 +30,22 @@ func (FileTargetLock) Lock(ctx context.Context, repoRoot, target string) (func()
 	if repoRoot == "" || target == "" {
 		return nil, errors.New("repository root and target are required for target locking")
 	}
-	lockDir := filepath.Join(repoRoot, ".cache", "sonar-local", "locks")
-	if err := os.MkdirAll(lockDir, 0o755); err != nil {
+	fsRoot, err := openRepoFS(repoRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = fsRoot.Close() }()
+	lockDirRelative := ".cache/sonar-local/locks"
+	if err := fsRoot.mkdirAll("target lock directory", lockDirRelative); err != nil {
 		return nil, fmt.Errorf("create target lock directory: %w", err)
 	}
 	sum := sha256.Sum256([]byte(target))
-	lockPath := filepath.Join(lockDir, hex.EncodeToString(sum[:])+".lock")
-	file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	lockRelative := filepath.Join(filepath.FromSlash(lockDirRelative), hex.EncodeToString(sum[:])+".lock")
+	cleanLock, err := fsRoot.validateNoSymlinks("target lock", lockRelative, true)
+	if err != nil {
+		return nil, err
+	}
+	file, err := fsRoot.root.OpenFile(cleanLock, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open target lock: %w", err)
 	}

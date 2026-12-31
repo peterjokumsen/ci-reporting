@@ -192,6 +192,28 @@ func TestCachePathsCannotEscapeThroughSymlinks(t *testing.T) {
 			t.Fatalf("external cache directory mutated: %v %v", entries, err)
 		}
 	})
+
+	t.Run("target lock cache symlink", func(t *testing.T) {
+		repo := t.TempDir()
+		outside := t.TempDir()
+		sentinel := filepath.Join(outside, "sentinel.txt")
+		if err := os.WriteFile(sentinel, []byte("external\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(repo, ".cache")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := (FileTargetLock{}).Lock(context.Background(), repo, testTarget); err == nil {
+			t.Fatal("target lock must reject symlinked cache directory")
+		}
+		entries, err := os.ReadDir(outside)
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("external lock directory mutated: %v %v", entries, err)
+		}
+		if data, err := os.ReadFile(sentinel); err != nil || string(data) != "external\n" {
+			t.Fatalf("external lock sentinel changed: %q %v", data, err)
+		}
+	})
 }
 
 func TestConfigAndResultPathContainmentRejectsSymlinks(t *testing.T) {
