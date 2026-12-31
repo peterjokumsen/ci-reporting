@@ -805,20 +805,30 @@ func verifySnapshotTree(snapshotRoot string, expectedFiles map[string]string, al
 	if err != nil {
 		return err
 	}
-	expectedDirs := expectedSnapshotDirectories(expectedFiles, allowedPrefixes)
-	seen := map[string]bool{}
-	err = filepath.WalkDir(snapshotRoot, func(path string, entry fs.DirEntry, walkErr error) error {
-		return verifySnapshotTreeEntry(snapshotRoot, path, entry, walkErr, expectedFiles, expectedDirs, allowedPrefixes, seen)
-	})
-	if err != nil {
+	verifier := snapshotTreeVerifier{
+		snapshotRoot:    snapshotRoot,
+		expectedFiles:   expectedFiles,
+		expectedDirs:    expectedSnapshotDirectories(expectedFiles, allowedPrefixes),
+		allowedPrefixes: allowedPrefixes,
+		seen:            map[string]bool{},
+	}
+	if err := filepath.WalkDir(snapshotRoot, verifier.verifyEntry); err != nil {
 		return err
 	}
 	for name := range expectedFiles {
-		if !seen[name] {
+		if !verifier.seen[name] {
 			return fmt.Errorf("isolated snapshot is missing expected file %s", name)
 		}
 	}
 	return nil
+}
+
+type snapshotTreeVerifier struct {
+	snapshotRoot    string
+	expectedFiles   map[string]string
+	expectedDirs    map[string]bool
+	allowedPrefixes []string
+	seen            map[string]bool
 }
 
 func cleanSnapshotGeneratedPrefixes(allowedGenerated []string) ([]string, error) {
@@ -848,43 +858,43 @@ func expectedSnapshotDirectories(expectedFiles map[string]string, allowedPrefixe
 	return dirs
 }
 
-func verifySnapshotTreeEntry(snapshotRoot, path string, entry fs.DirEntry, walkErr error, expectedFiles map[string]string, expectedDirs map[string]bool, allowedPrefixes []string, seen map[string]bool) error {
+func (v snapshotTreeVerifier) verifyEntry(path string, entry fs.DirEntry, walkErr error) error {
 	if walkErr != nil {
 		return walkErr
 	}
-	if path == snapshotRoot {
+	if path == v.snapshotRoot {
 		return nil
 	}
-	relative, err := filepath.Rel(snapshotRoot, path)
+	relative, err := filepath.Rel(v.snapshotRoot, path)
 	if err != nil {
 		return err
 	}
 	relative = filepath.ToSlash(relative)
 	if relative == ".git" {
-		seen[relative] = true
+		v.seen[relative] = true
 		return nil
 	}
-	if isAllowedGenerated(relative, allowedPrefixes) {
+	if isAllowedGenerated(relative, v.allowedPrefixes) {
 		if entry.Type()&os.ModeSymlink != 0 {
 			return fmt.Errorf("isolated snapshot generated path %s is a symbolic link", relative)
 		}
 		return nil
 	}
 	if entry.IsDir() {
-		if !expectedDirs[relative] {
+		if !v.expectedDirs[relative] {
 			return fmt.Errorf("isolated snapshot contains unexpected directory %s", relative)
 		}
 		return nil
 	}
-	return verifySnapshotTreeFile(relative, entry, expectedFiles, seen)
+	return v.verifyFile(relative, entry)
 }
 
-func verifySnapshotTreeFile(relative string, entry fs.DirEntry, expectedFiles map[string]string, seen map[string]bool) error {
-	expectedKind, ok := expectedFiles[relative]
+func (v snapshotTreeVerifier) verifyFile(relative string, entry fs.DirEntry) error {
+	expectedKind, ok := v.expectedFiles[relative]
 	if !ok {
 		return fmt.Errorf("isolated snapshot contains unexpected generated or untracked file %s", relative)
 	}
-	seen[relative] = true
+	v.seen[relative] = true
 	actualKind := snapshotSourceRegular
 	if entry.Type()&os.ModeSymlink != 0 {
 		actualKind = snapshotSourceSymlink
