@@ -6,11 +6,15 @@
     "requiredJobs": [
       {
         "id": "build",
-        "label": "Build and Go tests"
+        "label": "Go build and candidate CLI"
       },
       {
         "id": "go-format",
         "label": "Go formatting"
+      },
+      {
+        "id": "go-test",
+        "label": "Go tests and coverage"
       },
       {
         "id": "web",
@@ -71,8 +75,8 @@
       "id": "go-unit",
       "label": "Go unit tests",
       "platform": "go",
-      "producer": "build",
-      "job": "build",
+      "producer": "go-test",
+      "job": "go-test",
       "adapter": "go-test-json",
       "path": "go-test.json",
       "diagnosticKey": "go"
@@ -102,7 +106,7 @@
     {
       "id": "go",
       "label": "Go",
-      "job": "build",
+      "job": "go-test",
       "adapter": "go-coverprofile",
       "path": "coverage.out",
       "source": "go-coverage/coverage.out",

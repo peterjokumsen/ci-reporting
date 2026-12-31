@@ -39,12 +39,68 @@ func TestCIWorkflowEvidenceAndGateContracts(t *testing.T) {
 	)
 	rejectText(t, "ci.yml", workflow, "workflows/dogfood.yml")
 	if !strings.Contains(workflow, "ci-success:") ||
-		!strings.Contains(workflow, "needs: [build, go-format, web, sonar, e2e]") {
+		!strings.Contains(workflow, "needs: [build, go-format, go-test, web, sonar, e2e]") {
 		t.Fatal("ci-success required gate must keep its authoritative job dependencies")
 	}
 	if strings.Contains(workflow, "needs: [ci-success") || strings.Contains(workflow, "workflows/dogfood.yml") {
 		t.Fatal("ci-success and authoritative jobs must not depend on dogfood reporting")
 	}
+}
+
+func TestCIBuildAndGoTestJobsAreIndependent(t *testing.T) {
+	root := repoRoot(t)
+	workflow := readContractFile(t, root, ".github/workflows/ci.yml")
+	build := workflowJobBlock(t, workflow, "build")
+	requireText(t, "build job", build,
+		"go mod verify",
+		"go build ./...",
+		"Build candidate CLI",
+		"dist/candidate/ci-report",
+		"name: candidate-tools",
+		"if: always()",
+		"retention-days: 14",
+	)
+	rejectText(t, "build job", build,
+		"needs:",
+		"prepare-go-coverage.sh",
+		"go test",
+		"go tool cover",
+		"go vet",
+		"name: go-coverage",
+		"name: go-test-results",
+	)
+	goTest := workflowJobBlock(t, workflow, "go-test")
+	requireText(t, "go-test job", goTest,
+		"./scripts/prepare-go-coverage.sh coverage.out go-test.json",
+		"go tool cover -func=coverage.out",
+		"go vet ./...",
+		"name: go-coverage",
+		"path: coverage.out",
+		"name: go-test-results",
+		"path: go-test.json",
+		"if: always()",
+		"retention-days: 14",
+	)
+	rejectText(t, "go-test job", goTest,
+		"needs:",
+		"go mod verify",
+		"go build ./...",
+		"Build candidate CLI",
+		"name: candidate-tools",
+	)
+	sonar := workflowJobBlock(t, workflow, "sonar")
+	requireText(t, "sonar job", sonar, "needs: [go-test, web]")
+	success := workflowJobBlock(t, workflow, "ci-success")
+	requireText(t, "ci-success job", success,
+		"if: always()",
+		"needs: [build, go-format, go-test, web, sonar, e2e]",
+		`if [ "${{ needs.build.result }}" != "success" ]`,
+		`if [ "${{ needs.go-format.result }}" != "success" ]`,
+		`if [ "${{ needs.go-test.result }}" != "success" ]`,
+		`if [ "${{ needs.web.result }}" != "success" ]`,
+		`if [ "${{ needs.sonar.result }}" != "success" ]`,
+		`if [ "${{ needs.e2e.result }}" != "success" ]`,
+	)
 }
 
 var topLevelPermissions = regexp.MustCompile(`(?m)^permissions:`)

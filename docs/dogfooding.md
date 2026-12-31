@@ -12,8 +12,8 @@ The authoritative `ci` workflow produces evidence alongside the required
 
 | Artifact | Produced by | Contents | Retention |
 |---|---|---|---|
-| `go-coverage` | `build` | `coverage.out` | 14 days |
-| `go-test-results` | `build` | `go-test.json` (`go test -json`) | 14 days |
+| `go-coverage` | `go-test` | `coverage.out` | 14 days |
+| `go-test-results` | `go-test` | `go-test.json` (`go test -json`) | 14 days |
 | `web-coverage` | `web` | `coverage-web.info` (LCOV) | 14 days |
 | `web-test-results` | `web` | `unit-test-results.json` (Vitest JSON) | 14 days |
 | `e2e-results` | `e2e` | `e2e-results.json` (Playwright JSON) | 14 days |
