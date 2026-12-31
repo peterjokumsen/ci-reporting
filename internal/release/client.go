@@ -620,7 +620,7 @@ func (c *Client) FileExistsAtCommit(ctx context.Context, commitSHA, filePath str
 	}
 	encodedPath := strings.Join(segments, "/")
 	query := url.Values{"ref": {commitSHA}}.Encode()
-	var document any
+	var document map[string]any
 	path := fmt.Sprintf("/repos/%s/contents/%s?%s", c.Repo, encodedPath, query)
 	if err := c.getJSON(ctx, path, &document); err != nil {
 		if isKind(err, KindNotFound) {

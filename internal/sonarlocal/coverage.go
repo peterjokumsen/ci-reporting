@@ -234,7 +234,7 @@ func removeStaleReport(repoRoot, relative string) error {
 		return err
 	}
 	defer func() { _ = fsRoot.Close() }()
-	_, err = fsRoot.removeRegularFile("coverage report", relative)
+	_, err = fsRoot.removeRegularFile(coverageReportResource, relative)
 	return err
 }
 

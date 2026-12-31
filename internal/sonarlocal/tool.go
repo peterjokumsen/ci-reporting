@@ -63,7 +63,7 @@ func newScannerCacheLayout(config Config, flavor, binaryName string) (scannerCac
 		return scannerCacheLayout{}, err
 	}
 	cacheInput := filepath.ToSlash(filepath.Join(config.Local.ToolCacheDir, config.Scanner.Version+"-"+flavor))
-	rootRelative, err := cleanRepoRelativePath("scanner cache", cacheInput)
+	rootRelative, err := cleanRepoRelativePath(scannerCacheResource, cacheInput)
 	if err != nil {
 		return scannerCacheLayout{}, err
 	}

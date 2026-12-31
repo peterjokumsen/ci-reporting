@@ -76,10 +76,6 @@ func assetSetForContract(tag string, contract AssetContract) map[string]struct{}
 	return set
 }
 
-func assetSet(tag string) map[string]struct{} {
-	return assetSetForContract(tag, AssetContractStandalone)
-}
-
 func viewerArchiveName(tag string) string { return "ci-report-viewer-" + tag + ".tar.gz" }
 func cliArchiveName(tag string) string {
 	return "ci-report-cli-" + tag + "-linux-amd64.tar.gz"
