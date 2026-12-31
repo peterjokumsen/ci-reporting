@@ -222,6 +222,14 @@ type runState struct {
 	snapshot        CandidateSnapshot
 	snapshotOpen    bool
 	snapshotWorkDir string
+	scannerTool     *ToolInfo
+}
+
+func (s *runState) releaseScannerTool() {
+	if s.scannerTool != nil {
+		_ = s.scannerTool.Close()
+		s.scannerTool = nil
+	}
 }
 
 func (s *runState) cleanup() {
@@ -525,6 +533,23 @@ func (s *runState) submit(ctx context.Context) Result {
 }
 
 func (s *runState) prepareScanner(ctx context.Context) (Result, bool) {
+	defer s.releaseScannerTool()
+	if result, done := s.ensureScannerTool(ctx); done {
+		return result, true
+	}
+	if result, done := s.revalidateProvenance(ctx); done {
+		return result, true
+	}
+	if result, done := s.validateTargetAvailability(ctx); done {
+		return result, true
+	}
+	if result, done := s.createScannerSnapshot(ctx); done {
+		return result, true
+	}
+	return s.executeScanner(ctx)
+}
+
+func (s *runState) ensureScannerTool(ctx context.Context) (Result, bool) {
 	toolTimeout := defaultDuration(s.request.ToolTimeout, 5*time.Minute)
 	toolCtx, cancelTool := context.WithTimeout(ctx, toolTimeout)
 	tool, toolErr := s.runner.Tools.Ensure(toolCtx, s.root, s.request.Config)
@@ -536,13 +561,11 @@ func (s *runState) prepareScanner(ctx context.Context) (Result, bool) {
 		_ = tool.Close()
 		return s.fail(StatusUnavailable, "tool-unavailable", "Pinned SonarScanner tool path is empty."), true
 	}
-	defer func() { _ = tool.Close() }()
-	if result, done := s.revalidateProvenance(ctx); done {
-		return result, true
-	}
-	if result, done := s.validateTargetAvailability(ctx); done {
-		return result, true
-	}
+	s.scannerTool = &tool
+	return Result{}, false
+}
+
+func (s *runState) createScannerSnapshot(ctx context.Context) (Result, bool) {
 	if s.runner.Snapshot == nil {
 		return s.fail(StatusInvalid, "runner-incomplete", "Isolated candidate snapshot adapter is required for cloud submission."), true
 	}
@@ -552,12 +575,16 @@ func (s *runState) prepareScanner(ctx context.Context) (Result, bool) {
 	}
 	s.snapshot = snapshot
 	s.snapshotOpen = true
-	scanRoot := snapshot.Root
 	if result, done := s.revalidateProvenance(ctx); done {
 		return result, true
 	}
+	return Result{}, false
+}
+
+func (s *runState) executeScanner(ctx context.Context) (Result, bool) {
+	scanRoot := s.snapshot.Root
 	workDirRelative := filepath.ToSlash(filepath.Join("dist", "sonar-local", "runs", s.target))
-	if snapshotWorkDirConflict(snapshot, workDirRelative) {
+	if snapshotWorkDirConflict(s.snapshot, workDirRelative) {
 		return s.fail(StatusBlocked, "workdir-conflict", "Scanner working directory conflicts with committed or prepared snapshot evidence."), true
 	}
 	if err := prepareSnapshotWorkDir(scanRoot, workDirRelative, s.runner.RemoveAll); err != nil {
@@ -568,32 +595,17 @@ func (s *runState) prepareScanner(ctx context.Context) (Result, bool) {
 		_ = removeSnapshotWorkDir(scanRoot, workDirRelative, s.runner.RemoveAll)
 		s.snapshotWorkDir = ""
 	}()
-	workDir := filepath.Join(scanRoot, filepath.FromSlash(workDirRelative))
 	if result, done := s.revalidateProvenance(ctx); done {
 		return result, true
 	}
-	metadataPath := filepath.Join(workDir, "report-task.txt")
-	args, err := s.request.Config.ScannerArgs(scanRoot, s.target, s.result.Candidate.Baseline.Branch, workDir, metadataPath)
+	request, err := s.scannerRequest(scanRoot, workDirRelative)
 	if err != nil {
 		return s.fail(StatusInvalid, "scanner-args-invalid", s.sanitize(err.Error())), true
 	}
 	s.result.Submission.UploadAttempted = true
-	scanTimeout := defaultDuration(s.request.ScanTimeout, 10*time.Minute)
-	scanCtx, cancelScan := context.WithTimeout(ctx, scanTimeout)
-	outcome, scanErr := s.runner.Scanner.Run(scanCtx, ScanRequest{
-		RepoRoot:     scanRoot,
-		Executable:   tool.Path,
-		Args:         args,
-		Token:        s.token,
-		MetadataPath: metadataPath,
-	})
-	cancelScan()
+	outcome, scanErr := s.runScanner(ctx, request)
 	if scanErr != nil {
-		message := "SonarScanner failed: " + s.sanitize(scanErr.Error())
-		if strings.TrimSpace(outcome.OutputTail) != "" {
-			message += " output=" + s.sanitize(outcome.OutputTail)
-		}
-		return s.fail(StatusUnavailable, "scanner-failed", strings.TrimSpace(message)), true
+		return s.fail(StatusUnavailable, "scanner-failed", s.scannerFailureMessage(scanErr, outcome.OutputTail)), true
 	}
 	if result, done := s.revalidateProvenance(ctx); done {
 		return result, true
@@ -603,6 +615,37 @@ func (s *runState) prepareScanner(ctx context.Context) (Result, bool) {
 	}
 	s.taskID = outcome.Metadata.CETaskID
 	return Result{}, false
+}
+
+func (s *runState) scannerRequest(scanRoot, workDirRelative string) (ScanRequest, error) {
+	workDir := filepath.Join(scanRoot, filepath.FromSlash(workDirRelative))
+	metadataPath := filepath.Join(workDir, "report-task.txt")
+	args, err := s.request.Config.ScannerArgs(scanRoot, s.target, s.result.Candidate.Baseline.Branch, workDir, metadataPath)
+	if err != nil {
+		return ScanRequest{}, err
+	}
+	return ScanRequest{
+		RepoRoot:     scanRoot,
+		Executable:   s.scannerTool.Path,
+		Args:         args,
+		Token:        s.token,
+		MetadataPath: metadataPath,
+	}, nil
+}
+
+func (s *runState) runScanner(ctx context.Context, request ScanRequest) (ScanOutcome, error) {
+	scanTimeout := defaultDuration(s.request.ScanTimeout, 10*time.Minute)
+	scanCtx, cancelScan := context.WithTimeout(ctx, scanTimeout)
+	defer cancelScan()
+	return s.runner.Scanner.Run(scanCtx, request)
+}
+
+func (s *runState) scannerFailureMessage(scanErr error, outputTail string) string {
+	message := "SonarScanner failed: " + s.sanitize(scanErr.Error())
+	if strings.TrimSpace(outputTail) != "" {
+		message += " output=" + s.sanitize(outputTail)
+	}
+	return strings.TrimSpace(message)
 }
 
 func (s *runState) waitTask(ctx context.Context) (Result, bool) {
