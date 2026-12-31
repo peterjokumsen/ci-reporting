@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.7.0](https://github.com/peterjokumsen/ci-reporting/compare/v0.6.0...v0.7.0) (2026-12-31)
+
+
+### Features
+
+* **release:** harden packaging verification, recovery rehearsal and rollback guidance ([#100](https://github.com/peterjokumsen/ci-reporting/issues/100)) ([#144](https://github.com/peterjokumsen/ci-reporting/issues/144)) ([3499c29](https://github.com/peterjokumsen/ci-reporting/commit/3499c299ae5834c761f2a1b547b81e524c18657f))
+* **security:** harden untrusted archives, credentials and release boundaries ([#101](https://github.com/peterjokumsen/ci-reporting/issues/101)) ([#143](https://github.com/peterjokumsen/ci-reporting/issues/143)) ([33ee49a](https://github.com/peterjokumsen/ci-reporting/commit/33ee49a9387ba12fdc4d23f4231cfc83b78484a2))
+* **sonar:** consolidate canonical v1 local contract and coverage config ([#153](https://github.com/peterjokumsen/ci-reporting/issues/153)) ([affc921](https://github.com/peterjokumsen/ci-reporting/commit/affc9218438b7a0ba3b3c35d0604b24c408ae86a))
+* **sonar:** distribute standalone CLI through release lifecycle ([#157](https://github.com/peterjokumsen/ci-reporting/issues/157)) ([63f4633](https://github.com/peterjokumsen/ci-reporting/commit/63f46337a421c7696061cec44f76e1392153eeeb))
+
+
+### Bug Fixes
+
+* **release:** verify REST release identity and separate published verification ([#100](https://github.com/peterjokumsen/ci-reporting/issues/100), [#105](https://github.com/peterjokumsen/ci-reporting/issues/105)) ([#160](https://github.com/peterjokumsen/ci-reporting/issues/160)) ([bbc22ce](https://github.com/peterjokumsen/ci-reporting/commit/bbc22ce791f5d968737be166851e395b007c6045))
+* **security:** bind workflow helpers to immutable commits and bound archive processing ([#101](https://github.com/peterjokumsen/ci-reporting/issues/101)) ([#159](https://github.com/peterjokumsen/ci-reporting/issues/159)) ([f029eac](https://github.com/peterjokumsen/ci-reporting/commit/f029eac6365bc78f92b271f75938cfceed46d8e4))
+* **sonar:** harden candidate provenance, isolation and attribution ([#154](https://github.com/peterjokumsen/ci-reporting/issues/154)) ([fd9d703](https://github.com/peterjokumsen/ci-reporting/commit/fd9d70375dbc31060589eca90b72755d8adb1c74))
+* **sonar:** verify local Sonar capability and analysis mode safely ([#155](https://github.com/peterjokumsen/ci-reporting/issues/155)) ([02dff38](https://github.com/peterjokumsen/ci-reporting/commit/02dff38b764d5febced790346e756cb6e87400c0))
+
 ## [0.6.0](https://github.com/peterjokumsen/ci-reporting/compare/v0.5.0...v0.6.0) (2026-12-30)
 
 
