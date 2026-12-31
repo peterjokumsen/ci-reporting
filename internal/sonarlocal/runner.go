@@ -36,12 +36,23 @@ type CoveragePreparer interface {
 	Prepare(ctx context.Context, repoRoot string, config Config) (CoverageEvidence, error)
 }
 
-// ToolInfo identifies the verified cached scanner tool.
+// ToolInfo identifies the verified invocation-owned scanner tool. Close
+// releases the invocation copy and its cache lock and must be called after
+// scanner execution.
 type ToolInfo struct {
 	Path    string
 	Version string
 	Flavor  string
 	Cached  bool
+	release func() error
+}
+
+// Close releases the invocation-owned scanner distribution and cache lock.
+func (t ToolInfo) Close() error {
+	if t.release == nil {
+		return nil
+	}
+	return t.release()
 }
 
 // ToolProvider ensures the pinned scanner tool is available in the tool cache.
@@ -404,8 +415,10 @@ func (s *runState) prepareScanner(ctx context.Context) (Result, bool) {
 		return s.fail(StatusUnavailable, "tool-unavailable", "Pinned SonarScanner tool could not be prepared: "+s.sanitize(toolErr.Error())), true
 	}
 	if tool.Path == "" {
+		_ = tool.Close()
 		return s.fail(StatusUnavailable, "tool-unavailable", "Pinned SonarScanner tool path is empty."), true
 	}
+	defer func() { _ = tool.Close() }()
 	workDir := filepath.Join(s.root, "dist", "sonar-local", "runs", s.target)
 	removeAll := s.runner.RemoveAll
 	if removeAll == nil {

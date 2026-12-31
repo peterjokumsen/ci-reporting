@@ -262,6 +262,41 @@ func checkResult(t *testing.T, schemaResult Result) {
 	validateResultAgainstSchema(t, compileResultSchema(t), schemaResult)
 }
 
+func TestRunnerClosesScannerToolAfterSuccessAndFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		scannerErr error
+		wantStatus string
+	}{
+		{name: "success", wantStatus: StatusPassed},
+		{name: "scanner failure", scannerErr: errors.New("scanner failed"), wantStatus: StatusUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newScenario(t)
+			released := 0
+			s.tools.info = ToolInfo{
+				Path:    "/fake/sonar-scanner",
+				Version: s.config.Scanner.Version,
+				Flavor:  "linux-x64",
+				release: func() error {
+					released++
+					return nil
+				},
+			}
+			s.scanner.err = tc.scannerErr
+			request := s.request(true, "secret-token")
+			request.Target = testTarget
+			result := s.runner.Run(context.Background(), request)
+			if result.Status != tc.wantStatus {
+				t.Fatalf("result status = %s, want %s: %+v", result.Status, tc.wantStatus, result)
+			}
+			if released != 1 {
+				t.Fatalf("ToolInfo.Close calls = %d, want 1", released)
+			}
+		})
+	}
+}
+
 func TestRunnerPreflightPassesWithoutCloudSubmission(t *testing.T) {
 	s := newScenario(t)
 	request := s.request(false, "")

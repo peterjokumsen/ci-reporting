@@ -26,6 +26,8 @@ const (
 	scannerCacheResource          = "scanner cache"
 	scannerCacheDirectoryResource = "scanner cache directory"
 	scannerCacheLockDirectory     = ".cache/sonar-local/locks"
+	scannerInvocationDirectory    = ".cache/sonar-local/tools"
+	scannerInvocationResource     = "scanner invocation directory"
 	scannerCacheLockPollInterval  = 10 * time.Millisecond
 )
 
@@ -77,20 +79,10 @@ func newScannerCacheLayout(config Config, flavor, binaryName string) (scannerCac
 	return layout, nil
 }
 
-func cachedScannerTool(fsRoot *repoFS, layout scannerCacheLayout, version, flavor, expectedDigest string) (ToolInfo, bool) {
-	if err := verifyScannerCacheLayout(fsRoot, layout, expectedDigest); err != nil {
-		return ToolInfo{}, false
-	}
-	return ToolInfo{
-		Path:    filepath.Join(fsRoot.rootPath, layout.binaryRelative),
-		Version: version,
-		Flavor:  flavor,
-		Cached:  true,
-	}, true
-}
-
-// Ensure returns the verified pinned scanner executable, downloading it into
-// the repository tool cache on first use.
+// Ensure returns a verified invocation-owned scanner executable, downloading
+// the pinned archive into the repository tool cache on first use. The cache
+// lock is held until the returned ToolInfo is closed so cache repair cannot
+// race execution.
 func (c HTTPToolCache) Ensure(ctx context.Context, repoRoot string, config Config) (ToolInfo, error) {
 	flavor, binaryName, err := localScannerPlatform()
 	if err != nil {
@@ -108,23 +100,36 @@ func (c HTTPToolCache) Ensure(ctx context.Context, repoRoot string, config Confi
 	if err != nil {
 		return ToolInfo{}, err
 	}
-	defer func() { _ = fsRoot.Close() }()
-	release, err := lockScannerCache(ctx, fsRoot, layout)
+	lockRelease, err := lockScannerCache(ctx, fsRoot, layout)
+	if err != nil {
+		_ = fsRoot.Close()
+		return ToolInfo{}, err
+	}
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			_ = lockRelease()
+			_ = fsRoot.Close()
+		}
+	}()
+	cached := verifyScannerCacheLayout(fsRoot, layout, expectedDigest) == nil
+	if !cached {
+		if err := c.downloadAndCacheScanner(ctx, fsRoot, layout, config, flavor, expectedDigest); err != nil {
+			return ToolInfo{}, err
+		}
+	}
+	invocationLayout, err := createInvocationScanner(fsRoot, layout, config.Scanner.Version, expectedDigest)
 	if err != nil {
 		return ToolInfo{}, err
 	}
-	defer func() { _ = release() }()
-	if cached, ok := cachedScannerTool(fsRoot, layout, config.Scanner.Version, flavor, expectedDigest); ok {
-		return cached, nil
-	}
-	if err := c.downloadAndCacheScanner(ctx, fsRoot, layout, config, flavor, expectedDigest); err != nil {
-		return ToolInfo{}, err
-	}
+	release := newScannerToolRelease(fsRoot, invocationLayout.rootRelative, lockRelease)
+	handedOff = true
 	return ToolInfo{
-		Path:    filepath.Join(fsRoot.rootPath, layout.binaryRelative),
+		Path:    filepath.Join(fsRoot.rootPath, invocationLayout.binaryRelative),
 		Version: config.Scanner.Version,
 		Flavor:  flavor,
-		Cached:  false,
+		Cached:  cached,
+		release: release,
 	}, nil
 }
 
@@ -338,7 +343,11 @@ func extractZipSafely(archivePath, destination string) error {
 		return fmt.Errorf("open scanner archive: %w", err)
 	}
 	defer reader.Close()
-	if _, err := indexScannerArchive(&reader.Reader); err != nil {
+	return extractScannerArchive(&reader.Reader, destination)
+}
+
+func extractScannerArchive(reader *zip.Reader, destination string) error {
+	if _, err := indexScannerArchive(reader); err != nil {
 		return err
 	}
 	base, err := filepath.Abs(destination)

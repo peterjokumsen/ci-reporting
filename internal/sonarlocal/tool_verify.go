@@ -98,34 +98,50 @@ func completeScannerArchiveDirectories(index *scannerArchiveIndex) error {
 	return nil
 }
 
-func verifyScannerCacheLayout(fsRoot *repoFS, layout scannerCacheLayout, expectedDigest string) error {
+func openVerifiedScannerArchive(fsRoot *repoFS, layout scannerCacheLayout, expectedDigest string) (*os.File, int64, scannerArchiveIndex, error) {
 	archiveInfo, cleanArchive, err := fsRoot.lstat("cached scanner archive", layout.archiveRelative)
 	if err != nil {
-		return err
+		return nil, 0, scannerArchiveIndex{}, err
 	}
 	if !archiveInfo.Mode().IsRegular() {
-		return errors.New("cached scanner archive is not a regular file")
+		return nil, 0, scannerArchiveIndex{}, errors.New("cached scanner archive is not a regular file")
 	}
 	archive, err := fsRoot.root.Open(cleanArchive)
 	if err != nil {
-		return fmt.Errorf("open cached scanner archive: %w", err)
+		return nil, 0, scannerArchiveIndex{}, fmt.Errorf("open cached scanner archive: %w", err)
 	}
-	defer func() { _ = archive.Close() }()
+	success := false
+	defer func() {
+		if !success {
+			_ = archive.Close()
+		}
+	}()
 	matches, err := readerMatchesSHA256(archive, expectedDigest)
 	if err != nil {
-		return err
+		return nil, 0, scannerArchiveIndex{}, err
 	}
 	if !matches {
-		return errors.New("cached scanner archive does not match pinned SHA-256")
+		return nil, 0, scannerArchiveIndex{}, errors.New("cached scanner archive does not match pinned SHA-256")
+	}
+	if _, err := archive.Seek(0, io.SeekStart); err != nil {
+		return nil, 0, scannerArchiveIndex{}, fmt.Errorf("rewind cached scanner archive: %w", err)
 	}
 	reader, err := zip.NewReader(archive, archiveInfo.Size())
 	if err != nil {
-		return fmt.Errorf("open cached scanner archive: %w", err)
+		return nil, 0, scannerArchiveIndex{}, fmt.Errorf("open cached scanner archive: %w", err)
 	}
 	index, err := indexScannerArchive(reader)
 	if err != nil {
-		return fmt.Errorf("index cached scanner archive: %w", err)
+		return nil, 0, scannerArchiveIndex{}, fmt.Errorf("index cached scanner archive: %w", err)
 	}
+	if err := validateScannerArchiveIndex(index, layout); err != nil {
+		return nil, 0, scannerArchiveIndex{}, err
+	}
+	success = true
+	return archive, archiveInfo.Size(), index, nil
+}
+
+func validateScannerArchiveIndex(index scannerArchiveIndex, layout scannerCacheLayout) error {
 	binaryKey := path.Join(layout.distribution, "bin", layout.binaryName)
 	if _, ok := index.files[binaryKey]; !ok {
 		return fmt.Errorf("cached scanner archive is missing %s", binaryKey)
@@ -133,6 +149,15 @@ func verifyScannerCacheLayout(fsRoot *repoFS, layout scannerCacheLayout, expecte
 	if _, conflict := index.files[scannerCacheArchiveName]; conflict {
 		return errors.New("cached scanner archive conflicts with cache archive path")
 	}
+	return nil
+}
+
+func verifyScannerCacheLayout(fsRoot *repoFS, layout scannerCacheLayout, expectedDigest string) error {
+	archive, _, index, err := openVerifiedScannerArchive(fsRoot, layout, expectedDigest)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = archive.Close() }()
 	return verifyScannerCacheTree(fsRoot, layout, index)
 }
 
@@ -314,6 +339,59 @@ func verifyCachedScannerFileMode(relative string, zipEntry *zip.File, info os.Fi
 	return nil
 }
 
+type managedScannerCache struct {
+	files map[string]bool
+	dirs  map[string]bool
+}
+
+func (m *managedScannerCache) verifyEntry(relative string, entry fs.DirEntry, index scannerArchiveIndex) error {
+	if entry.Type()&os.ModeSymlink != 0 {
+		return fmt.Errorf("scanner cache path %q is a symbolic link; refusing ambiguous cleanup", relative)
+	}
+	if entry.IsDir() {
+		if !index.dirs[relative] {
+			return fmt.Errorf("scanner cache contains unexpected directory %q; refusing ambiguous cleanup", relative)
+		}
+		m.dirs[relative] = true
+		return nil
+	}
+	if !entry.Type().IsRegular() {
+		return fmt.Errorf("scanner cache path %q has unsupported file type; refusing ambiguous cleanup", relative)
+	}
+	if relative != scannerCacheArchiveName {
+		if _, ok := index.files[relative]; !ok {
+			return fmt.Errorf("scanner cache contains unexpected file %q; refusing ambiguous cleanup", relative)
+		}
+	}
+	m.files[relative] = true
+	return nil
+}
+
+func inspectManagedScannerCache(fsRoot *repoFS, layout scannerCacheLayout, index scannerArchiveIndex) (managedScannerCache, error) {
+	rootPath, err := fsRoot.resolveExisting(scannerCacheResource, layout.rootRelative)
+	if err != nil {
+		return managedScannerCache{}, err
+	}
+	inventory := managedScannerCache{files: map[string]bool{}, dirs: map[string]bool{}}
+	err = filepath.WalkDir(rootPath, func(current string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if current == rootPath {
+			return nil
+		}
+		relative, err := filepath.Rel(rootPath, current)
+		if err != nil {
+			return err
+		}
+		return inventory.verifyEntry(filepath.ToSlash(relative), entry, index)
+	})
+	if err != nil {
+		return managedScannerCache{}, err
+	}
+	return inventory, nil
+}
+
 func removeScannerCacheRoot(fsRoot *repoFS, layout scannerCacheLayout, expectedDigest string) error {
 	info, _, err := fsRoot.lstat(scannerCacheResource, layout.rootRelative)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -325,9 +403,11 @@ func removeScannerCacheRoot(fsRoot *repoFS, layout scannerCacheLayout, expectedD
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return errors.New("scanner cache path is not a safe managed directory; refusing cleanup")
 	}
-	if !cachedScannerArchiveMatches(fsRoot, layout, expectedDigest) {
-		return errors.New("scanner cache is not verifiably managed; refusing cleanup")
+	archive, _, index, err := openVerifiedScannerArchive(fsRoot, layout, expectedDigest)
+	if err != nil {
+		return fmt.Errorf("scanner cache is not verifiably managed; refusing cleanup: %w", err)
 	}
+	_ = archive.Close()
 	tracked, err := gitTrackedFile(fsRoot.rootPath, layout.rootRelative)
 	if err != nil {
 		return fmt.Errorf("check tracked scanner cache contents: %w", err)
@@ -335,19 +415,99 @@ func removeScannerCacheRoot(fsRoot *repoFS, layout scannerCacheLayout, expectedD
 	if tracked {
 		return errors.New("scanner cache contains Git-tracked files; refusing cleanup")
 	}
-	return fsRoot.removeAll(scannerCacheResource, layout.rootRelative)
+	inventory, err := inspectManagedScannerCache(fsRoot, layout, index)
+	if err != nil {
+		return err
+	}
+	return removeManagedScannerCache(fsRoot, layout, inventory)
 }
 
-func cachedScannerArchiveMatches(fsRoot *repoFS, layout scannerCacheLayout, expectedDigest string) bool {
-	info, clean, err := fsRoot.lstat("cached scanner archive", layout.archiveRelative)
-	if err != nil || !info.Mode().IsRegular() {
-		return false
+func managedCachePath(layout scannerCacheLayout, relative string) (string, error) {
+	return cleanRepoRelativePath(scannerCacheResource, filepath.ToSlash(filepath.Join(layout.rootRelative, filepath.FromSlash(relative))))
+}
+
+func removeManagedScannerCache(fsRoot *repoFS, layout scannerCacheLayout, inventory managedScannerCache) error {
+	paths := make([]string, 0, len(inventory.files))
+	for relative := range inventory.files {
+		if relative != scannerCacheArchiveName {
+			paths = append(paths, relative)
+		}
 	}
-	file, err := fsRoot.root.Open(clean)
+	sort.Strings(paths)
+	for _, relative := range paths {
+		if err := removeManagedCacheFile(fsRoot, layout, relative); err != nil {
+			return err
+		}
+	}
+	dirs := make([]string, 0, len(inventory.dirs))
+	for relative := range inventory.dirs {
+		dirs = append(dirs, relative)
+	}
+	sort.Slice(dirs, func(i, j int) bool {
+		leftDepth, rightDepth := strings.Count(dirs[i], "/"), strings.Count(dirs[j], "/")
+		if leftDepth != rightDepth {
+			return leftDepth > rightDepth
+		}
+		return dirs[i] > dirs[j]
+	})
+	for _, relative := range dirs {
+		if err := removeManagedCacheDir(fsRoot, layout, relative); err != nil {
+			return err
+		}
+	}
+	if inventory.files[scannerCacheArchiveName] {
+		if err := removeManagedCacheFile(fsRoot, layout, scannerCacheArchiveName); err != nil {
+			return err
+		}
+	}
+	cleanRoot, err := cleanRepoRelativePath(scannerCacheResource, layout.rootRelative)
 	if err != nil {
-		return false
+		return err
 	}
-	defer func() { _ = file.Close() }()
-	matches, err := readerMatchesSHA256(file, expectedDigest)
-	return err == nil && matches
+	if err := fsRoot.root.Remove(cleanRoot); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("remove empty scanner cache root: %w", err)
+	}
+	return nil
+}
+
+func removeManagedCacheFile(fsRoot *repoFS, layout scannerCacheLayout, relative string) error {
+	clean, err := managedCachePath(layout, relative)
+	if err != nil {
+		return err
+	}
+	info, err := fsRoot.root.Lstat(clean)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect scanner cache file %q: %w", relative, err)
+	}
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("scanner cache path %q changed during cleanup", relative)
+	}
+	if err := fsRoot.root.Remove(clean); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("remove scanner cache file %q: %w", relative, err)
+	}
+	return nil
+}
+
+func removeManagedCacheDir(fsRoot *repoFS, layout scannerCacheLayout, relative string) error {
+	clean, err := managedCachePath(layout, relative)
+	if err != nil {
+		return err
+	}
+	info, err := fsRoot.root.Lstat(clean)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect scanner cache directory %q: %w", relative, err)
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("scanner cache path %q changed during cleanup", relative)
+	}
+	if err := fsRoot.root.Remove(clean); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("remove scanner cache directory %q: %w", relative, err)
+	}
+	return nil
 }

@@ -430,10 +430,14 @@ distinctly.
   archive against the embedded pin and compares the executable, libraries and
   runtime dependencies byte-for-byte (and executable modes) against that
   archive; mutable markers or locally generated checksums are never trusted.
-  Cache access is serialized with an exclusive lock, and cleanup only removes
-  verifiably pinned, untracked cache directories, refusing unowned, tracked,
-  symlinked or external paths. Branch analyses on a paid plan are not
-  automatically deleted (no cleanup without owner approval).
+  Execution always uses a freshly verified invocation-owned copy of the pinned
+  distribution, and the cache lock is held until that copy is released after
+  scanner execution so cache repair or replacement cannot race execution.
+  Cleanup only removes positively identified, untracked managed cache paths one
+  by one; unexpected files, unexpected directories, symlinks, tracked contents
+  and unowned/external paths are preserved and fail closed. Branch analyses on
+  a paid plan are not automatically deleted (no cleanup without owner
+  approval).
 
 ## Advisory semantics and limitations
 

@@ -120,26 +120,21 @@ func TestHTTPToolCacheDownloadsVerifiesCachesAndReusesTool(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(repo, ".cache", "sonar-scanner", config.Scanner.Version+"-"+flavor, "archive.zip")); err != nil {
 		t.Fatalf("pinned cache archive missing: %v", err)
 	}
+	if err := info.Close(); err != nil {
+		t.Fatal(err)
+	}
 	second, err := cache.Ensure(context.Background(), repo, config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !second.Cached || second.Path != info.Path {
-		t.Fatalf("second ensure did not reuse cache: %+v", second)
+	if !second.Cached || second.Path == info.Path {
+		t.Fatalf("second ensure did not reuse cache with isolated invocation copy: %+v", second)
 	}
 	if hits.Load() != 1 {
 		t.Fatalf("download hits = %d, want 1", hits.Load())
 	}
-	// Unexpected cache content forces a fresh verified download instead of trusting stale cache.
-	if err := os.WriteFile(filepath.Join(repo, ".cache", "sonar-scanner", config.Scanner.Version+"-"+flavor, ".verified"), []byte("tampered"), 0o644); err != nil {
+	if err := second.Close(); err != nil {
 		t.Fatal(err)
-	}
-	repaired, err := cache.Ensure(context.Background(), repo, config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if repaired.Cached || hits.Load() != 2 {
-		t.Fatalf("tampered cache should redownload: %+v hits=%d", repaired, hits.Load())
 	}
 }
 
@@ -262,6 +257,9 @@ func TestHTTPToolCacheDetectsTamperedExecutableAndDependency(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if err := info.Close(); err != nil {
+				t.Fatal(err)
+			}
 			cachedRoot := filepath.Join(repo, ".cache", "sonar-scanner", config.Scanner.Version+"-"+flavor)
 			tamperedPath := filepath.Join(cachedRoot, distribution, "bin", binaryName)
 			if tc.target == "lib" {
@@ -274,11 +272,14 @@ func TestHTTPToolCacheDetectsTamperedExecutableAndDependency(t *testing.T) {
 			if err != nil {
 				t.Fatalf("tampered %s should be repaired: %v", tc.name, err)
 			}
-			if repaired.Cached || repaired.Path != info.Path {
+			if repaired.Cached || repaired.Path == info.Path {
 				t.Fatalf("tampered %s was accepted from cache: %+v", tc.name, repaired)
 			}
 			if hits.Load() != 2 {
 				t.Fatalf("tampered %s download hits = %d, want 2", tc.name, hits.Load())
+			}
+			if err := repaired.Close(); err != nil {
+				t.Fatal(err)
 			}
 			data, err := os.ReadFile(tamperedPath)
 			if err != nil {
@@ -298,11 +299,11 @@ func TestHTTPToolCacheDetectsTamperedExecutableAndDependency(t *testing.T) {
 func TestHTTPToolCacheRepairsTreeAndPermissionTampering(t *testing.T) {
 	cases := []struct {
 		name   string
-		mutate func(t *testing.T, cacheRoot, distribution, binaryName, external string)
+		mutate func(t *testing.T, cacheRoot, distribution, binaryName string)
 	}{
 		{
 			name: "same size dependency content",
-			mutate: func(t *testing.T, cacheRoot, distribution, _, _ string) {
+			mutate: func(t *testing.T, cacheRoot, distribution, _ string) {
 				t.Helper()
 				if err := os.WriteFile(filepath.Join(cacheRoot, distribution, "lib", "sonar-scanner.jar"), []byte("trusted-jaX"), 0o644); err != nil {
 					t.Fatal(err)
@@ -311,7 +312,7 @@ func TestHTTPToolCacheRepairsTreeAndPermissionTampering(t *testing.T) {
 		},
 		{
 			name: "missing dependency",
-			mutate: func(t *testing.T, cacheRoot, distribution, _, _ string) {
+			mutate: func(t *testing.T, cacheRoot, distribution, _ string) {
 				t.Helper()
 				if err := os.Remove(filepath.Join(cacheRoot, distribution, "lib", "sonar-scanner.jar")); err != nil {
 					t.Fatal(err)
@@ -319,26 +320,8 @@ func TestHTTPToolCacheRepairsTreeAndPermissionTampering(t *testing.T) {
 			},
 		},
 		{
-			name: "unexpected directory",
-			mutate: func(t *testing.T, cacheRoot, _, _, _ string) {
-				t.Helper()
-				if err := os.MkdirAll(filepath.Join(cacheRoot, "unexpected"), 0o755); err != nil {
-					t.Fatal(err)
-				}
-			},
-		},
-		{
-			name: "symlink to external path",
-			mutate: func(t *testing.T, cacheRoot, distribution, _, external string) {
-				t.Helper()
-				if err := os.Symlink(external, filepath.Join(cacheRoot, distribution, "external-link")); err != nil {
-					t.Fatal(err)
-				}
-			},
-		},
-		{
 			name: "executable mode removed",
-			mutate: func(t *testing.T, cacheRoot, distribution, binaryName, _ string) {
+			mutate: func(t *testing.T, cacheRoot, distribution, binaryName string) {
 				t.Helper()
 				if runtime.GOOS == "windows" {
 					return
@@ -358,16 +341,15 @@ func TestHTTPToolCacheRepairsTreeAndPermissionTampering(t *testing.T) {
 			distribution, config, _, hits, _ := setupScannerCacheFixture(t, "#!/bin/sh\nexit 0\n", "trusted-jar")
 			repo := t.TempDir()
 			cache := HTTPToolCache{HTTPClient: &http.Client{Timeout: 5 * time.Second}}
-			if _, err := cache.Ensure(context.Background(), repo, config); err != nil {
+			info, err := cache.Ensure(context.Background(), repo, config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := info.Close(); err != nil {
 				t.Fatal(err)
 			}
 			cacheRoot := filepath.Join(repo, ".cache", "sonar-scanner", config.Scanner.Version+"-"+flavor)
-			outside := t.TempDir()
-			sentinel := filepath.Join(outside, "sentinel.txt")
-			if err := os.WriteFile(sentinel, []byte("external\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			tc.mutate(t, cacheRoot, distribution, binaryName, outside)
+			tc.mutate(t, cacheRoot, distribution, binaryName)
 			repaired, err := cache.Ensure(context.Background(), repo, config)
 			if err != nil {
 				t.Fatalf("cache %s should be repaired: %v", tc.name, err)
@@ -375,11 +357,8 @@ func TestHTTPToolCacheRepairsTreeAndPermissionTampering(t *testing.T) {
 			if repaired.Cached || hits.Load() != 2 {
 				t.Fatalf("cache %s was not repaired: %+v hits=%d", tc.name, repaired, hits.Load())
 			}
-			if data, err := os.ReadFile(sentinel); err != nil || string(data) != "external\n" {
-				t.Fatalf("external sentinel changed for %s: %q %v", tc.name, data, err)
-			}
-			if _, err := os.Lstat(filepath.Join(cacheRoot, distribution, "external-link")); !os.IsNotExist(err) {
-				t.Fatalf("external symlink survived repair: %v", err)
+			if err := repaired.Close(); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}
@@ -453,6 +432,209 @@ func TestHTTPToolCacheRefusesUnverifiableExistingTargets(t *testing.T) {
 	}
 }
 
+func TestHTTPToolCacheReturnsIsolatedExecutionCopy(t *testing.T) {
+	flavor, binaryName, err := localScannerPlatform()
+	if err != nil {
+		t.Skip(err)
+	}
+	distribution, config, _, hits, _ := setupScannerCacheFixture(t, "#!/bin/sh\nexit 0\n", "trusted-jar")
+	repo := t.TempDir()
+	cache := HTTPToolCache{HTTPClient: &http.Client{Timeout: 5 * time.Second}}
+	info, err := cache.Ensure(context.Background(), repo, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invocationRoot := filepath.Dir(filepath.Dir(filepath.Dir(info.Path)))
+	cacheRoot := filepath.Join(repo, ".cache", "sonar-scanner", config.Scanner.Version+"-"+flavor)
+	if strings.HasPrefix(info.Path, cacheRoot+string(filepath.Separator)) {
+		t.Fatalf("scanner executable points into mutable cache: %s", info.Path)
+	}
+	cacheBinary := filepath.Join(cacheRoot, distribution, "bin", binaryName)
+	cacheDependency := filepath.Join(cacheRoot, distribution, "lib", "sonar-scanner.jar")
+	if err := os.WriteFile(cacheBinary, []byte("tampered-binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cacheDependency, []byte("tampered-jar"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(info.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "#!/bin/sh\nexit 0\n" {
+		t.Fatalf("execution copy changed when cache was modified: %q", data)
+	}
+	invocationDependency := filepath.Join(filepath.Dir(filepath.Dir(info.Path)), "lib", "sonar-scanner.jar")
+	data, err = os.ReadFile(invocationDependency)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "trusted-jar" {
+		t.Fatalf("execution dependency changed when cache was modified: %q", data)
+	}
+	type ensureResult struct {
+		info ToolInfo
+		err  error
+	}
+	repairedCh := make(chan ensureResult, 1)
+	go func() {
+		repaired, ensureErr := cache.Ensure(context.Background(), repo, config)
+		repairedCh <- ensureResult{info: repaired, err: ensureErr}
+	}()
+	select {
+	case result := <-repairedCh:
+		t.Fatalf("concurrent cache repair completed while invocations were active: %+v err=%v", result.info, result.err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if err := info.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(invocationRoot); !os.IsNotExist(err) {
+		t.Fatalf("invocation copy was not cleaned up: %v", err)
+	}
+	var repaired ensureResult
+	select {
+	case repaired = <-repairedCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("concurrent cache repair did not complete after tool release")
+	}
+	if repaired.err != nil {
+		t.Fatalf("concurrent cache repair failed: %v", repaired.err)
+	}
+	if repaired.info.Cached || repaired.info.Path == info.Path {
+		t.Fatalf("tampered cache should be repaired into a fresh invocation copy: %+v", repaired.info)
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("cache repair download hits = %d, want 2", hits.Load())
+	}
+	data, err = os.ReadFile(cacheDependency)
+	if err != nil || string(data) != "trusted-jar" {
+		t.Fatalf("cache dependency was not repaired: %q %v", data, err)
+	}
+	if err := repaired.info.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHTTPToolCacheCleanupPreservesUnexpectedEntriesWithValidPinnedArchive(t *testing.T) {
+	cases := []struct {
+		name  string
+		add   func(t *testing.T, cacheRoot, distribution string) string
+		check func(t *testing.T, artifact string)
+	}{
+		{
+			name: "unrelated root file",
+			add: func(t *testing.T, cacheRoot, _ string) string {
+				t.Helper()
+				path := filepath.Join(cacheRoot, "unrelated.txt")
+				if err := os.WriteFile(path, []byte("keep-root\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return path
+			},
+			check: func(t *testing.T, artifact string) {
+				t.Helper()
+				if data, err := os.ReadFile(artifact); err != nil || string(data) != "keep-root\n" {
+					t.Fatalf("unrelated root file changed: %q %v", data, err)
+				}
+			},
+		},
+		{
+			name: "unrelated nested directory",
+			add: func(t *testing.T, cacheRoot, distribution string) string {
+				t.Helper()
+				path := filepath.Join(cacheRoot, distribution, "notes", "keep.txt")
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte("keep-nested\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return path
+			},
+			check: func(t *testing.T, artifact string) {
+				t.Helper()
+				if data, err := os.ReadFile(artifact); err != nil || string(data) != "keep-nested\n" {
+					t.Fatalf("unrelated nested file changed: %q %v", data, err)
+				}
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			flavor, _, err := localScannerPlatform()
+			if err != nil {
+				t.Skip(err)
+			}
+			distribution, config, _, hits, _ := setupScannerCacheFixture(t, "#!/bin/sh\nexit 0\n", "jar")
+			repo := t.TempDir()
+			cache := HTTPToolCache{HTTPClient: &http.Client{Timeout: 5 * time.Second}}
+			info, err := cache.Ensure(context.Background(), repo, config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := info.Close(); err != nil {
+				t.Fatal(err)
+			}
+			cacheRoot := filepath.Join(repo, ".cache", "sonar-scanner", config.Scanner.Version+"-"+flavor)
+			artifact := tc.add(t, cacheRoot, distribution)
+			archivePath := filepath.Join(cacheRoot, "archive.zip")
+			if _, err := os.Stat(archivePath); err != nil {
+				t.Fatalf("pinned archive missing before cleanup: %v", err)
+			}
+			if _, err := cache.Ensure(context.Background(), repo, config); err == nil {
+				t.Fatal("cleanup with unexpected cache contents must fail closed")
+			}
+			tc.check(t, artifact)
+			if _, err := os.Stat(archivePath); err != nil {
+				t.Fatalf("pinned archive was removed during refused cleanup: %v", err)
+			}
+			if hits.Load() != 1 {
+				t.Fatalf("refused cleanup triggered download: hits=%d", hits.Load())
+			}
+		})
+	}
+}
+
+func TestHTTPToolCacheCleanupPreservesExternalSymlinkAndSentinel(t *testing.T) {
+	flavor, _, err := localScannerPlatform()
+	if err != nil {
+		t.Skip(err)
+	}
+	distribution, config, _, hits, _ := setupScannerCacheFixture(t, "#!/bin/sh\nexit 0\n", "jar")
+	repo := t.TempDir()
+	cache := HTTPToolCache{HTTPClient: &http.Client{Timeout: 5 * time.Second}}
+	info, err := cache.Ensure(context.Background(), repo, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := info.Close(); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	sentinel := filepath.Join(outside, "sentinel.txt")
+	if err := os.WriteFile(sentinel, []byte("external\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cacheRoot := filepath.Join(repo, ".cache", "sonar-scanner", config.Scanner.Version+"-"+flavor)
+	link := filepath.Join(cacheRoot, distribution, "external-link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cache.Ensure(context.Background(), repo, config); err == nil {
+		t.Fatal("cleanup with unexpected symlink must fail closed")
+	}
+	if target, err := os.Readlink(link); err != nil || target != outside {
+		t.Fatalf("unexpected symlink changed: target=%q err=%v", target, err)
+	}
+	if data, err := os.ReadFile(sentinel); err != nil || string(data) != "external\n" {
+		t.Fatalf("external sentinel changed: %q %v", data, err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("refused cleanup triggered download: hits=%d", hits.Load())
+	}
+}
+
 func TestHTTPToolCacheRejectsForgedMarkerWithoutTrustedArchive(t *testing.T) {
 	flavor, binaryName, err := localScannerPlatform()
 	if err != nil {
@@ -518,7 +700,11 @@ func TestHTTPToolCacheRefusesUnownedAndTrackedCacheContents(t *testing.T) {
 		repo := t.TempDir()
 		runGitCommand(t, repo, "init", "-q", "-b", "main")
 		cache := HTTPToolCache{}
-		if _, err := cache.Ensure(context.Background(), repo, config); err != nil {
+		info, err := cache.Ensure(context.Background(), repo, config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := info.Close(); err != nil {
 			t.Fatal(err)
 		}
 		cacheRoot := filepath.Join(repo, ".cache", "sonar-scanner", config.Scanner.Version+"-"+flavor)
@@ -573,6 +759,10 @@ func TestHTTPToolCacheSerializesConcurrentAccess(t *testing.T) {
 			info, ensureErr := cache.Ensure(context.Background(), repo, config)
 			if ensureErr != nil {
 				errs <- ensureErr
+				return
+			}
+			if closeErr := info.Close(); closeErr != nil {
+				errs <- closeErr
 				return
 			}
 			paths <- info.Path
