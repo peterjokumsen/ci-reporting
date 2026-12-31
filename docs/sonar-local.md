@@ -143,12 +143,99 @@ Python-only repository:
 }
 ```
 
-Mixed repositories declare one command per language/tool and list each
-expected report. The ci-reporting repository itself declares the shared Go and
+Mixed/monorepo repositories declare one command per language/tool (or a single
+native command with multiple reports) and list each expected report, for example:
+
+```json
+{
+  "schemaVersion": 1,
+  "hostUrl": "https://sonarcloud.io",
+  "coverage": {
+    "commands": [
+      {
+        "id": "go",
+        "argv": ["go", "test", "./...", "-covermode=atomic", "-coverprofile=coverage/go.out"],
+        "workingDirectory": ".",
+        "reports": [{"path": "coverage/go.out", "format": "go-coverprofile", "language": "go"}]
+      },
+      {
+        "id": "ts",
+        "argv": ["pnpm", "nx", "run-many", "-t", "test", "--coverage"],
+        "workingDirectory": ".",
+        "reports": [{"path": "coverage/ts/lcov.info", "format": "lcov", "language": "typescript"}]
+      },
+      {
+        "id": "python",
+        "argv": ["pytest", "--cov=.", "--cov-report=xml:coverage/python.xml"],
+        "workingDirectory": ".",
+        "reports": [{"path": "coverage/python.xml", "format": "cobertura", "language": "python"}]
+      }
+    ]
+  },
+  "local": {
+    "targetNamespacePrefix": "local-",
+    "defaultResultPath": "dist/sonar-local/result.json",
+    "toolCacheDir": ".cache/sonar-scanner"
+  }
+}
+```
+
+The ci-reporting repository itself declares the shared Go and
 Angular coverage scripts through `sonar-local.json`; `scripts/prepare-go-coverage.sh`
 and `scripts/prepare-web-coverage.sh` keep the existing CI output paths
 (`coverage.out`, `go-test.json`, `coverage-web.info`,
 `web/coverage/ci-dashboard/lcov.info`). CI keeps using those shared scripts.
+
+## Standalone binary distribution and external repositories
+
+The normal release lifecycle publishes an independent `sonar-local` binary for
+each supported platform alongside the existing ci-report viewer/CLI assets as
+`sonar-local-<tag>-<platform>.tar.gz` for `linux-amd64`, `linux-arm64`,
+`darwin-amd64`, `darwin-arm64` and `windows-amd64` (each with a matching
+`.sha256` file; the Windows archive contains `sonar-local.exe`). Archives are built from the exact
+release commit with the release tag embedded, and both verification and
+rehearsal extract every platform archive and run the host binary's
+`--version` (`sonar-local <tag>`) and `--help` checks in an isolated
+credential-free environment. Consumers pin one exact tag, verify the SHA-256
+checksum before extraction, and need no ci-reporting checkout, network
+credential, copy/pasted scanner logic or private Go module dependency. A pinned
+source install (`go install github.com/peterjokumsen/ci-reporting/cmd/sonar-local@<tag>`)
+is an alternative for developers with Go installed.
+
+```sh
+VERSION=v0.7.0
+PLATFORM=linux-amd64
+gh release download "$VERSION" --repo peterjokumsen/ci-reporting \
+  --dir /tmp/sonar-local-release \
+  --pattern "sonar-local-${VERSION}-${PLATFORM}.tar.gz" \
+  --pattern "sonar-local-${VERSION}-${PLATFORM}.tar.gz.sha256"
+(cd /tmp/sonar-local-release && sha256sum -c "sonar-local-${VERSION}-${PLATFORM}.tar.gz.sha256")
+tar -xzf "/tmp/sonar-local-release/sonar-local-${VERSION}-${PLATFORM}.tar.gz" -C /usr/local/bin
+sonar-local --version
+sonar-local --help
+```
+
+From any external checkout run the installed binary with current-directory
+discovery or explicit `--repo-root`/`--config`:
+
+```sh
+cd /path/to/consumer-repo
+sonar-local --result dist/sonar-local/preflight.json
+sonar-local --repo-root /path/to/consumer-repo --config sonar-local.json
+```
+
+The CLI owns scanner download/pin/checksum, tool cache, host/project/target
+validation, capability and analysis-mode checks, exact task polling, quality
+gate verification, complete paginated findings retrieval, provenance and
+bounded timeouts. Consumers only provide normal coverage preparation,
+`sonar-local.json` and `sonar-project.properties`; no consumer-side scanner
+adapter or duplicated Sonar API logic is required. Offline tests exercise small
+Go-only, TypeScript-only, Python-only and mixed fixture repositories plus an
+installed release-shaped binary against an external checkout without
+ci-reporting present. Preflight needs no scanner/runtime dependencies beyond
+Git and the declared coverage commands; cloud submission also needs the pinned
+SonarScanner prerequisites (including a compatible Java runtime on the
+submission host) and a developer token.
 
 ## Usage
 
@@ -215,6 +302,12 @@ or runtime version selection; the intentional pre-1.0 schema extension is
 published through normal exact release tags. Consumers pin one exact release
 tag and verify `SHA256SUMS`, never a floating branch.
 
+This is an intentional pre-v1 schema extension: it supersedes the earlier
+pre-release v1 shape and the proposed v2/dual-version direction was removed.
+Existing published tags/assets remain immutable; consumers pin the new verified
+exact release and verify its `SHA256SUMS` contract manifest rather than using a
+floating branch.
+
 Results include `schemaVersion: 1`, `contract: "sonar-local-result"`,
 `advisory: true`, candidate commit/branch/baseline, project/host/target,
 coverage scope and reports (language, format, status, size, digest),
@@ -266,7 +359,14 @@ distinctly.
   results bind the exact CE task, analysis ID and candidate revision. Coverage
   report source paths are normalized/validated against the committed snapshot;
   missing source paths or language prerequisites fail closed instead of copying
-  arbitrary ignored files, credentials or unrelated source.
+  arbitrary ignored files, credentials or unrelated source. Untracked or
+  ignored generated files are not copied into the snapshot; coverage that maps
+  to a path absent from the committed candidate blocks with an explicit
+  diagnostic rather than claiming CI parity.
+- Coverage report cleanup/reads, configuration reads, result writes and scanner
+  cache operations stay within the canonical repository root, reject symbolic
+  link path components, avoid deleting or overwriting tracked files, and fail
+  closed on unsafe paths or filesystem drift.
 - Local submissions for the same isolated target are serialized with an
   exclusive nonblocking target lock; concurrent submissions fail closed before
   upload, and missing/duplicate/malformed branch lists from the API are
@@ -283,21 +383,30 @@ distinctly.
   scanner receives only its minimal allowlist plus `SONAR_TOKEN`.
 - Before upload the runner validates the allowed host (`https://sonarcloud.io`),
   configured organization/project identity and modeled capability evidence.
-  Capability checks use documented read-only API responses, distinguish
-  eligible OSS from FREE where verified, and block unknown, automatic,
-  unsupported or unverified states with honest diagnostics:
-  - Supported plans with branch analysis require verified project visibility
-    and ci-based analysis mode.
-  - `FREE` cannot isolate branch analysis and is blocked with
-    `plan-isolation-unavailable`; unknown/unsupported plans are blocked with
-    `plan-unknown`; missing/unknown visibility is blocked with
-    `project-visibility-unknown`/`project-visibility-ineligible`.
-  - Enabled automatic analysis (`sonar.autoscan.enabled=true`) is blocked with
-    `auto-analysis-enabled`; missing/unknown analysis mode is blocked with
-    `analysis-mode-unknown`/`capability-unverified`. All blocked outcomes
-    direct developers to IDE Connected Mode instead of changing plans or owner
-    settings. Preflight records capability as `not-evaluated` because it never
-    calls the SonarCloud API, and never runs the analyzer or evaluates a gate.
+  Capability checks use read-only API evidence and fail closed on unknown,
+  automatic, unsupported or unverified states with honest diagnostics and IDE
+  Connected Mode guidance:
+  - Observed `/api/navigation/organization` subscription values are `FREE` or
+    `PAID` (not TEAM/ENTERPRISE); `PAID` subscriptions with verified project
+    visibility and ci-based analysis mode are supported. Explicit `OSS` is
+    recognized only when API evidence reports it and requires a verified
+    `public` project; the current documented public v1 API does not expose a
+    reliable OSS-vs-FREE plan distinction, so unverified/free OSS eligibility
+    blocks rather than assuming branch analysis exists.
+  - `FREE` is blocked with `plan-isolation-unavailable`; unknown/unverified
+    plans with `plan-unknown`; missing/unknown project visibility from
+    `/api/components/show` with `project-visibility-unknown` and ineligible
+    visibility with `project-visibility-ineligible`.
+  - Analysis mode requires an explicit `sonar.autoscan.enabled=false` project
+    setting via `/api/settings/values`; `true` blocks with
+    `auto-analysis-enabled` and missing/duplicate/unknown/unreadable settings
+    block with `analysis-mode-unknown`/`capability-unverified` (or fail as
+    unavailable before upload). Mocked setting data is not treated as proof
+    that a live project can safely accept upload; unknown and automatic states
+    always block. All blocked outcomes direct developers to IDE Connected Mode
+    instead of changing plans or owner settings. Preflight records capability as
+    `not-evaluated` because it never calls the SonarCloud API, and never runs
+    the analyzer or evaluates a gate.
   - The runner never creates projects, changes settings, deletes branches or
     analyses, changes paid tiers or changes secrets.
 - The scanner is invoked with the pinned CLI version/checksum and canonical

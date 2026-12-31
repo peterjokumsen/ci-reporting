@@ -172,6 +172,20 @@ func (r *repoFS) mkdirAll(name, relative string) error {
 	return nil
 }
 
+func (r *repoFS) removeAll(name, relative string) error {
+	clean, err := r.validateNoSymlinks(name, relative, true)
+	if err != nil {
+		return err
+	}
+	if clean == "." {
+		return fmt.Errorf("%s %q must not remove the repository root", name, relative)
+	}
+	if err := r.root.RemoveAll(clean); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("remove %s %q: %w", name, relative, err)
+	}
+	return nil
+}
+
 func (r *repoFS) writeAtomic(name, relative string, data []byte, perm os.FileMode) error {
 	if err := validateSafeRepositoryPath(name, relative); err != nil {
 		return err

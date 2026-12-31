@@ -166,6 +166,33 @@ func TestCoverageSymlinkAndTrackedExclusionRegression(t *testing.T) {
 	})
 }
 
+func TestCachePathsCannotEscapeThroughSymlinks(t *testing.T) {
+	t.Run("scanner tool cache symlink", func(t *testing.T) {
+		repo := t.TempDir()
+		outside := t.TempDir()
+		sentinel := filepath.Join(outside, "sentinel.txt")
+		if err := os.WriteFile(sentinel, []byte("external\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(repo, ".cache")); err != nil {
+			t.Fatal(err)
+		}
+		config := testConfig(t)
+		config.Scanner.SHA256 = map[string]string{"linux-x64": strings.Repeat("a", 64)}
+		config.Local.ToolCacheDir = ".cache/sonar-scanner"
+		if _, err := (HTTPToolCache{}).Ensure(context.Background(), repo, config); err == nil {
+			t.Fatal("scanner cache must reject symlinked cache directory")
+		}
+		if data, err := os.ReadFile(sentinel); err != nil || string(data) != "external\n" {
+			t.Fatalf("external sentinel changed: %q %v", data, err)
+		}
+		entries, err := os.ReadDir(outside)
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("external cache directory mutated: %v %v", entries, err)
+		}
+	})
+}
+
 func TestConfigAndResultPathContainmentRejectsSymlinks(t *testing.T) {
 	t.Run("config and properties symlink escapes", func(t *testing.T) {
 		repo := t.TempDir()

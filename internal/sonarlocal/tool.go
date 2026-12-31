@@ -39,22 +39,42 @@ func (c HTTPToolCache) Ensure(ctx context.Context, repoRoot string, config Confi
 	if expectedDigest == "" {
 		return ToolInfo{}, fmt.Errorf("no pinned SHA-256 for scanner platform %s", flavor)
 	}
-	cacheRoot := filepath.Join(repoRoot, filepath.FromSlash(config.Local.ToolCacheDir), config.Scanner.Version+"-"+flavor)
+	if err := validateRelativePath("scanner tool cache path", config.Local.ToolCacheDir); err != nil {
+		return ToolInfo{}, err
+	}
+	if err := validateSafeRepositoryPath("scanner tool cache path", config.Local.ToolCacheDir); err != nil {
+		return ToolInfo{}, err
+	}
+	fsRoot, err := openRepoFS(repoRoot)
+	if err != nil {
+		return ToolInfo{}, err
+	}
+	defer func() { _ = fsRoot.Close() }()
+	cacheRootRelative, err := cleanRepoRelativePath("scanner cache", filepath.ToSlash(filepath.Join(config.Local.ToolCacheDir, config.Scanner.Version+"-"+flavor)))
+	if err != nil {
+		return ToolInfo{}, err
+	}
 	distributionDir := "sonar-scanner-" + config.Scanner.Version + "-" + flavor
-	binaryPath := filepath.Join(cacheRoot, distributionDir, "bin", binaryName)
-	markerPath := filepath.Join(cacheRoot, ".verified")
+	markerRelative := filepath.Join(cacheRootRelative, ".verified")
+	binaryRelative := filepath.Join(cacheRootRelative, distributionDir, "bin", binaryName)
 	expectedMarker := config.Scanner.Version + "\n" + flavor + "\n" + expectedDigest + "\n"
-	if marker, readErr := os.ReadFile(markerPath); readErr == nil && string(marker) == expectedMarker {
-		if info, statErr := os.Stat(binaryPath); statErr == nil && info.Mode().IsRegular() {
-			return ToolInfo{Path: binaryPath, Version: config.Scanner.Version, Flavor: flavor, Cached: true}, nil
+	if marker, readErr := fsRoot.readRegularFile("scanner cache marker", markerRelative); readErr == nil && string(marker) == expectedMarker {
+		if info, _, statErr := fsRoot.lstat("cached scanner binary", binaryRelative); statErr == nil && info.Mode().IsRegular() {
+			return ToolInfo{Path: filepath.Join(fsRoot.rootPath, binaryRelative), Version: config.Scanner.Version, Flavor: flavor, Cached: true}, nil
 		}
 	}
-	if err := os.RemoveAll(cacheRoot); err != nil {
+	if err := fsRoot.removeAll("scanner cache", cacheRootRelative); err != nil {
 		return ToolInfo{}, fmt.Errorf("clean invalid scanner cache: %w", err)
 	}
-	parent := filepath.Dir(cacheRoot)
-	if err := os.MkdirAll(parent, 0o755); err != nil {
-		return ToolInfo{}, fmt.Errorf("create scanner cache directory: %w", err)
+	parentRelative := filepath.Dir(cacheRootRelative)
+	if parentRelative != "." {
+		if err := fsRoot.mkdirAll("scanner cache directory", parentRelative); err != nil {
+			return ToolInfo{}, err
+		}
+	}
+	parent, err := fsRoot.resolveExisting("scanner cache directory", parentRelative)
+	if err != nil {
+		return ToolInfo{}, err
 	}
 	downloadURL := strings.TrimRight(config.Scanner.BinariesURL, "/") + "/sonar-scanner-cli-" + config.Scanner.Version + "-" + flavor + ".zip"
 	archive, err := c.download(ctx, downloadURL, expectedDigest, parent)
@@ -88,11 +108,15 @@ func (c HTTPToolCache) Ensure(ctx context.Context, repoRoot string, config Confi
 	if err := os.WriteFile(filepath.Join(extractDir, ".verified"), []byte(expectedMarker), 0o644); err != nil {
 		return ToolInfo{}, fmt.Errorf("write scanner cache marker: %w", err)
 	}
-	if err := os.Rename(extractDir, cacheRoot); err != nil {
+	cacheRootPath := filepath.Join(fsRoot.rootPath, cacheRootRelative)
+	if _, err := fsRoot.validateNoSymlinks("scanner cache", cacheRootRelative, true); err != nil {
+		return ToolInfo{}, err
+	}
+	if err := os.Rename(extractDir, cacheRootPath); err != nil {
 		return ToolInfo{}, fmt.Errorf("cache scanner tool: %w", err)
 	}
 	cleanupExtract = false
-	return ToolInfo{Path: binaryPath, Version: config.Scanner.Version, Flavor: flavor, Cached: false}, nil
+	return ToolInfo{Path: filepath.Join(fsRoot.rootPath, binaryRelative), Version: config.Scanner.Version, Flavor: flavor, Cached: false}, nil
 }
 
 func localScannerPlatform() (string, string, error) {
