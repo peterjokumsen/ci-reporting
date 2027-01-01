@@ -129,8 +129,8 @@ func PreparePackagingInputs(options PreparePackagingOptions) error {
 		}
 		if metadata.Platform == "linux-amd64" {
 			info, err := os.Lstat(filepath.Join(dir, "ci-report"))
-			if err != nil || !info.Mode().IsRegular() || info.Mode()&0o111 == 0 || info.Size() == 0 {
-				problems = append(problems, "linux-amd64 ci-report must be a non-empty executable regular file")
+			if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+				problems = append(problems, "linux-amd64 ci-report must be a non-empty regular file")
 				continue
 			}
 		}

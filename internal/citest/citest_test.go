@@ -499,6 +499,9 @@ func TestPreparePackagingInputsValidatesFivePlatformsAndProvenance(t *testing.T)
 			t.Errorf("missing staged prebuilt file %s: %v", name, err)
 		}
 	}
+	if info, err := os.Stat(filepath.Join(output, "ci-report")); err != nil || info.Mode()&0o111 == 0 {
+		t.Fatalf("staged ci-report must be executable: mode=%v err=%v", info.Mode(), err)
+	}
 
 	for name, mutate := range map[string]func(string) error{
 		"wrong sha": func(dir string) error {
@@ -521,8 +524,8 @@ func TestPreparePackagingInputsValidatesFivePlatformsAndProvenance(t *testing.T)
 			return os.WriteFile(filepath.Join(dir, "artifact-linux-arm64", "sonar-local-"+tag+"-linux-arm64.tar.gz.sha256"), []byte(strings.Repeat("0", 64)+"  sonar-local-"+tag+"-linux-arm64.tar.gz\n"), 0o644)
 		},
 		"missing ci-report": func(dir string) error { return os.Remove(filepath.Join(dir, "artifact-linux-amd64", "ci-report")) },
-		"non-executable ci-report": func(dir string) error {
-			return os.Chmod(filepath.Join(dir, "artifact-linux-amd64", "ci-report"), 0o644)
+		"empty ci-report": func(dir string) error {
+			return os.WriteFile(filepath.Join(dir, "artifact-linux-amd64", "ci-report"), nil, 0o644)
 		},
 		"unexpected platform": func(dir string) error {
 			return rewritePackagingMetadata(dir, "linux-amd64", func(m *PackagingMetadata) { m.Platform = "plan9-amd64" })
