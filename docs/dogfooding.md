@@ -268,7 +268,7 @@ safeguard. On each trusted nightly publication:
 publish job emits the actual uploaded Pages artifact ID and attempt-specific
 name; the deploy job verifies that exact identity through the GitHub API with a
 bounded visibility wait (default 12 attempts × 5 seconds, 60 attempts max),
-falling back in bounded attempt lookback only to the latest successful
+falling back in a bounded attempt window only to the latest successful
 `publish-pages` job inside the current workflow run. This supports deploy-only
 retries after a failed deployment and full workflow reruns with new
 attempt-specific artifact names without deploying an unrelated or stale
