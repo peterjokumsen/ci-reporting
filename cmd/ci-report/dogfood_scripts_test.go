@@ -843,9 +843,23 @@ exit 1
 	if err != nil || info.Mode().Perm()&0o111 == 0 {
 		t.Fatalf("candidate CLI not executable: %v %v", info, err)
 	}
-	// Released lane skips candidate source artifacts.
+	// Released lane skips candidate source artifacts in a smaller fixture.
+	releasedDir := t.TempDir()
+	writeJSONFixture(t, filepath.Join(releasedDir, "run.json"), map[string]any{
+		"id": 900, "run_attempt": 2, "head_sha": strings.Repeat("d", 40),
+	})
+	writeJSONFixture(t, filepath.Join(releasedDir, "jobs.json"), map[string]any{"jobs": []any{}})
+	writeJSONFixture(t, filepath.Join(releasedDir, "checks.json"), []any{})
+	writeJSONFixture(t, filepath.Join(releasedDir, "artifacts.json"), map[string]any{"artifacts": []any{
+		map[string]any{"id": 911, "name": "candidate-tools", "expired": false},
+		map[string]any{"id": 912, "name": "candidate-viewer", "expired": false},
+		map[string]any{"id": 913, "name": "go-coverage", "expired": false},
+		map[string]any{"id": 914, "name": "viewer-screenshots", "expired": false},
+	}})
+	writeZipFixture(t, filepath.Join(releasedDir, "zip-913.zip"), []zipFixtureEntry{{name: "coverage.out", content: "mode: atomic\n"}})
+	writeZipFixture(t, filepath.Join(releasedDir, "zip-914.zip"), []zipFixtureEntry{{name: "viewer/desktop/state.png", content: "png"}})
 	releaseOut := filepath.Join(dir, "release-evidence")
-	output, err = runScript(t, root, "fetch-ci-artifacts.sh", []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "MOCK_DIR=" + dir, "SKIP_CANDIDATE_ARTIFACTS=true"}, "900", "2", "o/r", releaseOut)
+	output, err = runScript(t, root, "fetch-ci-artifacts.sh", []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "MOCK_DIR=" + releasedDir, "SKIP_CANDIDATE_ARTIFACTS=true"}, "900", "2", "o/r", releaseOut)
 	if err != nil {
 		t.Fatalf("release fetch failed: %v\n%s", err, output)
 	}
@@ -854,8 +868,10 @@ exit 1
 			t.Errorf("released fetch should skip %s", forbidden)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(releaseOut, "viewer-screenshots")); err != nil {
-		t.Fatalf("released fetch should keep screenshots: %v", err)
+	for _, kept := range []string{"coverage.out", "viewer-screenshots/viewer/desktop/state.png"} {
+		if _, err := os.Stat(filepath.Join(releaseOut, kept)); err != nil {
+			t.Fatalf("released fetch should keep %s: %v", kept, err)
+		}
 	}
 	// API failure for run metadata is fatal, but missing optional artifacts tolerate absence.
 	broken := t.TempDir()

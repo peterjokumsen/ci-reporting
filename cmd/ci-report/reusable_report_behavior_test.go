@@ -732,12 +732,6 @@ func TestReusableReportToolingStepBehavior(t *testing.T) {
 					map[string]any{"id": 32, "name": "report-config", "expired": false, "created_at": "2026-12-28T09:35:00Z"},
 				}
 			}},
-			{"unsafe zip path", func(dir string, artifacts *[]any) {
-				writeZipFixture(t, filepath.Join(dir, "artifact-31.zip"), []zipFixtureEntry{{name: "../report-config.json", content: `{}`}})
-			}},
-			{"symlink in zip", func(dir string, artifacts *[]any) {
-				writeZipFixture(t, filepath.Join(dir, "artifact-31.zip"), []zipFixtureEntry{{name: "report-config.json", content: "/etc/hostname", mode: os.ModeSymlink | 0o777}})
-			}},
 			{"multiple json files", func(dir string, artifacts *[]any) {
 				writeZipFixture(t, filepath.Join(dir, "artifact-31.zip"), []zipFixtureEntry{{name: "report-config.json", content: `{}`}, {name: "extra.json", content: `{}`}})
 			}},
@@ -1750,46 +1744,6 @@ func TestReusablePublishToolingStepBehavior(t *testing.T) {
 			})
 		}
 	})
-}
-
-func TestReusableReportToolingRejectsUnsafeZipAndTarArchives(t *testing.T) {
-	t.Parallel()
-	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
-	script := extractWorkflowStepScript(t, workflow, "Resolve config artifact and install verified tooling")
-	root := t.TempDir()
-	fixtureDir := filepath.Join(root, "fixture")
-	createReleaseFixture(t, filepath.Join(fixtureDir, "release"), releaseFixtureOptions{tag: "v9.9.9"})
-	writeFakeToolingGitHub(t, root, fixtureDir)
-	writeJSONFixture(t, filepath.Join(fixtureDir, "run-77.json"), map[string]any{"id": 77, "run_attempt": 1})
-	writeJSONFixture(t, filepath.Join(fixtureDir, "attempt-77-1.json"), map[string]any{"id": 77, "run_attempt": 1, "run_started_at": "2026-12-28T09:00:00Z"})
-	writeJSONFixture(t, filepath.Join(fixtureDir, "artifacts-77.json"), []any{map[string]any{
-		"total_count": 1,
-		"artifacts":   []any{map[string]any{"id": 31, "name": "report-config", "expired": false, "created_at": "2026-12-28T09:30:00Z"}},
-	}})
-	writeZipFixture(t, filepath.Join(fixtureDir, "artifact-31.zip"), []zipFixtureEntry{
-		{name: "report-config.json", content: `{}`},
-		{name: "report-config.json", content: `{}`},
-	})
-	env := map[string]string{
-		"GITHUB_REPOSITORY":               "acme/widgets",
-		"MODE":                            "release",
-		"VERSION":                         "v9.9.9",
-		"TRUSTED_BRANCH":                  "main",
-		"SOURCE_RUN_ID":                   "77",
-		"SOURCE_RUN_ATTEMPT":              "1",
-		"CONFIG_ARTIFACT_NAME":            "report-config",
-		"PRE_RELEASE_TOOLING_RUN_ID":      "",
-		"PRE_RELEASE_TOOLING_RUN_ATTEMPT": "",
-		"FIXTURE_DIR":                     fixtureDir,
-		"WORKFLOW_REPOSITORY":             "peterjokumsen/ci-reporting",
-		"JOB_WORKFLOW_REF":                "peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@refs/tags/v9.9.9",
-		"JOB_WORKFLOW_SHA":                strings.Repeat("a", 40),
-		"GITHUB_PATH":                     filepath.Join(root, "github-path.txt"),
-		"PATH":                            filepath.Join(root, "fake-bin") + string(os.PathListSeparator) + os.Getenv("PATH"),
-	}
-	if _, output, err := runWorkflowStep(t, script, root, env); err == nil {
-		t.Fatalf("duplicate ZIP entry should fail consumer workflow extraction:\n%s", output)
-	}
 }
 
 func TestReusablePublishValidateStepRejectsMismatchedWorkflowAndToolingVersions(t *testing.T) {

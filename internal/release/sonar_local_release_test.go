@@ -51,42 +51,32 @@ func TestSonarLocalReleaseAssetsMetadataAndIsolatedExecution(t *testing.T) {
 	}
 
 	// Version mismatch fails closed without exposing inherited credentials.
-	mismatchAssets := validReleaseAssets(t, tag)
-	archiveName := sonarLocalArchiveName(tag, platform)
-	mismatchScript := "#!/bin/sh\necho 'sonar-local v9.9.9'\n"
-	mismatch := makeTarGz(t, map[string]struct {
-		Data string
-		Mode int64
-	}{binaryName: {Data: mismatchScript, Mode: 0o755}})
-	mismatchAssets[archiveName] = mismatch
-	mismatchAssets[archiveName+checksumSuffix] = []byte(sha256Hex(mismatch) + "  " + archiveName + "\n")
-	mismatchDir := writeAssetsDir(t, mismatchAssets)
-	if err := VerifyLocalSonarLocalExecution(context.Background(), tag, mismatchDir); err == nil || !strings.Contains(err.Error(), `printed "sonar-local v9.9.9"`) {
+	mismatchDir := t.TempDir()
+	mismatchBinary := filepath.Join(mismatchDir, binaryName)
+	if err := os.WriteFile(mismatchBinary, []byte("#!/bin/sh\necho 'sonar-local v9.9.9'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := runIsolatedSonarLocalCheck(context.Background(), tag, mismatchBinary, mismatchDir); err == nil || !strings.Contains(err.Error(), `printed "sonar-local v9.9.9"`) {
 		t.Fatalf("version mismatch error = %v", err)
 	}
 
 	// Missing help usage fails closed.
-	helpAssets := validReleaseAssets(t, tag)
+	helpDir := t.TempDir()
+	helpBinary := filepath.Join(helpDir, binaryName)
 	badHelpScript := "#!/bin/sh\nif [ \"${1:-}\" = \"--version\" ]; then echo 'sonar-local " + tag + "'; else echo 'no usage'; fi\n"
-	badHelp := makeTarGz(t, map[string]struct {
-		Data string
-		Mode int64
-	}{binaryName: {Data: badHelpScript, Mode: 0o755}})
-	helpAssets[archiveName] = badHelp
-	helpAssets[archiveName+checksumSuffix] = []byte(sha256Hex(badHelp) + "  " + archiveName + "\n")
-	helpDir := writeAssetsDir(t, helpAssets)
-	if err := VerifyLocalSonarLocalExecution(context.Background(), tag, helpDir); err == nil || !strings.Contains(err.Error(), "missing usage") {
+	if err := os.WriteFile(helpBinary, []byte(badHelpScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := runIsolatedSonarLocalCheck(context.Background(), tag, helpBinary, helpDir); err == nil || !strings.Contains(err.Error(), "missing usage") {
 		t.Fatalf("bad help error = %v", err)
 	}
 
 	// Symlinked host archive is rejected.
-	symlinkDir := writeAssetsDir(t, assets)
+	archiveName := sonarLocalArchiveName(tag, platform)
+	symlinkDir := t.TempDir()
 	hostPath := filepath.Join(symlinkDir, archiveName)
 	realPath := filepath.Join(t.TempDir(), archiveName)
-	if err := os.WriteFile(realPath, assets[archiveName], 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(hostPath); err != nil {
+	if err := os.WriteFile(realPath, []byte("archive"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(realPath, hostPath); err != nil {

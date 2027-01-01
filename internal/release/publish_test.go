@@ -75,7 +75,7 @@ func TestPublishDraftUploadsVerifiesAndPublishes(t *testing.T) {
 	var out bytes.Buffer
 	opts := publishOptions(testReleaseID, "v1.2.3", testSHA, dir)
 	opts.Out = &out
-	if err := Publish(t.Context(), client, opts); err != nil {
+	if err := Publish(fastAssetContext(t.Context()), client, opts); err != nil {
 		t.Fatalf("Publish failed: %v\nlogs: %s", err, out.String())
 	}
 	release := m.releaseSnapshot(testReleaseID)
