@@ -36,6 +36,21 @@ contracts.
 Evidence uploads use `if: always()` so failed or partial runs retain available
 evidence; missing evidence is reported as unavailable rather than inferred.
 
+`scripts/fetch-ci-artifacts.sh` and trusted publication download inputs bind
+each selected artifact to the requested source run, its successful producer job
+and attempt window (for example `build` produces `candidate-tools`,
+`candidate-viewer` comes from `web`, and `go-*`/`web-*`/`e2e-*` come from their
+matching jobs), and the immutable numeric artifact ID. Ambiguous duplicate,
+expired, missing, malformed or mismatched provenance fails closed; legitimate
+partial-rerun reuse of an older artifact is accepted only when its older
+producer job succeeded with valid attempt/timestamp provenance and no newer
+producer attempt superseded it. Bounded metadata retries handle delayed
+artifact visibility without reintroducing name-only selection, and
+`evidence/artifact-provenance.json` records the verified IDs, run, attempts and
+producer job windows. Trusted Pages publication downloads the verified
+`candidate-tools` and source-report artifacts by immutable IDs from the same
+source/current workflow run.
+
 ## Dashboard producer
 
 `cmd/ci-dogfood dashboard` projects an evidence directory into `dashboard.json`

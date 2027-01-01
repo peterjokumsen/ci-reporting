@@ -507,7 +507,12 @@ func TestDogfoodWorkflowContracts(t *testing.T) {
 		"actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
 		"run-id: ${{ steps.snapshot.outputs.snapshot_run_id }}",
 		"artifact-ids: ${{ steps.snapshot.outputs.snapshot_artifact_id }}",
-		"gh run download \"$SOURCE_RUN_ID\" --repo \"$GITHUB_REPOSITORY\" --name candidate-tools --dir dist/candidate",
+		"evidence/artifact-provenance.json",
+		"candidate_tools_artifact_id: ${{ steps.source_artifacts.outputs.candidate_tools_artifact_id }}",
+		"report_artifact_id: ${{ steps.upload_main_report.outputs.artifact-id }}",
+		"artifact-ids: ${{ needs.source-report.outputs.candidate_tools_artifact_id }}",
+		"artifact-ids: ${{ needs.source-report.outputs.report_artifact_id }}",
+		"id: upload_main_report",
 		"chmod +x dist/candidate/ci-report",
 		"name: ci-report-pages-snapshot",
 		"--site dist/existing-site",
@@ -553,8 +558,20 @@ func TestDogfoodWorkflowContracts(t *testing.T) {
 		t.Fatalf("every dogfood upload must have explicit retention-days: uploads=%d retentions=%d", uploads, retentions)
 	}
 
+	sourceReport := workflowJobBlock(t, workflow, "source-report")
+	requireText(t, "source-report", sourceReport,
+		"id: source_artifacts",
+		"id: upload_main_report",
+		"candidate_tools_artifact_id: ${{ steps.source_artifacts.outputs.candidate_tools_artifact_id }}",
+		"report_artifact_id: ${{ steps.upload_main_report.outputs.artifact-id }}",
+		"evidence/artifact-provenance.json",
+	)
 	pages := workflowJobBlock(t, workflow, "publish-pages")
 	requireText(t, "publish-pages", pages,
+		"artifact-ids: ${{ needs.source-report.outputs.candidate_tools_artifact_id }}",
+		"run-id: ${{ needs.resolve.outputs.run_id }}",
+		"artifact-ids: ${{ needs.source-report.outputs.report_artifact_id }}",
+		"run-id: ${{ github.run_id }}",
 		"pages: write",
 		"skip_publication: ${{ steps.publication_guard.outputs.skip_publication }}",
 		"scripts/pages-publication.sh guard",
@@ -570,6 +587,8 @@ func TestDogfoodWorkflowContracts(t *testing.T) {
 		"id-token: write",
 		"actions/deploy-pages@",
 		"concurrency:",
+		"gh run download",
+		"name: candidate-tools",
 	)
 	deploy := workflowJobBlock(t, workflow, "deploy-pages")
 	requireText(t, "deploy-pages", deploy,
