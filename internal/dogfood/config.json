@@ -17,6 +17,10 @@
         "label": "Go tests and coverage"
       },
       {
+        "id": "release-validation",
+        "label": "Conditional full release validation"
+      },
+      {
         "id": "web",
         "label": "Web build and candidate viewer"
       },

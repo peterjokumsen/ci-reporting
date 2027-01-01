@@ -85,7 +85,7 @@ func TestCIWorkflowEvidenceAndGateContracts(t *testing.T) {
 	rejectText(t, "web-test artifact contract", webTest, "name: candidate-viewer")
 
 	if !strings.Contains(workflow, "ci-success:") ||
-		!strings.Contains(workflow, "needs: [build, go-format, go-test, web, web-test, sonar, e2e]") {
+		!strings.Contains(workflow, "needs: [build, go-format, go-test, release-validation, web, web-test, sonar, e2e]") {
 		t.Fatal("ci-success required gate must keep its authoritative job dependencies")
 	}
 	if strings.Contains(workflow, "needs: [ci-success") || strings.Contains(workflow, "workflows/dogfood.yml") {
@@ -188,11 +188,12 @@ func TestCIBuildWebAndTestJobsAreIndependent(t *testing.T) {
 	success := workflowJobBlock(t, workflow, "ci-success")
 	requireText(t, "ci-success job", success,
 		"if: always()",
-		"needs: [build, go-format, go-test, web, web-test, sonar, e2e]",
+		"needs: [build, go-format, go-test, release-validation, web, web-test, sonar, e2e]",
 		"EXPECTED_RESULT: success",
 		`if [ "${{ needs.build.result }}" != "$EXPECTED_RESULT" ]`,
 		`if [ "${{ needs.go-format.result }}" != "$EXPECTED_RESULT" ]`,
 		`if [ "${{ needs.go-test.result }}" != "$EXPECTED_RESULT" ]`,
+		`if [ "${{ needs.release-validation.result }}" != "$EXPECTED_RESULT" ]`,
 		`if [ "${{ needs.web.result }}" != "$EXPECTED_RESULT" ]`,
 		`if [ "${{ needs.web-test.result }}" != "$EXPECTED_RESULT" ]`,
 		`if [ "${{ needs.sonar.result }}" != "$EXPECTED_RESULT" ]`,
@@ -264,8 +265,8 @@ func TestCIWorkflowDependencyGraphAndFailClosedGate(t *testing.T) {
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, ".github/workflows/ci.yml")
 	wantJobs := map[string]bool{
-		"build": true, "go-format": true, "go-test": true, "web": true,
-		"web-test": true, "sonar": true, "e2e": true, "ci-success": true,
+		"build": true, "go-format": true, "go-test": true, "release-validation": true,
+		"web": true, "web-test": true, "sonar": true, "e2e": true, "ci-success": true,
 	}
 	gotJobs := map[string]bool{}
 	for _, job := range ciWorkflowJobNames(t, workflow) {
@@ -284,7 +285,7 @@ func TestCIWorkflowDependencyGraphAndFailClosedGate(t *testing.T) {
 			t.Errorf("ci.yml has unexpected job %q", job)
 		}
 	}
-	for _, job := range []string{"build", "go-format", "go-test", "web", "web-test", "e2e"} {
+	for _, job := range []string{"build", "go-format", "go-test", "release-validation", "web", "web-test", "e2e"} {
 		block := workflowJobBlock(t, workflow, job)
 		if strings.Contains(block, "needs:") {
 			t.Errorf("job %s must run independently without needs", job)
@@ -295,13 +296,13 @@ func TestCIWorkflowDependencyGraphAndFailClosedGate(t *testing.T) {
 		t.Fatalf("sonar needs = %v, want [go-test, web-test]", sonarNeeds)
 	}
 	gateNeeds := workflowJobNeeds(t, workflow, "ci-success")
-	for _, required := range []string{"build", "go-format", "go-test", "web", "web-test", "sonar", "e2e"} {
+	for _, required := range []string{"build", "go-format", "go-test", "release-validation", "web", "web-test", "sonar", "e2e"} {
 		if !gateNeeds[required] {
 			t.Errorf("ci-success missing required job %q", required)
 		}
 	}
-	if len(gateNeeds) != 7 {
-		t.Errorf("ci-success needs = %v, want exactly 7 required jobs", gateNeeds)
+	if len(gateNeeds) != 8 {
+		t.Errorf("ci-success needs = %v, want exactly 8 required jobs", gateNeeds)
 	}
 	success := workflowJobBlock(t, workflow, "ci-success")
 	if !strings.Contains(success, "if: always()") {

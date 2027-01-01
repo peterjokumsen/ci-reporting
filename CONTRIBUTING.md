@@ -25,9 +25,10 @@ or Rulesets):
 - **Require a pull request before merging** — approvals: 0 (solo dev; CI is the
   gate); dismiss stale reviews if approvals are ever enabled.
 - **Require status checks**: `ci-success` (aggregate job in
-  `.github/workflows/ci.yml` covering `build`, `go-format`, `go-test`, `web`,
-  `web-test`, `sonar` and `e2e`) and the SonarCloud quality gate. Do not
-  bypass security checks, coverage or branch protection.
+  `.github/workflows/ci.yml` covering `build`, `go-format`, `go-test`,
+  `release-validation`, `web`, `web-test`, `sonar` and `e2e`) and the
+  SonarCloud quality gate. Do not bypass security checks, coverage or branch
+  protection.
 - **Require linear history** (squash or rebase merges only), **block force
   pushes**, **block branch deletion**, and restrict pushes to maintainers via PR.
 
@@ -149,9 +150,18 @@ workflow snippet.
 ## CI, coverage and SonarCloud
 
 - Required gate: `ci-success`, aggregating `build`, `go-format`, `go-test`,
-  `web`, `web-test`, `sonar` and `e2e` in `.github/workflows/ci.yml`.
-  Compilation (`build`, `web`) and unit tests (`go-test`, `web-test`) run
-  concurrently; `sonar` depends only on `go-test` and `web-test`.
+  `release-validation`, `web`, `web-test`, `sonar` and `e2e` in
+  `.github/workflows/ci.yml`. Compilation (`build`, `web`) and unit tests
+  (`go-test`, `web-test`) run concurrently; `sonar` depends only on `go-test`
+  and `web-test`.
+- Ordinary Go PR testing uses native `go test` and keeps full cross-platform
+  packaging/rehearsal tests behind the `release_validation` build tag. The
+  `release-validation` job detects release-relevant changes (including shared
+  `go.mod`/`go.sum`, scripts and release/CI workflow files) with
+  `scripts/detect-release-validation.sh`, fails closed on detection errors, and
+  runs `go test -tags=release_validation ./cmd/ci-report ./cmd/sonar-local`
+  when required. `publish-release.yml` runs the same tagged validation before
+  packaging assets.
 - Go and Angular coverage are uploaded as artifacts and imported by SonarCloud
   CI-based analysis (secretless auth); Automatic Analysis is disabled.
 - Quality gate requires at least 80% new-code coverage and no more than 3%

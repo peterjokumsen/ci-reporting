@@ -103,6 +103,11 @@ jobs:
         working-directory: source
         run: go test ./...
 
+      - name: Run full release validation
+        if: ${{ steps.target.outputs.mode != 'verify-published' }}
+        working-directory: source
+        run: go test -tags=release_validation ./... -run 'Test(ReleaseRehearsalRunsOfflineAndVerifiesAssets|StandaloneReleaseAssetsRunExternalConsumerPreflight)$' -count=1
+
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: ${{ steps.target.outputs.mode != 'verify-published' }}
         with:
