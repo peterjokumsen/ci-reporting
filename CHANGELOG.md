@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.9.0](https://github.com/peterjokumsen/ci-reporting/compare/v0.8.0...v0.9.0) (2027-01-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **sonar:** remove standalone sonar-local scanner ([#179](https://github.com/peterjokumsen/ci-reporting/issues/179))
+
+### Features
+
+* **sonar:** remove standalone sonar-local scanner ([#179](https://github.com/peterjokumsen/ci-reporting/issues/179)) ([065f418](https://github.com/peterjokumsen/ci-reporting/commit/065f41833865fcf5fb657751e0f6c76aa1cb2288))
+
+
+### Bug Fixes
+
+* **dogfood:** bind artifacts to producer job and attempt provenance ([#177](https://github.com/peterjokumsen/ci-reporting/issues/177)) ([4561585](https://github.com/peterjokumsen/ci-reporting/commit/4561585c0ec8335da86368e2446a8c271771f6ac))
+
+
+### Performance Improvements
+
+* **ci:** speed up Go testing and separate release validation ([#173](https://github.com/peterjokumsen/ci-reporting/issues/173)) ([78881ab](https://github.com/peterjokumsen/ci-reporting/commit/78881abfca88d08407e98acec6e2e70a72df2521))
+
 ## [0.8.0](https://github.com/peterjokumsen/ci-reporting/compare/v0.7.0...v0.8.0) (2027-01-01)
 
 
