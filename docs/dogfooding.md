@@ -10,8 +10,8 @@ documented in [workflows.md](workflows.md) and [web/README.md](../web/README.md)
 The authoritative `ci` workflow separates compilation (`build`, `web`) from
 unit tests (`go-test`, `web-test`) so both pairs run concurrently. Ordinary Go
 tests stay fast using native `go test`; full cross-platform release rehearsals
-and packaged standalone preflights live behind the `release_validation` build
-tag in the `release-validation` job. That job runs them only when
+live behind the `release_validation` build tag in the `release-validation` job.
+That job runs them only when
 `scripts/detect-release-validation.sh` detects release-relevant changes
 (including shared Go/script/web/workflow dependencies), fails closed on
 detection errors, and `publish-release.yml` runs the same validation before
@@ -210,7 +210,8 @@ lanes and cost.
 
 Verified published stable releases through `v0.7.0` have matching
 downloaded/checksum/version-verified CLI/viewer assets (`v0.4.0`–`v0.7.0`;
-`v0.7.0` adds the ten standalone `sonar-local` platform archives/checksums).
+historical `v0.7.0` and `v0.8.0` releases also published standalone
+`sonar-local` assets, which were removed for future releases in #176).
 `v0.3.0` introduced `reusable-report.yml` and a historical pinned-release
 consumer run verified that path; `v0.4.0`, `v0.4.1`, `v0.5.0`, `v0.6.0` and
 `v0.7.0` were subsequently published. `v0.1.0`/`v0.2.0` predate the reusable

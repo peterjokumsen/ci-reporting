@@ -29,9 +29,9 @@ responsive galleries; `v0.3.0` predates them). Consumers own CI/deployment; see
 
 Reusable workflow callers install nothing: pin an exact release tag and matching
 CLI/viewer assets are verified automatically. Standalone installs use release assets or
-`go install github.com/peterjokumsen/ci-reporting/cmd/ci-report@<exact-tag>`. Standalone
-`sonar-local-<tag>-<platform>.tar.gz` assets run in consumer checkouts with only
-`sonar-local.json` and `sonar-project.properties` (see [docs/sonar-local.md](docs/sonar-local.md)); local development requires Go 1.27+, Node 22+, pnpm 10 and Playwright Chromium. See [docs/release.md](docs/release.md).
+`go install github.com/peterjokumsen/ci-reporting/cmd/ci-report@<exact-tag>`. The
+standalone `sonar-local` scanner was removed after `v0.8.0`; see
+[docs/migration.md](docs/migration.md#removal-of-standalone-sonar-local). Local development requires Go 1.27+, Node 22+, pnpm 10 and Playwright Chromium. See [docs/release.md](docs/release.md).
 
 ## Quick start
 
@@ -77,4 +77,4 @@ publishing the latest dashboard; defaults/R0 costs remain unchanged. See
 
 - [Quickstart](docs/quickstart.md) · [Architecture](docs/architecture.md) · [Workflow reference](docs/workflows.md) · [CLI reference](docs/cli.md)
 - [Migration](docs/migration.md) · [Public contracts](docs/contracts.md) · [Release guide](docs/release.md) · [Viewer contracts](web/README.md) · [UX/UI evidence](docs/ux-evidence/README.md) · [Consumer example](examples/consumer-repo/README.md)
-- [Dogfooding](docs/dogfooding.md) · [Troubleshooting](docs/troubleshooting.md) · [Security](docs/security.md) · [Contributing](CONTRIBUTING.md) · [Agent requirements](AGENTS.md) · [Local Sonar preflight](docs/sonar-local.md)
+- [Dogfooding](docs/dogfooding.md) · [Troubleshooting](docs/troubleshooting.md) · [Security](docs/security.md) · [Contributing](CONTRIBUTING.md) · [Agent requirements](AGENTS.md)

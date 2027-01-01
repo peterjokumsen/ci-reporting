@@ -62,24 +62,6 @@ projections above are frozen.
   status, so CLI and viewer must be upgraded together on the same exact tag.
   New viewers continue to accept legacy v0.x manifests without these fields.
 
-### Local developer tooling contract
-
-The local Sonar preflight/result contract is separate repository developer
-tooling, not a consumer report-viewer schema or public product API. Its single
-canonical pre-v1 schema, examples, conformance fixtures and `SHA256SUMS` digest
-manifest live under
-[`contracts/sonar-local/v1/`](../contracts/sonar-local/v1/result.schema.json).
-The contract supports `go` coverprofile, LCOV (`javascript`/`typescript`) and
-Python Cobertura coverage, exact task revision/analysis provenance and explicit
-capability evidence while retaining status, exit-code, advisory and provenance
-semantics. There is no v2 contract or runtime schema-version selection; the
-intentional pre-1.0 compatibility break is communicated and pinned by exact
-release tag and digest verification. Invocation, configuration, exit codes,
-isolation, release-tag publication and advisory semantics are documented in
-[`docs/sonar-local.md`](sonar-local.md). The machine contract contains no
-credentials and does not alter the public CLI/workflow surface in
-`contracts/public-api.json`.
-
 ## Compatibility rules
 
 1. **Additive fields:** new optional fields may be added to manifest,

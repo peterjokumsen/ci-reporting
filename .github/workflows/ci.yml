@@ -167,7 +167,6 @@ jobs:
       - name: SonarCloud analysis
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         with:
-          # Kept in sync with embedded scanner pin in internal/sonarlocal by contract tests.
           scannerVersion: 8.5.0.16571
           args: >
             -Dsonar.organization=${{ steps.auth.outputs.organization }}
@@ -254,7 +253,7 @@ jobs:
           bash scripts/detect-release-validation.sh "$base" "$head" "$GITHUB_OUTPUT"
       - name: Run full release validation
         if: steps.scope.outputs.release_validation_required == 'true'
-        run: go test -tags=release_validation ./... -run 'Test(ReleaseRehearsalRunsOfflineAndVerifiesAssets|StandaloneReleaseAssetsRunExternalConsumerPreflight)$' -count=1
+        run: go test -tags=release_validation ./... -run 'TestReleaseRehearsalRunsOfflineAndVerifiesAssets$' -count=1
 
   ci-success:
     name: ci-success

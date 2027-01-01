@@ -110,11 +110,12 @@ func TestPublishingWorkflowContracts(t *testing.T) {
 		"gh release upload",
 		"gh release edit",
 		"--clobber",
+		"package-sonar-local.sh",
 	)
 	requireText(t, "publish-release.yml", release,
 		"scripts/package-viewer.sh",
-		"scripts/package-sonar-local.sh",
 		"scripts/verify-release-assets.sh",
+		"Unsupported release asset contract for packaging",
 		"cmd/ci-release verify",
 		"mismatches stable tag",
 		"internal/version.Version",
