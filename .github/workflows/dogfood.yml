@@ -104,6 +104,8 @@ jobs:
     timeout-minutes: 20
     outputs:
       report_state: ${{ steps.report.outputs.report_state }}
+      candidate_tools_artifact_id: ${{ steps.source_artifacts.outputs.candidate_tools_artifact_id }}
+      report_artifact_id: ${{ steps.upload_main_report.outputs.artifact-id }}
     steps:
       - name: Checkout trusted workflow tooling
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -120,6 +122,16 @@ jobs:
           RUN_ATTEMPT: ${{ needs.resolve.outputs.run_attempt }}
           OUTPUT_DIR: evidence
         run: bash scripts/fetch-ci-artifacts.sh "$RUN_ID" "$RUN_ATTEMPT" "$GITHUB_REPOSITORY" "$OUTPUT_DIR"
+      - name: Record verified source artifact provenance
+        id: source_artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate_id="$(jq -r '
+            [.artifacts[]? | select(.name == "candidate-tools") | .id]
+            | if length == 1 then .[0] | tostring else empty end
+          ' evidence/artifact-provenance.json)"
+          echo "candidate_tools_artifact_id=${candidate_id}" >> "$GITHUB_OUTPUT"
       - name: Fetch SonarCloud evidence
         shell: bash
         env:
@@ -391,6 +403,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Upload main source report artifacts
+        id: upload_main_report
         if: steps.report.outputs.report_state == 'built' && needs.resolve.outputs.pr_number == ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -493,22 +506,27 @@ jobs:
             "$GITHUB_REPOSITORY" "$SOURCE_RUN_ID" "$SOURCE_RUN_ATTEMPT" "ci.yml" "$GITHUB_OUTPUT"
       - name: Download candidate source CLI from trusted CI run
         if: steps.publication_guard.outputs.skip_publication != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.source-report.outputs.candidate_tools_artifact_id }}
+          path: dist/candidate
+          run-id: ${{ needs.resolve.outputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Validate candidate source CLI
+        if: steps.publication_guard.outputs.skip_publication != 'true'
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SOURCE_RUN_ID: ${{ needs.resolve.outputs.run_id }}
         run: |
           set -euo pipefail
-          mkdir -p dist/candidate
-          gh run download "$SOURCE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name candidate-tools --dir dist/candidate
           chmod +x dist/candidate/ci-report
           test -x dist/candidate/ci-report
       - name: Download source report from this workflow run
         if: steps.publication_guard.outputs.skip_publication != 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ci-report-source-report
+          artifact-ids: ${{ needs.source-report.outputs.report_artifact_id }}
           path: dist/report
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
       - name: Resolve previous trusted Pages snapshot
         id: snapshot
         if: steps.publication_guard.outputs.skip_publication != 'true'

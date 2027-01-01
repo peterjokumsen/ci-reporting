@@ -771,48 +771,30 @@ func TestFetchCIArtifactsMapsEvidenceAndToleratesMissing(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
 	dir := t.TempDir()
-	artifacts := map[string]any{"artifacts": []any{
-		map[string]any{"id": 901, "name": "go-coverage", "expired": false},
-		map[string]any{"id": 902, "name": "go-test-results", "expired": false},
-		map[string]any{"id": 903, "name": "web-coverage", "expired": false},
-		map[string]any{"id": 904, "name": "web-test-results", "expired": false},
-		map[string]any{"id": 905, "name": "e2e-results", "expired": false},
-		map[string]any{"id": 906, "name": "dogfood-config", "expired": false},
-		map[string]any{"id": 907, "name": "viewer-screenshots", "expired": false},
-		map[string]any{"id": 908, "name": "candidate-tools", "expired": false},
-		map[string]any{"id": 909, "name": "candidate-viewer", "expired": false},
-		map[string]any{"id": 910, "name": "go-coverage-extra", "expired": true},
-	}}
-	writeJSONFixture(t, filepath.Join(dir, "artifacts.json"), artifacts)
-	writeJSONFixture(t, filepath.Join(dir, "run.json"), map[string]any{
-		"id": 900, "run_attempt": 2, "head_sha": strings.Repeat("d", 40),
-	})
-	writeJSONFixture(t, filepath.Join(dir, "jobs.json"), map[string]any{"jobs": []any{}})
+	writeFetchRun(t, dir, 900, 2)
+	writeFetchJobs(t, dir, 900, 2,
+		fetchJob(701, "build", "success", 2, "2026-01-01T00:00:00Z", "2026-01-01T00:10:00Z"),
+		fetchJob(702, "go-test", "success", 2, "2026-01-01T00:00:00Z", "2026-01-01T00:10:00Z"),
+		fetchJob(703, "web", "success", 2, "2026-01-01T00:00:00Z", "2026-01-01T00:10:00Z"),
+		fetchJob(704, "web-test", "success", 2, "2026-01-01T00:00:00Z", "2026-01-01T00:10:00Z"),
+		fetchJob(705, "e2e", "success", 2, "2026-01-01T00:00:00Z", "2026-01-01T00:10:00Z"),
+	)
+	writeFetchArtifacts(t, dir, 900,
+		fetchArtifact(901, "go-coverage", 900, "2026-01-01T00:05:00Z", false),
+		fetchArtifact(902, "go-test-results", 900, "2026-01-01T00:05:00Z", false),
+		fetchArtifact(903, "web-coverage", 900, "2026-01-01T00:05:00Z", false),
+		fetchArtifact(904, "web-test-results", 900, "2026-01-01T00:05:00Z", false),
+		fetchArtifact(905, "e2e-results", 900, "2026-01-01T00:05:00Z", false),
+		fetchArtifact(906, "dogfood-config", 900, "2026-01-01T00:05:00Z", false),
+		fetchArtifact(907, "viewer-screenshots", 900, "2026-01-01T00:05:00Z", false),
+		fetchArtifact(908, "candidate-tools", 900, "2026-01-01T00:05:00Z", false),
+		fetchArtifact(909, "candidate-viewer", 900, "2026-01-01T00:05:00Z", false),
+		fetchArtifact(910, "go-coverage-extra", 900, "2026-01-01T00:05:00Z", true),
+	)
 	writeJSONFixture(t, filepath.Join(dir, "checks.json"), []any{map[string]any{
 		"check_runs": []any{map[string]any{"name": "ci-success", "status": "completed", "conclusion": "success"}},
 	}})
-	writeExecutable(t, filepath.Join(dir, "gh"), `#!/usr/bin/env bash
-set -euo pipefail
-if [[ "$1" == "api" ]]; then
-  shift
-  if [[ "$1" == "--paginate" ]]; then
-    shift; [[ "$1" == "--slurp" ]] && shift
-    cat "$MOCK_DIR/checks.json"
-    exit 0
-  fi
-  url="$1"
-  case "$url" in
-    *"/runs/900/attempts/2"*) cat "$MOCK_DIR/run.json" ;;
-    *"/jobs"*) cat "$MOCK_DIR/jobs.json" ;;
-    *"/actions/artifacts/"*"/zip") cat "$MOCK_DIR/zip-$(basename "$(dirname "$url")").zip" ;;
-    *"/actions/runs/900/artifacts"*) cat "$MOCK_DIR/artifacts.json" ;;
-    *) echo "unexpected api $url" >&2; exit 1 ;;
-  esac
-  exit 0
-fi
-echo "unexpected gh args: $*" >&2
-exit 1
-`)
+	writeFetchGhMock(t, dir)
 	writeZipFixture(t, filepath.Join(dir, "zip-901.zip"), []zipFixtureEntry{{name: "coverage.out", content: "mode: atomic\n"}})
 	writeZipFixture(t, filepath.Join(dir, "zip-902.zip"), []zipFixtureEntry{{name: "go-test.json", content: "{}"}})
 	writeZipFixture(t, filepath.Join(dir, "zip-903.zip"), []zipFixtureEntry{{name: "coverage-web.info", content: "LF:1\n"}})
@@ -823,7 +805,7 @@ exit 1
 	writeZipFixture(t, filepath.Join(dir, "zip-908.zip"), []zipFixtureEntry{{name: "ci-report", content: "#!/bin/sh\n", mode: 0o755}})
 	writeZipFixture(t, filepath.Join(dir, "zip-909.zip"), []zipFixtureEntry{{name: "index.html", content: "viewer"}})
 	out := filepath.Join(dir, "evidence")
-	output, err := runScript(t, root, "fetch-ci-artifacts.sh", []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "MOCK_DIR=" + dir}, "900", "2", "o/r", out)
+	output, err := runScript(t, root, "fetch-ci-artifacts.sh", []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "MOCK_DIR=" + dir, "ARTIFACT_METADATA_INTERVAL=0"}, "900", "2", "o/r", out)
 	if err != nil {
 		t.Fatalf("fetch failed: %v\n%s", err, output)
 	}
@@ -845,21 +827,25 @@ exit 1
 	}
 	// Released lane skips candidate source artifacts in a smaller fixture.
 	releasedDir := t.TempDir()
-	writeJSONFixture(t, filepath.Join(releasedDir, "run.json"), map[string]any{
-		"id": 900, "run_attempt": 2, "head_sha": strings.Repeat("d", 40),
-	})
-	writeJSONFixture(t, filepath.Join(releasedDir, "jobs.json"), map[string]any{"jobs": []any{}})
+	writeFetchRun(t, releasedDir, 900, 2)
+	writeFetchJobs(t, releasedDir, 900, 2,
+		fetchJob(701, "build", "success", 2, "2026-01-01T00:00:00Z", "2026-01-01T00:10:00Z"),
+		fetchJob(702, "go-test", "success", 2, "2026-01-01T00:00:00Z", "2026-01-01T00:10:00Z"),
+		fetchJob(703, "web", "success", 2, "2026-01-01T00:00:00Z", "2026-01-01T00:10:00Z"),
+		fetchJob(705, "e2e", "success", 2, "2026-01-01T00:00:00Z", "2026-01-01T00:10:00Z"),
+	)
+	writeFetchArtifacts(t, releasedDir, 900,
+		fetchArtifact(911, "candidate-tools", 900, "2026-01-01T00:05:00Z", false),
+		fetchArtifact(912, "candidate-viewer", 900, "2026-01-01T00:05:00Z", false),
+		fetchArtifact(913, "go-coverage", 900, "2026-01-01T00:05:00Z", false),
+		fetchArtifact(914, "viewer-screenshots", 900, "2026-01-01T00:05:00Z", false),
+	)
 	writeJSONFixture(t, filepath.Join(releasedDir, "checks.json"), []any{})
-	writeJSONFixture(t, filepath.Join(releasedDir, "artifacts.json"), map[string]any{"artifacts": []any{
-		map[string]any{"id": 911, "name": "candidate-tools", "expired": false},
-		map[string]any{"id": 912, "name": "candidate-viewer", "expired": false},
-		map[string]any{"id": 913, "name": "go-coverage", "expired": false},
-		map[string]any{"id": 914, "name": "viewer-screenshots", "expired": false},
-	}})
+	writeFetchGhMock(t, releasedDir)
 	writeZipFixture(t, filepath.Join(releasedDir, "zip-913.zip"), []zipFixtureEntry{{name: "coverage.out", content: "mode: atomic\n"}})
 	writeZipFixture(t, filepath.Join(releasedDir, "zip-914.zip"), []zipFixtureEntry{{name: "viewer/desktop/state.png", content: "png"}})
 	releaseOut := filepath.Join(dir, "release-evidence")
-	output, err = runScript(t, root, "fetch-ci-artifacts.sh", []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "MOCK_DIR=" + releasedDir, "SKIP_CANDIDATE_ARTIFACTS=true"}, "900", "2", "o/r", releaseOut)
+	output, err = runScript(t, root, "fetch-ci-artifacts.sh", []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "MOCK_DIR=" + releasedDir, "ARTIFACT_METADATA_INTERVAL=0", "SKIP_CANDIDATE_ARTIFACTS=true"}, "900", "2", "o/r", releaseOut)
 	if err != nil {
 		t.Fatalf("release fetch failed: %v\n%s", err, output)
 	}
