@@ -88,6 +88,7 @@ func prepareEnv() map[string]string {
 }
 
 func TestReusableReportPrepareStepBehavior(t *testing.T) {
+	t.Parallel()
 	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
 	script := extractWorkflowStepScript(t, workflow, "Validate inputs and resolve tooling source")
 
@@ -502,6 +503,7 @@ func itoa(value int) string {
 }
 
 func TestReusableReportSourceRunIdentityStepBehavior(t *testing.T) {
+	t.Parallel()
 	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
 	script := extractWorkflowStepScript(t, workflow, "Resolve source run identity")
 	run := func(t *testing.T, env map[string]string, runMetadata string) (map[string]string, string, error) {
@@ -574,6 +576,7 @@ printf '%s\n' '` + runMetadata + `'
 }
 
 func TestReusableReportToolingStepBehavior(t *testing.T) {
+	t.Parallel()
 	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
 	script := extractWorkflowStepScript(t, workflow, "Resolve config artifact and install verified tooling")
 
@@ -844,6 +847,7 @@ func TestReusableReportToolingStepBehavior(t *testing.T) {
 }
 
 func TestReusableReportVisualAndRestoreStepBehavior(t *testing.T) {
+	t.Parallel()
 	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
 	visualScript := extractWorkflowStepScript(t, workflow, "Optional baseline selection, comparison and visual metadata")
 	restoreScript := extractWorkflowStepScript(t, workflow, "Validate optional site snapshot restore scope")
@@ -1174,6 +1178,7 @@ printf '%s\n' '` + sourceRun + `'
 }
 
 func TestReusableReportWorkflowContracts(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, ".github/workflows/reusable-report.yml")
 	requireText(t, "reusable-report.yml", workflow,
@@ -1312,6 +1317,7 @@ func TestReusableReportWorkflowContracts(t *testing.T) {
 }
 
 func TestReusableReportOutcomeStepMapsExecutionStates(t *testing.T) {
+	t.Parallel()
 	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
 	script := extractWorkflowStepScript(t, workflow, "Record workflow outcome")
 	run := func(t *testing.T, env map[string]string) map[string]string {
@@ -1379,6 +1385,7 @@ func TestReusableReportOutcomeStepMapsExecutionStates(t *testing.T) {
 }
 
 func TestReusableReportSummaryIncludesStatesDiagnosticsAndReplayGuidance(t *testing.T) {
+	t.Parallel()
 	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
 	script := extractWorkflowStepScript(t, workflow, "Append report summary")
 	run := func(t *testing.T, withReport bool, overrides map[string]string) string {
@@ -1534,6 +1541,7 @@ func rewriteReleaseArchive(t *testing.T, fixtureDir, tag, assetName string, entr
 }
 
 func TestReusablePublishToolingStepBehavior(t *testing.T) {
+	t.Parallel()
 	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-publish.yml")
 	script := extractWorkflowStepScript(t, workflow, "Download versioned ci-report CLI")
 	run := func(t *testing.T, tag string, mutate func(string)) (string, string, error) {
@@ -1734,6 +1742,7 @@ func TestReusablePublishToolingStepBehavior(t *testing.T) {
 }
 
 func TestReusableReportToolingRejectsUnsafeZipAndTarArchives(t *testing.T) {
+	t.Parallel()
 	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
 	script := extractWorkflowStepScript(t, workflow, "Resolve config artifact and install verified tooling")
 	root := t.TempDir()
@@ -1773,6 +1782,7 @@ func TestReusableReportToolingRejectsUnsafeZipAndTarArchives(t *testing.T) {
 }
 
 func TestReusablePublishValidateStepRejectsMismatchedWorkflowAndToolingVersions(t *testing.T) {
+	t.Parallel()
 	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-publish.yml")
 	script := extractWorkflowStepScript(t, workflow, "Validate inputs")
 	base := map[string]string{

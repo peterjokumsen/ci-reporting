@@ -37,6 +37,7 @@ func rejectText(t *testing.T, name, content string, forbidden ...string) {
 }
 
 func TestPublishingWorkflowContracts(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	reusable := readContractFile(t, root, ".github/workflows/reusable-publish.yml")
 	rejectText(t, "reusable-publish.yml", reusable, "publish_pages", "@"+"latest", "actions/checkout", "gh release view")
@@ -132,6 +133,7 @@ func TestPublishingWorkflowContracts(t *testing.T) {
 }
 
 func TestReleaseAutomationContracts(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	release := readContractFile(t, root, ".github/workflows/release.yml")
 	requireText(t, "release.yml", release,
@@ -225,6 +227,7 @@ func TestReleaseAutomationContracts(t *testing.T) {
 }
 
 func TestConsumerExampleContracts(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, "examples/consumer-repo/.github/workflows/ci-report.yml")
 	rejectText(t, "consumer example workflow", workflow, "@"+"latest", "publish_pages")
@@ -264,6 +267,7 @@ func TestConsumerExampleContracts(t *testing.T) {
 }
 
 func TestNodeActionsTargetNode24(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	for _, relative := range []string{
 		".github/workflows/ci.yml",
@@ -282,6 +286,7 @@ func TestNodeActionsTargetNode24(t *testing.T) {
 }
 
 func TestWorkflowActionsArePinnedToCommitSHAs(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	paths := []string{
 		".github/workflows/ci.yml",
@@ -317,6 +322,7 @@ func TestWorkflowActionsArePinnedToCommitSHAs(t *testing.T) {
 }
 
 func TestPublishReleaseWorkflowSkipsSourceWorkForVerifiedPublishedRelease(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, ".github/workflows/publish-release.yml")
 	condition := "if: ${{ steps.target.outputs.mode != 'verify-published' }}"

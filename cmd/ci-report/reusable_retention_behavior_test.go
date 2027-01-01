@@ -8,6 +8,7 @@ import (
 )
 
 func TestReusableReportRetentionInputsValidation(t *testing.T) {
+	t.Parallel()
 	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
 	script := extractWorkflowStepScript(t, workflow, "Validate inputs and resolve tooling source")
 	run := func(t *testing.T, mutate func(map[string]string)) (map[string]string, string, error) {
@@ -55,6 +56,7 @@ func TestReusableReportRetentionInputsValidation(t *testing.T) {
 }
 
 func TestReusableReportDiscoverStepBehavior(t *testing.T) {
+	t.Parallel()
 	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
 	script := extractWorkflowStepScript(t, workflow, "Discover trusted existing site snapshot")
 	dir := t.TempDir()
@@ -123,6 +125,7 @@ JSON
 }
 
 func TestReusableReportRestoreStepDiscoveryAndExpiredBehavior(t *testing.T) {
+	t.Parallel()
 	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
 	script := extractWorkflowStepScript(t, workflow, "Validate optional site snapshot restore scope")
 	run := func(t *testing.T, env map[string]string) (map[string]string, string, error) {
@@ -217,6 +220,7 @@ JSON
 }
 
 func TestReusableReportAssembleStepRetentionFlags(t *testing.T) {
+	t.Parallel()
 	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
 	script := extractWorkflowStepScript(t, workflow, "Assemble report site")
 	dir := t.TempDir()

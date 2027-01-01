@@ -73,6 +73,7 @@ func writeChecksumFixture(t *testing.T, path, name string) {
 }
 
 func TestSecurityDocumentationAndWorkflowBoundaries(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	securityDoc := readContractFile(t, root, "docs/security.md")
 	requireText(t, "docs/security.md", securityDoc,
@@ -166,6 +167,7 @@ func TestSecurityDocumentationAndWorkflowBoundaries(t *testing.T) {
 }
 
 func TestVerifyReleaseAssetsRejectsUnsafeArchives(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	tag := "v1.2.3"
 	viewer := "ci-report-viewer-" + tag + ".tar.gz"
@@ -222,6 +224,7 @@ func TestVerifyReleaseAssetsRejectsUnsafeArchives(t *testing.T) {
 }
 
 func TestCheckReleaseAvailabilityRejectsAmbiguousReleaseAndAssetSets(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	baseRelease := func(id int, tag string) map[string]any {
 		return map[string]any{
@@ -303,6 +306,7 @@ func TestCheckReleaseAvailabilityRejectsAmbiguousReleaseAndAssetSets(t *testing.
 }
 
 func TestCheckReleaseAvailabilityAcceptsCompleteStandaloneAssetSet(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	tag := "v1.2.3"
 	nextID := 1
@@ -398,6 +402,7 @@ func TestCheckReleaseAvailabilityAcceptsCompleteStandaloneAssetSet(t *testing.T)
 }
 
 func TestArchiveVerificationLibraryBoundsDownloadsAndExtraction(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	library := filepath.Join(root, "internal", "release", "assets", "archive-verification.sh")
 
@@ -700,6 +705,7 @@ test ! -e "$2/too-big.bin"
 }
 
 func TestReleaseLifecycleDocumentationContracts(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	releaseDoc := readContractFile(t, root, "docs/release.md")
 	requireText(t, "docs/release.md", releaseDoc,
@@ -731,6 +737,7 @@ func TestReleaseLifecycleDocumentationContracts(t *testing.T) {
 }
 
 func TestPinnedReleaseValidationDocumentationContracts(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	pinned := readContractFile(t, root, "docs/pinned-release-validation.md")
 	requireText(t, "docs/pinned-release-validation.md", pinned,
@@ -768,6 +775,7 @@ func TestPinnedReleaseValidationDocumentationContracts(t *testing.T) {
 }
 
 func TestVerifyReleaseMetadataSupportsRCAndRejectsInconsistentState(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	library := filepath.Join(root, "scripts", "archive-verification.sh")
 	commit := strings.Repeat("a", 40)

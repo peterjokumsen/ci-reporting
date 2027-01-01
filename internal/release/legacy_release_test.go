@@ -35,11 +35,13 @@ func sortedAssetNames(assets map[string][]byte) []string {
 }
 
 func TestLegacyReleaseContractsFromVerifiedSourceProvenance(t *testing.T) {
+	t.Parallel()
 	tag := "v0.6.0"
 	legacy := legacyReleaseAssets(t, tag)
 	standalone := validReleaseAssets(t, tag)
 
 	t.Run("legacy published release passive verification", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		m.legacySource[testSHA] = true
 		setupValidRelease(m, testReleaseID, tag, testSHA, false)
@@ -63,6 +65,7 @@ func TestLegacyReleaseContractsFromVerifiedSourceProvenance(t *testing.T) {
 	})
 
 	t.Run("legacy published release rejects full standalone asset set", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		m.legacySource[testSHA] = true
 		setupValidRelease(m, testReleaseID, tag, testSHA, false)
@@ -77,6 +80,7 @@ func TestLegacyReleaseContractsFromVerifiedSourceProvenance(t *testing.T) {
 	})
 
 	t.Run("published partial and corrupted assets fail closed", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		m.legacySource[testSHA] = true
 		setupValidRelease(m, testReleaseID, tag, testSHA, false)
@@ -121,6 +125,7 @@ func TestLegacyReleaseContractsFromVerifiedSourceProvenance(t *testing.T) {
 	})
 
 	t.Run("legacy pending draft recovery", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		m.legacySource[testSHA] = true
 		setupValidRelease(m, testReleaseID, tag, testSHA, true)
@@ -153,6 +158,7 @@ func TestLegacyReleaseContractsFromVerifiedSourceProvenance(t *testing.T) {
 	})
 
 	t.Run("new source rejects legacy staged and remote assets", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, tag, testSHA, true)
 		dir := writeAssetsDir(t, legacy)
@@ -173,6 +179,7 @@ func TestLegacyReleaseContractsFromVerifiedSourceProvenance(t *testing.T) {
 	})
 
 	t.Run("legacy source rejects standalone staged assets", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		m.legacySource[testSHA] = true
 		setupValidRelease(m, testReleaseID, tag, testSHA, true)
@@ -187,6 +194,7 @@ func TestLegacyReleaseContractsFromVerifiedSourceProvenance(t *testing.T) {
 	})
 
 	t.Run("provenance lookup failure fails closed", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, tag, testSHA, false)
 		addReleaseAssets(m, testReleaseID, standalone, nil)
@@ -204,6 +212,7 @@ func TestLegacyReleaseContractsFromVerifiedSourceProvenance(t *testing.T) {
 }
 
 func TestLegacyLocalAssetVerificationAndOfflineCommand(t *testing.T) {
+	t.Parallel()
 	tag := "v0.6.0"
 	legacy := legacyReleaseAssets(t, tag)
 	dir := writeAssetsDir(t, legacy)

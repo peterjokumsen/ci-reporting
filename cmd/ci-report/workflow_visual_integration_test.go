@@ -355,6 +355,7 @@ func comparisonNotComparedCount(t *testing.T, path string) int {
 }
 
 func TestReusableReportVisualWorkflowActualCLI(t *testing.T) {
+	t.Parallel()
 	cliBinary := filepath.Join(t.TempDir(), "ci-report")
 	buildWorkflowTestBinary(t, "./cmd/ci-report", cliBinary, "v9.9.9")
 	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
@@ -722,6 +723,7 @@ func dogfoodIntegrationFixture(t *testing.T, png []byte) (map[string]any, []work
 }
 
 func TestDogfoodVisualWorkflowActualCLI(t *testing.T) {
+	t.Parallel()
 	rootBinaryDir := t.TempDir()
 	cliBinary := filepath.Join(rootBinaryDir, "ci-report")
 	dogfoodBinary := filepath.Join(rootBinaryDir, "ci-dogfood")

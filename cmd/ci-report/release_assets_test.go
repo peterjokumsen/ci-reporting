@@ -25,6 +25,7 @@ func repoRoot(t *testing.T) string {
 }
 
 func TestPackageViewerReleaseAssetWithChecksumAndExtraction(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dist := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dist, "index.html"), []byte("<html>viewer</html>"), 0o644); err != nil {
@@ -102,6 +103,7 @@ func TestPackageViewerReleaseAssetWithChecksumAndExtraction(t *testing.T) {
 }
 
 func TestPackageViewerRejectsInvalidTagAndMissingBuild(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	script := filepath.Join(root, "scripts", "package-viewer.sh")
 	if err := exec.Command("bash", script, "latest", t.TempDir(), t.TempDir()).Run(); err == nil {
@@ -113,6 +115,7 @@ func TestPackageViewerRejectsInvalidTagAndMissingBuild(t *testing.T) {
 }
 
 func TestReleaseScriptsRejectNonSemanticTags(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	for _, script := range []string{"package-viewer.sh", "verify-release-assets.sh"} {
 		for _, tag := range []string{"latest", "v1.2", "v1.2.3.4", "v1.2.3-", "v1.2.3-rc..1"} {
@@ -199,6 +202,7 @@ func createLegacyReleaseDir(t *testing.T, root, tag string) string {
 }
 
 func TestVerifyReleaseAssetsSupportsHistoricalLegacySetAndRejectsMismatch(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	tag := "v0.6.0"
 	releaseDir := createLegacyReleaseDir(t, root, tag)
@@ -235,6 +239,7 @@ func TestVerifyReleaseAssetsSupportsHistoricalLegacySetAndRejectsMismatch(t *tes
 }
 
 func TestVerifyReleaseAssetsValidatesViewerAndCli(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	releaseDir := t.TempDir()
 	dist := t.TempDir()

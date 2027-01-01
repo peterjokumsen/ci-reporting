@@ -465,6 +465,7 @@ func simulateDogfoodJobs(t *testing.T, model dogfoodWorkflowModel, scenario trig
 }
 
 func TestDogfoodTriggerMatrixBehavior(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	model := parseDogfoodWorkflow(t, readContractFile(t, root, ".github/workflows/dogfood.yml"))
 	if strings.Join(model.events, ",") != "workflow_run,schedule,workflow_dispatch" {

@@ -8,6 +8,7 @@ import (
 )
 
 func TestReleaseUpgradeAndRollbackLeftOldPublishedReleaseImmutable(t *testing.T) {
+	t.Parallel()
 	m := newMockGitHub(t)
 	oldSHA := testSHA
 	newSHA := testOtherSHA
@@ -66,6 +67,7 @@ func TestReleaseUpgradeAndRollbackLeftOldPublishedReleaseImmutable(t *testing.T)
 }
 
 func TestInterruptedPublicationResumesFromUploadedAssetSubset(t *testing.T) {
+	t.Parallel()
 	m := newMockGitHub(t)
 	setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
 	dir, assets := stagedAssets(t, "v1.2.3")
@@ -99,6 +101,7 @@ func TestInterruptedPublicationResumesFromUploadedAssetSubset(t *testing.T) {
 }
 
 func TestFinalPublicationRevalidatesRemoteAssetIdentityAndIntegrity(t *testing.T) {
+	t.Parallel()
 	m := newMockGitHub(t)
 	setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
 	dir, assets := stagedAssets(t, "v1.2.3")

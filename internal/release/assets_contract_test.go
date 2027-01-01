@@ -10,6 +10,7 @@ import (
 )
 
 func TestFileExistsAtCommitValidationAndErrors(t *testing.T) {
+	t.Parallel()
 	client, err := NewClient(testRepo, "token")
 	if err != nil {
 		t.Fatal(err)
@@ -51,6 +52,7 @@ func TestFileExistsAtCommitValidationAndErrors(t *testing.T) {
 }
 
 func TestSelectAssetContractValidation(t *testing.T) {
+	t.Parallel()
 	m := newMockGitHub(t)
 	client := newTestClient(t, m, nil)
 	if _, err := selectAssetContract(context.Background(), client, "bad"); err == nil {
@@ -83,6 +85,7 @@ func TestSelectAssetContractValidation(t *testing.T) {
 }
 
 func TestLocalAssetContractValidationBranches(t *testing.T) {
+	t.Parallel()
 	tag := "v0.6.0"
 	legacy := legacyReleaseAssets(t, tag)
 	full := validReleaseAssets(t, tag)
@@ -162,6 +165,7 @@ func TestLocalAssetContractValidationBranches(t *testing.T) {
 }
 
 func TestLocalReleaseArchiveExecutionFailures(t *testing.T) {
+	t.Parallel()
 	tag := "v0.6.0"
 	assets := validReleaseAssets(t, tag)
 	hostPlatform, binaryName, err := localSonarLocalPlatform()
@@ -187,8 +191,10 @@ func TestLocalReleaseArchiveExecutionFailures(t *testing.T) {
 }
 
 func TestPublishLegacyContractValidationAndProvenanceErrors(t *testing.T) {
+	t.Parallel()
 	tag := "v0.6.0"
 	t.Run("published contract mismatch", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		m.legacySource[testSHA] = true
 		setupValidRelease(m, testReleaseID, tag, testSHA, false)
@@ -203,6 +209,7 @@ func TestPublishLegacyContractValidationAndProvenanceErrors(t *testing.T) {
 		}
 	})
 	t.Run("draft finalize contract mismatch", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		m.legacySource[testSHA] = true
 		setupValidRelease(m, testReleaseID, tag, testSHA, true)
@@ -212,6 +219,7 @@ func TestPublishLegacyContractValidationAndProvenanceErrors(t *testing.T) {
 		}
 	})
 	t.Run("legacy draft local verification failure", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		m.legacySource[testSHA] = true
 		setupValidRelease(m, testReleaseID, tag, testSHA, true)
@@ -225,6 +233,7 @@ func TestPublishLegacyContractValidationAndProvenanceErrors(t *testing.T) {
 		}
 	})
 	t.Run("create prerelease legacy contract and provenance failure", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		m.setCompare(testSHA, "main", "ahead")
 		m.addCheckRun(testSHA, "ci-success", testSHA, "completed", "success", "github-actions")

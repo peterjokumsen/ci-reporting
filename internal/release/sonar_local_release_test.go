@@ -9,6 +9,7 @@ import (
 )
 
 func TestSonarLocalReleaseAssetsMetadataAndIsolatedExecution(t *testing.T) {
+	t.Parallel()
 	tag := "v1.2.3"
 	assets := validReleaseAssets(t, tag)
 	names := assetNames(tag)

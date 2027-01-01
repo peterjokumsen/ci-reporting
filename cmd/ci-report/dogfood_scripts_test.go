@@ -40,6 +40,7 @@ func runScript(t *testing.T, root, script string, env []string, args ...string) 
 }
 
 func TestResolveDogfoodSourceWorkflowRunAndDispatch(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	mockDir := t.TempDir()
 	writeExecutable(t, filepath.Join(mockDir, "gh"), `#!/usr/bin/env bash
@@ -111,6 +112,7 @@ exit 1
 }
 
 func TestCheckReleaseAvailabilityCases(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	cases := []struct {
 		name        string
@@ -314,6 +316,7 @@ func snapshotScriptEnv(dir string) []string {
 }
 
 func TestResolvePagesSnapshotPrefersCurrentAndRecoversLegacyWorkflow(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dir := t.TempDir()
 	writeSnapshotGhMock(t, dir)
@@ -376,6 +379,7 @@ func TestResolvePagesSnapshotPrefersCurrentAndRecoversLegacyWorkflow(t *testing.
 }
 
 func TestResolvePagesSnapshotRequiresTrustedIdentityAndToleratesUnrelatedLaneFailure(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dir := t.TempDir()
 	writeSnapshotGhMock(t, dir)
@@ -423,6 +427,7 @@ func TestResolvePagesSnapshotRequiresTrustedIdentityAndToleratesUnrelatedLaneFai
 }
 
 func TestResolvePagesSnapshotPaginatesAndIsolatesWorkflowBudgets(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dir := t.TempDir()
 	writeSnapshotGhMock(t, dir)
@@ -473,6 +478,7 @@ func TestResolvePagesSnapshotPaginatesAndIsolatesWorkflowBudgets(t *testing.T) {
 }
 
 func TestResolvePagesSnapshotRequiresSuccessfulDeploymentInLatestAttempt(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dir := t.TempDir()
 	writeSnapshotGhMock(t, dir)
@@ -537,6 +543,7 @@ func TestResolvePagesSnapshotRequiresSuccessfulDeploymentInLatestAttempt(t *test
 }
 
 func TestResolvePagesSnapshotSupportsTrustedWorkflowRunPublication(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dir := t.TempDir()
 	writeSnapshotGhMock(t, dir)
@@ -604,6 +611,7 @@ func TestResolvePagesSnapshotSupportsTrustedWorkflowRunPublication(t *testing.T)
 }
 
 func TestResolvePagesSnapshotBindsArtifactsToExactAttempt(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dir := t.TempDir()
 	writeSnapshotGhMock(t, dir)
@@ -677,6 +685,7 @@ func TestResolvePagesSnapshotBindsArtifactsToExactAttempt(t *testing.T) {
 }
 
 func TestResolvePagesSnapshotRejectsMissingOrMalformedJobTimestamps(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dir := t.TempDir()
 	writeSnapshotGhMock(t, dir)
@@ -729,6 +738,7 @@ func TestResolvePagesSnapshotRejectsMissingOrMalformedJobTimestamps(t *testing.T
 }
 
 func TestResolvePagesSnapshotExpiredAndValidation(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dir := t.TempDir()
 	writeSnapshotGhMock(t, dir)
@@ -758,6 +768,7 @@ func TestResolvePagesSnapshotExpiredAndValidation(t *testing.T) {
 }
 
 func TestFetchCIArtifactsMapsEvidenceAndToleratesMissing(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dir := t.TempDir()
 	artifacts := map[string]any{"artifacts": []any{
@@ -878,6 +889,7 @@ func writeFixtureTree(t *testing.T, path, content string) {
 }
 
 func TestWriteDogfoodContextAndFetchSonar(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dir := t.TempDir()
 	out := filepath.Join(dir, "context.json")
@@ -978,6 +990,7 @@ fi
 }
 
 func TestDogfoodReleasedLaneDownloadsRESTVerifiedAssets(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, ".github/workflows/dogfood.yml")
 	script := extractWorkflowStepScript(t, workflow, "Download and verify pinned release assets")

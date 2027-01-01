@@ -61,6 +61,7 @@ func regenerateCLIAssets(t *testing.T, assets map[string][]byte, tag, versionLin
 }
 
 func TestPublishDraftUploadsVerifiesAndPublishes(t *testing.T) {
+	t.Parallel()
 	m := newMockGitHub(t)
 	setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
 	dir, assets := stagedAssets(t, "v1.2.3")
@@ -113,6 +114,7 @@ func TestPublishDraftUploadsVerifiesAndPublishes(t *testing.T) {
 }
 
 func TestPublishDuplicateDispatchAndAlreadyPublishedAreIdempotent(t *testing.T) {
+	t.Parallel()
 	m := newMockGitHub(t)
 	setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
 	dir, _ := stagedAssets(t, "v1.2.3")
@@ -162,6 +164,7 @@ func TestPublishDuplicateDispatchAndAlreadyPublishedAreIdempotent(t *testing.T) 
 }
 
 func TestPublishResumesPartialDraftAndSkipsVerifiedAssets(t *testing.T) {
+	t.Parallel()
 	m := newMockGitHub(t)
 	setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
 	dir, assets := stagedAssets(t, "v1.2.3")
@@ -207,6 +210,7 @@ func TestPublishResumesPartialDraftAndSkipsVerifiedAssets(t *testing.T) {
 }
 
 func TestPublishDraftWithAllVerifiedAssetsSkipsUploads(t *testing.T) {
+	t.Parallel()
 	m := newMockGitHub(t)
 	setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
 	dir, assets := stagedAssets(t, "v1.2.3")
@@ -224,7 +228,9 @@ func TestPublishDraftWithAllVerifiedAssetsSkipsUploads(t *testing.T) {
 }
 
 func TestPublishDraftCleansDuplicateAssetsAndRejectsUnexpectedAssets(t *testing.T) {
+	t.Parallel()
 	t.Run("duplicates on draft are reconciled", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
 		dir, assets := stagedAssets(t, "v1.2.3")
@@ -250,6 +256,7 @@ func TestPublishDraftCleansDuplicateAssetsAndRejectsUnexpectedAssets(t *testing.
 		}
 	})
 	t.Run("unexpected asset fails closed before mutation", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
 		dir, _ := stagedAssets(t, "v1.2.3")
@@ -269,6 +276,7 @@ func TestPublishDraftCleansDuplicateAssetsAndRejectsUnexpectedAssets(t *testing.
 }
 
 func TestPublishPublishedReleaseFailsClosedOnInvalidAssets(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		mutate func(*testing.T, map[string][]byte, map[string][]byte)
@@ -316,6 +324,7 @@ func TestPublishPublishedReleaseFailsClosedOnInvalidAssets(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			m := newMockGitHub(t)
 			setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, false)
 			dir, assets := stagedAssets(t, "v1.2.3")
@@ -364,6 +373,7 @@ func TestPublishPublishedReleaseFailsClosedOnInvalidAssets(t *testing.T) {
 }
 
 func TestPublishRejectsInvalidLocalAssetsBeforeRemoteMutation(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		mutate func(*testing.T, map[string][]byte) []byte
@@ -456,6 +466,7 @@ func TestPublishRejectsInvalidLocalAssetsBeforeRemoteMutation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			m := newMockGitHub(t)
 			setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
 			assets := validReleaseAssets(t, "v1.2.3")
@@ -487,7 +498,9 @@ func TestPublishRejectsInvalidLocalAssetsBeforeRemoteMutation(t *testing.T) {
 }
 
 func TestPublishRejectsStaleOrConcurrentlyChangedState(t *testing.T) {
+	t.Parallel()
 	t.Run("tag moved before publish", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
 		dir, _ := stagedAssets(t, "v1.2.3")
@@ -505,6 +518,7 @@ func TestPublishRejectsStaleOrConcurrentlyChangedState(t *testing.T) {
 		}
 	})
 	t.Run("tag moves after uploads before finalization", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
 		dir, _ := stagedAssets(t, "v1.2.3")
@@ -537,6 +551,7 @@ func TestPublishRejectsStaleOrConcurrentlyChangedState(t *testing.T) {
 		}
 	})
 	t.Run("release published concurrently with incomplete assets fails closed", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
 		dir, _ := stagedAssets(t, "v1.2.3")
@@ -559,6 +574,7 @@ func TestPublishRejectsStaleOrConcurrentlyChangedState(t *testing.T) {
 		}
 	})
 	t.Run("verify mode fails if release reverted to draft", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
 		dir, _ := stagedAssets(t, "v1.2.3")
@@ -576,7 +592,9 @@ func TestPublishRejectsStaleOrConcurrentlyChangedState(t *testing.T) {
 }
 
 func TestPublishRejectsMissingOrInvalidExistingRelease(t *testing.T) {
+	t.Parallel()
 	t.Run("missing release id", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		dir, _ := stagedAssets(t, "v1.2.3")
 		client := newTestClient(t, m, nil)
@@ -589,6 +607,7 @@ func TestPublishRejectsMissingOrInvalidExistingRelease(t *testing.T) {
 		}
 	})
 	t.Run("invalid release metadata", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
 		m.releases[testReleaseID].TagName = "v9.9.9"
@@ -605,9 +624,12 @@ func TestPublishRejectsMissingOrInvalidExistingRelease(t *testing.T) {
 }
 
 func TestPublishManualPrereleaseCreateResumeAndVerification(t *testing.T) {
+	t.Parallel()
 	t.Run("create checks no orphan tag or unstable commit", func(t *testing.T) {
+		t.Parallel()
 		tag := "v0.3.0-rc.1"
 		t.Run("tag appears without release", func(t *testing.T) {
+			t.Parallel()
 			m := newMockGitHub(t)
 			m.setLightweightTag(tag, testSHA)
 			m.setCompare(testSHA, "main", "ahead")
@@ -624,6 +646,7 @@ func TestPublishManualPrereleaseCreateResumeAndVerification(t *testing.T) {
 			}
 		})
 		t.Run("dispatch commit not on main", func(t *testing.T) {
+			t.Parallel()
 			m := newMockGitHub(t)
 			m.setCompare(testSHA, "main", "diverged")
 			m.addCheckRun(testSHA, "ci-success", testSHA, "completed", "success", "github-actions")
@@ -642,6 +665,7 @@ func TestPublishManualPrereleaseCreateResumeAndVerification(t *testing.T) {
 
 	tag := "v0.2.0-rc.1"
 	t.Run("creates draft prerelease then publishes", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		m.setCompare(testSHA, "main", "ahead")
 		m.addCheckRun(testSHA, "ci-success", testSHA, "completed", "success", "github-actions")
@@ -688,6 +712,7 @@ func TestPublishManualPrereleaseCreateResumeAndVerification(t *testing.T) {
 		}
 	})
 	t.Run("resumes existing prerelease draft without creating duplicate release", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, tag, testSHA, true)
 		m.releases[testReleaseID].Prerelease = true
@@ -711,6 +736,7 @@ func TestPublishManualPrereleaseCreateResumeAndVerification(t *testing.T) {
 		}
 	})
 	t.Run("verifies existing published prerelease without mutation", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, tag, testSHA, false)
 		m.releases[testReleaseID].Prerelease = true
@@ -731,6 +757,7 @@ func TestPublishManualPrereleaseCreateResumeAndVerification(t *testing.T) {
 		}
 	})
 	t.Run("inconsistent existing prerelease fails closed", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, tag, testSHA, true)
 		m.releases[testReleaseID].Prerelease = true
@@ -747,6 +774,7 @@ func TestPublishManualPrereleaseCreateResumeAndVerification(t *testing.T) {
 		}
 	})
 	t.Run("create race discovers release created concurrently", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		m.setCompare(testSHA, "main", "ahead")
 		m.addCheckRun(testSHA, "ci-success", testSHA, "completed", "success", "github-actions")
@@ -784,6 +812,7 @@ func TestPublishManualPrereleaseCreateResumeAndVerification(t *testing.T) {
 		}
 	})
 	t.Run("option validation rejects invalid combinations", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		client := newTestClient(t, m, nil)
 		cases := []struct {
@@ -813,10 +842,12 @@ func TestPublishManualPrereleaseCreateResumeAndVerification(t *testing.T) {
 }
 
 func TestPublishRetriesOnlyTransientFailures(t *testing.T) {
+	t.Parallel()
 	uploadPath := func(id int64) string { return fmt.Sprintf("/uploads/releases/%d/assets", id) }
 	releasePath := "/repos/" + testRepo + "/releases/500898224"
 
 	t.Run("transient upload retries and succeeds", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
 		dir, _ := stagedAssets(t, "v1.2.3")
@@ -839,6 +870,7 @@ func TestPublishRetriesOnlyTransientFailures(t *testing.T) {
 		}
 	})
 	t.Run("persistent upload transient failure leaves recoverable draft", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
 		dir, _ := stagedAssets(t, "v1.2.3")
@@ -871,6 +903,7 @@ func TestPublishRetriesOnlyTransientFailures(t *testing.T) {
 		}
 	})
 	t.Run("transient publish patch retries", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
 		dir, _ := stagedAssets(t, "v1.2.3")
@@ -890,6 +923,7 @@ func TestPublishRetriesOnlyTransientFailures(t *testing.T) {
 		}
 	})
 	t.Run("persistent publish patch failure remains draft", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
 		dir, _ := stagedAssets(t, "v1.2.3")
@@ -918,6 +952,7 @@ func TestPublishRetriesOnlyTransientFailures(t *testing.T) {
 }
 
 func TestCLIPublishUsesExplicitRepositoryAndEnvironment(t *testing.T) {
+	t.Parallel()
 	m := newMockGitHub(t)
 	setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
 	dir, _ := stagedAssets(t, "v1.2.3")
@@ -956,6 +991,7 @@ func TestCLIPublishUsesExplicitRepositoryAndEnvironment(t *testing.T) {
 }
 
 func TestPublishDuplicateDispatchWithIndependentlyPackagedAssetsIsIdempotent(t *testing.T) {
+	t.Parallel()
 	tag := "v1.2.3"
 	m := newMockGitHub(t)
 	setupValidRelease(m, testReleaseID, tag, testSHA, true)

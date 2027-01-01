@@ -84,6 +84,7 @@ func pagesPublicationEnv(dir string, extra ...string) []string {
 }
 
 func TestDogfoodPublicationConcurrencySerializesOnlyTrustedLifecycle(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, ".github/workflows/dogfood.yml")
 	if count := strings.Count(workflow, "concurrency:"); count != 1 {
@@ -108,6 +109,7 @@ func TestDogfoodPublicationConcurrencySerializesOnlyTrustedLifecycle(t *testing.
 }
 
 func TestQueuedOlderPublicationCannotDisplaceNewerPublication(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, ".github/workflows/dogfood.yml")
 	concurrencyBlock := workflow[strings.Index(workflow, "concurrency:\n"):strings.Index(workflow, "\njobs:\n")]
@@ -159,6 +161,7 @@ func TestQueuedOlderPublicationCannotDisplaceNewerPublication(t *testing.T) {
 }
 
 func TestPagesPublicationGuardRejectsStaleSourceRuns(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dir := t.TempDir()
 	writePagesPublicationGhMock(t, dir)
@@ -205,6 +208,7 @@ func TestPagesPublicationGuardRejectsStaleSourceRuns(t *testing.T) {
 }
 
 func TestPagesPublicationArtifactVerificationWaitsForDelayedVisibility(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dir := t.TempDir()
 	writePagesPublicationGhMock(t, dir)
@@ -247,6 +251,7 @@ func TestPagesPublicationArtifactVerificationWaitsForDelayedVisibility(t *testin
 }
 
 func TestPagesPublicationArtifactVerificationBoundsVisibilityWait(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dir := t.TempDir()
 	writePagesPublicationGhMock(t, dir)
@@ -282,6 +287,7 @@ func TestPagesPublicationArtifactVerificationBoundsVisibilityWait(t *testing.T) 
 }
 
 func TestPagesPublicationArtifactVerificationSupportsDeployOnlyRetry(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dir := t.TempDir()
 	writePagesPublicationGhMock(t, dir)
@@ -320,6 +326,7 @@ func TestPagesPublicationArtifactVerificationSupportsDeployOnlyRetry(t *testing.
 }
 
 func TestPagesPublicationArtifactVerificationFailsClosedOnAmbiguityOrMissingIdentity(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	t.Run("ambiguous publish window", func(t *testing.T) {
 		dir := t.TempDir()

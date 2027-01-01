@@ -10,6 +10,7 @@ import (
 )
 
 func TestPublishCreatePrereleaseErrorBranches(t *testing.T) {
+	t.Parallel()
 	tag := "v0.2.0-rc.1"
 	createPath := "/repos/" + testRepo + "/releases"
 	tagPath := "/repos/" + testRepo + "/git/ref/tags/" + tag
@@ -27,6 +28,7 @@ func TestPublishCreatePrereleaseErrorBranches(t *testing.T) {
 	}
 
 	t.Run("discovery permission error", func(t *testing.T) {
+		t.Parallel()
 		m, client, dir := setupCreate(t)
 		m.addFault("GET", createPath, 403, `{"message":"Resource not accessible"}`)
 		err := Publish(context.Background(), client, optsFor(dir))
@@ -38,6 +40,7 @@ func TestPublishCreatePrereleaseErrorBranches(t *testing.T) {
 		}
 	})
 	t.Run("tag check non-not-found error", func(t *testing.T) {
+		t.Parallel()
 		m, client, dir := setupCreate(t)
 		m.addFault("GET", tagPath, 403, `{"message":"Resource not accessible"}`)
 		err := Publish(context.Background(), client, optsFor(dir))
@@ -46,6 +49,7 @@ func TestPublishCreatePrereleaseErrorBranches(t *testing.T) {
 		}
 	})
 	t.Run("create release permanent failure", func(t *testing.T) {
+		t.Parallel()
 		m, client, dir := setupCreate(t)
 		m.addFault("POST", createPath, 422, `{"message":"Validation Failed"}`)
 		err := Publish(context.Background(), client, optsFor(dir))
@@ -57,6 +61,7 @@ func TestPublishCreatePrereleaseErrorBranches(t *testing.T) {
 		}
 	})
 	t.Run("created release has unexpected state", func(t *testing.T) {
+		t.Parallel()
 		m, client, dir := setupCreate(t)
 		m.addFault("POST", createPath, 201, `{"id":999,"tag_name":"v0.2.0-rc.1","draft":false,"prerelease":true}`)
 		err := Publish(context.Background(), client, optsFor(dir))
@@ -65,6 +70,7 @@ func TestPublishCreatePrereleaseErrorBranches(t *testing.T) {
 		}
 	})
 	t.Run("created release targets wrong commit", func(t *testing.T) {
+		t.Parallel()
 		m, client, dir := setupCreate(t)
 		m.addFault("POST", createPath, 201, `{"id":999,"tag_name":"v0.2.0-rc.1","draft":true,"prerelease":true,"target_commitish":"`+testOtherSHA+`"}`)
 		err := Publish(context.Background(), client, optsFor(dir))
@@ -73,6 +79,7 @@ func TestPublishCreatePrereleaseErrorBranches(t *testing.T) {
 		}
 	})
 	t.Run("created release fails subsequent tag validation", func(t *testing.T) {
+		t.Parallel()
 		m, client, dir := setupCreate(t)
 		m.addFault("POST", createPath, 201, `{"id":999,"tag_name":"v0.2.0-rc.1","draft":true,"prerelease":true,"target_commitish":"`+testSHA+`"}`)
 		err := Publish(context.Background(), client, optsFor(dir))
@@ -81,6 +88,7 @@ func TestPublishCreatePrereleaseErrorBranches(t *testing.T) {
 		}
 	})
 	t.Run("create conflict discovers published release and verifies it", func(t *testing.T) {
+		t.Parallel()
 		m, client, dir := setupCreate(t)
 		assets := validReleaseAssets(t, tag)
 		m.addFault("POST", createPath, 422, `{"message":"already_exists"}`)
@@ -113,10 +121,12 @@ func TestPublishCreatePrereleaseErrorBranches(t *testing.T) {
 }
 
 func TestPublishReconcileAndFinalizeErrorBranches(t *testing.T) {
+	t.Parallel()
 	tag := "v1.2.3"
 	uploadPath := "/uploads/releases/500898224/assets"
 
 	t.Run("delete mismatched draft asset failure", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, tag, testSHA, true)
 		dir, _ := stagedAssets(t, tag)
@@ -132,6 +142,7 @@ func TestPublishReconcileAndFinalizeErrorBranches(t *testing.T) {
 		}
 	})
 	t.Run("delete incomplete draft asset failure", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, tag, testSHA, true)
 		dir, _ := stagedAssets(t, tag)
@@ -144,6 +155,7 @@ func TestPublishReconcileAndFinalizeErrorBranches(t *testing.T) {
 		}
 	})
 	t.Run("duplicate draft asset delete failure", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, tag, testSHA, true)
 		dir, assets := stagedAssets(t, tag)
@@ -157,6 +169,7 @@ func TestPublishReconcileAndFinalizeErrorBranches(t *testing.T) {
 		}
 	})
 	t.Run("download existing draft asset failure", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, tag, testSHA, true)
 		dir, assets := stagedAssets(t, tag)
@@ -170,6 +183,7 @@ func TestPublishReconcileAndFinalizeErrorBranches(t *testing.T) {
 		}
 	})
 	t.Run("uploaded asset name mismatch", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, tag, testSHA, true)
 		dir, _ := stagedAssets(t, tag)
@@ -184,6 +198,7 @@ func TestPublishReconcileAndFinalizeErrorBranches(t *testing.T) {
 		}
 	})
 	t.Run("retry wait error", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, tag, testSHA, true)
 		dir, _ := stagedAssets(t, tag)
@@ -196,6 +211,7 @@ func TestPublishReconcileAndFinalizeErrorBranches(t *testing.T) {
 		}
 	})
 	t.Run("final published release verification failure", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, tag, testSHA, true)
 		dir, _ := stagedAssets(t, tag)

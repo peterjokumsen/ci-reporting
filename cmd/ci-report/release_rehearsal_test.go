@@ -9,6 +9,7 @@ import (
 )
 
 func TestReleaseRehearsalRunsOfflineAndVerifiesAssets(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	viewer := t.TempDir()
 	if err := os.WriteFile(filepath.Join(viewer, "index.html"), []byte("<html>rehearsal</html>"), 0o644); err != nil {
@@ -60,6 +61,7 @@ func TestReleaseRehearsalRunsOfflineAndVerifiesAssets(t *testing.T) {
 }
 
 func TestReleaseRehearsalRejectsFailedPackagingAndNonEmptyOutput(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	viewer := t.TempDir()
 	if err := os.WriteFile(filepath.Join(viewer, "index.html"), []byte("viewer"), 0o644); err != nil {
@@ -82,6 +84,7 @@ func TestReleaseRehearsalRejectsFailedPackagingAndNonEmptyOutput(t *testing.T) {
 }
 
 func TestPackageViewerRejectsSymlinksInViewerBuild(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dist := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dist, "index.html"), []byte("viewer"), 0o644); err != nil {

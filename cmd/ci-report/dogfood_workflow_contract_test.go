@@ -9,6 +9,7 @@ import (
 )
 
 func TestCIWorkflowEvidenceAndGateContracts(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, ".github/workflows/ci.yml")
 	goCoverageScript := readContractFile(t, root, "scripts/prepare-go-coverage.sh")
@@ -93,6 +94,7 @@ func TestCIWorkflowEvidenceAndGateContracts(t *testing.T) {
 }
 
 func TestCIBuildWebAndTestJobsAreIndependent(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, ".github/workflows/ci.yml")
 	build := workflowJobBlock(t, workflow, "build")
@@ -258,6 +260,7 @@ func workflowRunScript(t *testing.T, workflow, stepName string) string {
 }
 
 func TestCIWorkflowDependencyGraphAndFailClosedGate(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, ".github/workflows/ci.yml")
 	wantJobs := map[string]bool{
@@ -414,6 +417,7 @@ func workflowJobBlock(t *testing.T, workflow, job string) string {
 }
 
 func TestDogfoodWorkflowContracts(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, ".github/workflows/dogfood.yml")
 	requireText(t, "dogfood.yml", workflow,
@@ -606,6 +610,7 @@ func TestDogfoodWorkflowContracts(t *testing.T) {
 }
 
 func TestDogfoodReleasedLaneContracts(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, ".github/workflows/dogfood.yml")
 	tagPattern := regexp.MustCompile(`CI_REPORT_VERSION: (v[0-9]+\.[0-9]+\.[0-9]+)`)
@@ -651,6 +656,7 @@ func TestDogfoodReleasedLaneContracts(t *testing.T) {
 }
 
 func TestDogfoodConsumerLaneContracts(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, ".github/workflows/dogfood.yml")
 	requireText(t, "dogfood.yml consumer lanes", workflow,
@@ -680,6 +686,7 @@ func TestDogfoodConsumerLaneContracts(t *testing.T) {
 }
 
 func TestDogfoodTriggerMatrixContracts(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, ".github/workflows/dogfood.yml")
 	for _, job := range []string{"resolve", "source-report", "prepare", "released-report", "released-publish", "released-summary", "publish-pages", "deploy-pages", "report-minimal", "report-rich"} {
@@ -735,6 +742,7 @@ func workflowStepBlock(t *testing.T, workflow, stepName string) string {
 }
 
 func TestDogfoodDocumentationContracts(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	doc := readContractFile(t, root, "docs/dogfooding.md")
 	requireText(t, "docs/dogfooding.md", doc,
