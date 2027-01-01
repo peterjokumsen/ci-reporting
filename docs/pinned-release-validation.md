@@ -9,12 +9,12 @@ pinned-release validation.
 
 ## Current status (2026-12-31)
 
-- Latest published stable release is `v0.7.0` at tag commit
-  `c2014d80f5bc549ba07cd660356cb2de6ef3c029` (release ID `505624418`, release-please
-  PR #158). It is non-draft, non-prerelease, has 14 immutable assets (the four
-  ci-report viewer/CLI assets plus five standalone `sonar-local` platform
-  archives and their checksums) and an exact-commit `ci-success` check from CI
-  run `53003938205`.
+- The recorded 14-asset historical verification baseline is `v0.7.0` at tag
+  commit `c2014d80f5bc549ba07cd660356cb2de6ef3c029` (release ID `505624418`,
+  release-please PR #158). It is non-draft, non-prerelease, has 14 immutable
+  assets (the four ci-report viewer/CLI assets plus five standalone
+  `sonar-local` platform archives and their checksums) and an exact-commit
+  `ci-success` check from CI run `53003938205`.
 - All 14 `v0.7.0` assets were downloaded read-only and verified against REST
   numeric asset IDs, sizes, `sha256:` digests, `.sha256` files, archive layout,
   viewer/CLI/`sonar-local` versions and Go build provenance (`vcs.revision`
@@ -31,6 +31,11 @@ pinned-release validation.
   released-lane execution requires maintainer merge/authorization and an
   authorized release/consumer run on trusted `main` (candidate/source runs are
   not released-lane proof).
+- `v0.8.0` was published on 2027-01-01 as the final release containing the
+  historical `sonar-local` platform assets. The standalone scanner and its
+  release packaging were removed after `v0.8.0` (#176); future releases publish
+  only the four `ci-report` viewer/CLI assets, while historical tags/assets
+  remain immutable and continue to verify against their original asset contract.
 - Workspace consumer adoption is prepared separately in
   `peterjokumsen/peterjokumsen-nx-workspace` PR #378 from `v0.4.1` to `v0.7.0`
   (coordinating #336/#337), including affected visual scope, conditional
@@ -104,14 +109,14 @@ For an authorized exact stable or prerelease/RC tag (for example
    peeling), `main` ancestry and exact-commit `ci-success` check evidence.
 2. Clean download into an empty directory; strict checksum/archive verification
    with `scripts/verify-release-assets.sh`; isolated CLI `ci-report <tag>` and
-   host `sonar-local --version` output and viewer `version.json`
-   (`version == tag`, `manifestSchemaVersion == 1`); `go version -m` provenance
-   for Go binaries.
+   viewer `version.json` (`version == tag`, `manifestSchemaVersion == 1`); `go
+   version -m` provenance for Go binaries.
 3. Release metadata validation against GitHub's REST release response: numeric
    release/asset IDs, exact `target_commitish` equal to the peeled tag commit,
    positive sizes, `uploaded` states, checksums/digests, exact expected contract
-   (14 assets for standalone-contract tags, four legacy assets for older tags)
-   and REST `prerelease` must be `true` for a suffix tag such as
+   (four `ci-report` assets for future releases and older legacy tags;
+   historical 14-asset standalone contract only for `v0.7.0`/`v0.8.0` source
+   tags) and REST `prerelease` must be `true` for a suffix tag such as
    `v1.0.0-rc.1` and `false` for `v1.0.0`; draft, moved tag, target commit
    mismatch, missing/duplicate/unexpected assets or inconsistent prerelease
    flags fail closed.
@@ -149,7 +154,6 @@ without publication via `scripts/rehearse-release.sh`.
   "verified_at": "RFC3339",
   "assets": {"asset-name": {"id": 0, "sha256": ""}},
   "cli_version": "ci-report vX.Y.Z",
-  "sonar_local_version": "sonar-local vX.Y.Z",
   "viewer_version": "vX.Y.Z",
   "manifest_schema_version": 1,
   "tag_commit_on_main": true,
@@ -173,7 +177,7 @@ infrastructure.
 
 | Row | Issue(s) | Scenario / assertions | Status |
 |---|---|---|---|
-| M1 | #105 | REST release metadata/assets accept stable `vX.Y.Z` with `prerelease=false` and authorized RC `v1.0.0-rc.1` with `prerelease=true`; require numeric REST release/asset IDs, exact tag-commit binding, `uploaded` states, positive sizes, checksums/digests and source-provenance asset contract (legacy four or standalone fourteen); reject GraphQL node IDs, draft, moved/mismatched tag commit, wrong prerelease flag, missing/duplicate/unexpected assets, bad checksums/archive layout or mismatched CLI/viewer/sonar-local versions. | Stable `v0.7.0` metadata + all 14 downloaded assets verified read-only; RC workflow supported by validators/tests; authorized `v1.0.0-rc.1` pending |
+| M1 | #105 | REST release metadata/assets accept stable `vX.Y.Z` with `prerelease=false` and authorized RC `v1.0.0-rc.1` with `prerelease=true`; require numeric REST release/asset IDs, exact tag-commit binding, `uploaded` states, positive sizes, checksums/digests and source-provenance asset contract (four ci-report assets for older/future releases; historical standalone contract only for `v0.7.0`/`v0.8.0` tags); reject GraphQL node IDs, draft, moved/mismatched tag commit, wrong prerelease flag, missing/duplicate/unexpected assets, bad checksums/archive layout or mismatched CLI/viewer versions. | Stable `v0.7.0` historical metadata + all 14 assets verified read-only (standalone removed for future releases); RC workflow supported by validators/tests; authorized `v1.0.0-rc.1` pending |
 | M2 | #69–#74 | Released viewer shows consumer repository identity/document titles, consistent header/theme controls, return-to-index/deep navigation, capability-aware Nx/affected sections, overview summary/coverage meters, compact provenance and responsive gallery/comparison; legacy/no-metadata/long-name fallbacks. Record desktop/mobile light/dark screenshots from released assets. | Code included in `v0.4.0`–`v0.7.0`; `v0.7.0` downloaded viewer/version verified; source-mode browser E2E passes; released-asset browser screenshots on authorized RC/consumer pending |
 | M3 | #96, #118 | Multi-project affected-only captures select compatible per-project baselines across alternating/overlapping scopes, retries, missing/expired/corrupt/partial evidence; mixed baseline provenance stays per-project; no false new/removed. | #96 fix in `v0.4.1`–`v0.7.0`; #118 in `v0.5.0`–`v0.7.0`; synthetic/unit/E2E tests merged; workspace adoption prepared but pinned workspace execution pending |
 | M4 | #102, #137 | Failed/cancelled/partial/retried PR and trusted main runs report honest states; un-compared screenshots differ from unchanged/new; report state/evidence completeness/assembly/artifact statuses are separate; exact attempt replay. | Code included in `v0.6.0`–`v0.7.0` (downloaded assets verified); source-mode browser E2E partial-evidence scenario passes; actual pinned-release validation pending |

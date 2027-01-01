@@ -34,24 +34,21 @@ func TestReleaseRehearsalRunsOfflineAndVerifiesAssets(t *testing.T) {
 	if !strings.Contains(string(output), "Release rehearsal verified for "+tag+" (dry run; no publication performed)") {
 		t.Fatalf("unexpected rehearsal output:\n%s", output)
 	}
-	if !strings.Contains(string(output), "Verified staged release assets for "+tag+" (14 files, isolated CLI execution); no remote mutation performed") {
+	if !strings.Contains(string(output), "Verified staged release assets for "+tag+" (4 files, isolated CLI execution); no remote mutation performed") {
 		t.Fatalf("offline verify did not run:\n%s", output)
+	}
+	entries, err := os.ReadDir(outputDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 4 {
+		t.Fatalf("rehearsal produced %d files, want 4", len(entries))
 	}
 	for _, name := range []string{
 		"ci-report-viewer-" + tag + ".tar.gz",
 		"ci-report-viewer-" + tag + ".tar.gz.sha256",
 		"ci-report-cli-" + tag + "-linux-amd64.tar.gz",
 		"ci-report-cli-" + tag + "-linux-amd64.tar.gz.sha256",
-		"sonar-local-" + tag + "-linux-amd64.tar.gz",
-		"sonar-local-" + tag + "-linux-amd64.tar.gz.sha256",
-		"sonar-local-" + tag + "-linux-arm64.tar.gz",
-		"sonar-local-" + tag + "-linux-arm64.tar.gz.sha256",
-		"sonar-local-" + tag + "-darwin-amd64.tar.gz",
-		"sonar-local-" + tag + "-darwin-amd64.tar.gz.sha256",
-		"sonar-local-" + tag + "-darwin-arm64.tar.gz",
-		"sonar-local-" + tag + "-darwin-arm64.tar.gz.sha256",
-		"sonar-local-" + tag + "-windows-amd64.tar.gz",
-		"sonar-local-" + tag + "-windows-amd64.tar.gz.sha256",
 	} {
 		if _, err := os.Stat(filepath.Join(outputDir, name)); err != nil {
 			t.Errorf("missing rehearsal asset %s: %v", name, err)

@@ -24,7 +24,7 @@ screenshots or production secrets.
 |---|---|---|---|
 | Source CI evidence (`workflow_run`) | Source PR/fork artifacts, job/run metadata, optional JSON config artifacts | Same-repository workflow run/attempt identity and GitHub API metadata | Read-only consumer jobs; untrusted archives are size/entry/path/symlink bounded; config artifacts require exactly one regular JSON object; attempt/check attribution fails closed; source PR code is never checked out or executed by reusable workflows. |
 | Candidate tooling (pre-release) | `candidate-tools`/`candidate-viewer` artifacts | Same-repository successful trusted-branch `push` CI run with no PR association, exact workflow path, attempt metadata and job windows | Candidate binaries are accepted only from a verified trusted-branch run; PR/fork runs are rejected; release mode ignores candidate assets and uses only checksum/version-verified release assets. |
-| Release download and publication | Release API responses, tags, draft assets, upload URLs, packaged archives | Immutable numeric REST release/asset IDs, exact tag-to-commit resolution (including annotated tags, exact `target_commitish` binding), `main` ancestry, `ci-success` on the exact commit, source-provenance asset contract at the verified commit, trusted orchestration scripts | REST numeric ID/tag-commit/size/state/digest validation; expected asset contract derived from verified immutable source provenance (legacy four ci-report assets or full standalone set with sonar-local platform archives); published verification is passive and byte-equality-independent; tag/SHA/CI revalidation before mutation; SHA-pinned actions; strict checksum format; tar path/type/entry/size/decompression limits; no `--clobber`; published assets are never overwritten; write tokens are scoped only to the release plan/publish steps, never source build/test steps. |
+| Release download and publication | Release API responses, tags, draft assets, upload URLs, packaged archives | Immutable numeric REST release/asset IDs, exact tag-to-commit resolution (including annotated tags, exact `target_commitish` binding), `main` ancestry, `ci-success` on the exact commit, source-provenance asset contract at the verified commit, trusted orchestration scripts | REST numeric ID/tag-commit/size/state/digest validation; expected asset contract derived from verified immutable source provenance (four ci-report assets for future releases; historical standalone set for v0.7.0/v0.8.0); published verification is passive and byte-equality-independent; tag/SHA/CI revalidation before mutation; SHA-pinned actions; strict checksum format; tar path/type/entry/size/decompression limits; no `--clobber`; published assets are never overwritten; write tokens are scoped only to the release plan/publish steps, never source build/test steps. |
 | Release build of source commit | Checked-out release commit source and dependency install scripts | Resolved exact commit on `main` with successful `ci-success` | Orchestration scripts are checked out separately; source commit is re-verified before packaging; `go mod verify` and frozen pnpm install; no GitHub token is exposed to build/test/package steps. |
 | Artifact restore and assembly | Historical report/site artifacts | Exact trusted workflow path, run/attempt, commit, publication job window and artifact ID | Snapshot restore is nightly-only, rejects `pr/` content, symlinks and non-regular files (including restored assets); checked-in content is hashed/revalidated; retention fails closed. |
 | Report viewer and generated pages | Dashboard/manifest JSON, repository/project names, run/check metadata, links, image paths | Schema validation and URL allowlists in CLI and Angular viewer | JSON parsed with strict validation; HTML values escaped; links allow only HTTP(S) without danger schemes; images use relative validated asset paths; no `innerHTML` or script injection from report data; CSP-friendly static output. |
@@ -68,19 +68,10 @@ screenshots or production secrets.
   to trusted hosts, and strip authorization/cookies when following an allowed
   signed asset redirect. Downloaded/staged release executables run only in
   isolated credential-free environments for version verification, separate from
-  passive checksum/archive validation and privileged publication. Local
-  `sonar-local` coverage subprocesses receive only the documented fail-closed
-  noncredential runtime/toolchain allowlist; arbitrary parent variables and
-  credential-bearing names or values (connection strings, credential-bearing
-  URLs, SAS/storage keys, provider credentials and tokens) are never forwarded.
-  Structured and argument-like values (`NX_TASKS_RUNNER_OPTIONS`,
-  `PYTEST_ADDOPTS`, `NODE_OPTIONS`, `GOFLAGS`) receive conservative
-  per-variable validation that rejects malformed input, duplicate decoded JSON
-  member names (including escaped-equivalent and nested JSON-string keys),
-  quoted/nested credential keys and separate credential arguments;
-  `NX_NO_CLOUD` is only forwarded for
-  validated `true`/`false` values. `SONAR_TOKEN` is reserved for the explicit
-  scanner submission path.
+  passive checksum/archive validation and privileged publication. The
+  standalone local scanner and its coverage-subprocess environment allowlist
+  were removed after `v0.8.0`; historical release tags and assets remain
+  immutable.
 - **Quotas and resource bounds:** GitHub API reads use bounded pagination and
   retries (≤5 attempts), artifact downloads are bounded, snapshot discovery is
   bounded (5 pages × 50 runs, 10 artifact/job pages), retention defaults to
@@ -107,8 +98,8 @@ This reconciliation audited the merged hardening on `main` and the published
 assets). It deliberately separates three evidence levels:
 
 - **Offline tests and contract checks:** Go unit/fuzz/security tests, workflow
-  contract tests, archive/credential/provenance regression tests and local
-  Sonar preflight run without network credentials or live publication.
+  contract tests, and archive/credential/provenance regression tests run
+  without network credentials or live publication.
 - **Downloaded-asset verification:** all 14 `v0.7.0` assets were downloaded
   read-only and checked against immutable REST asset IDs, sizes, `sha256:`
   digests, `.sha256` files, archive layout, viewer `version.json`, CLI and
@@ -140,12 +131,14 @@ Verified controls and results:
   `vcs.revision=c2014d80f5bc549ba07cd660356cb2de6ef3c029` and
   `vcs.modified=false` via `go version -m`; the exact tag commit has a
   successful `ci-success` check from GitHub Actions CI run `53003938205`.
-- **Standalone Sonar CLI distribution:** `v0.7.0` contains `sonar-local`
-  archives and checksums for `linux-amd64`, `linux-arm64`, `darwin-amd64`,
-  `darwin-arm64` and `windows-amd64` built from the exact release commit.
-  Host (`linux-amd64`) execution verified `sonar-local v0.7.0` and `--help`
-  in a scrubbed environment; non-host platform archives were verified
-  structurally/checksum-wise only (not executed on this Linux host).
+- **Historical standalone Sonar CLI distribution:** `v0.7.0` and `v0.8.0`
+  contain the now-retired `sonar-local` archives and checksums for
+  `linux-amd64`, `linux-arm64`, `darwin-amd64`, `darwin-arm64` and
+  `windows-amd64` built from their exact release commits. Host (`linux-amd64`)
+  execution verified `sonar-local v0.7.0` and `--help` in a scrubbed
+  environment; non-host platform archives were verified structurally and by
+  checksum only. The standalone scanner and future `sonar-local` asset
+  expectations were removed in #176; existing tags/assets are immutable.
 - **Dependency and supply-chain controls:** `go mod verify` and the frozen
   pnpm lockfiles are part of CI/release validation; every third-party action in
   workflows/examples is pinned to a 40-character commit SHA. The existing
@@ -169,20 +162,20 @@ rm -rf "$OUT" && mkdir -p "$OUT"
 gh api "repos/peterjokumsen/ci-reporting/releases/tags/${TAG}" \
   --jq '{id,tag_name,draft,prerelease,target_commitish,assets:[.assets[]|{id,name,size,state,digest}]}'
 gh release download "$TAG" --repo peterjokumsen/ci-reporting --dir "$OUT"
-./scripts/verify-release-assets.sh "$TAG" "$OUT" standalone
+./scripts/verify-release-assets.sh "$TAG" "$OUT"
 (cd "$OUT" && sha256sum -c *.sha256)
 tar -xzf "$OUT/ci-report-cli-${TAG}-linux-amd64.tar.gz" -C "$OUT"
-tar -xzf "$OUT/sonar-local-${TAG}-linux-amd64.tar.gz" -C "$OUT"
 env -i PATH=/usr/bin:/bin HOME="$OUT" "$OUT/ci-report" version
-env -i PATH=/usr/bin:/bin HOME="$OUT" "$OUT/sonar-local" --version
 go version -m "$OUT/ci-report"
-go version -m "$OUT/sonar-local"
 ```
 
-Offline validation commands include `go build ./...`, `go test ./...`, `go vet
-./...`, `gofmt -l .`, viewer tests/build, browser E2E, and `./scripts/sonar-local`
-(advisory preflight). No paid service, secret, release mutation or consumer
-change was introduced by this audit.
+`v0.7.0` and `v0.8.0` historical release verification still covers their
+original 14-file standalone asset set when all published assets are downloaded;
+future releases contain only the four `ci-report` assets and never publish
+`sonar-local` archives. Offline validation commands include `go build ./...`,
+`go test ./...`, `go vet ./...`, `gofmt -l .`, viewer tests/build and browser
+E2E. No paid service, secret, release mutation or consumer change was
+introduced by this audit.
 
 ## Supply-chain evaluation (no additional cost)
 

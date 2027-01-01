@@ -50,7 +50,7 @@ or Rulesets):
   `docs/quickstart.md`, `docs/architecture.md`, `docs/cli.md`,
   `docs/workflows.md`, `docs/release.md`, `docs/migration.md`,
   `docs/contracts.md`, `docs/troubleshooting.md`, `docs/dogfooding.md`,
-  `docs/sonar-local.md`, `docs/ux-evidence/README.md`, `web/README.md`,
+  `docs/ux-evidence/README.md`, `web/README.md`,
   `examples/consumer-repo/README.md`.
 - Keep examples synchronized with actual workflows and CLI/schema behavior.
 
@@ -113,32 +113,8 @@ cd web && pnpm build && cd ..
 go test ./cmd/ci-report -run 'TestPackageViewer|TestVerifyReleaseAssets'
 ```
 
-`scripts/package-viewer.sh`, `scripts/package-sonar-local.sh` and
-`scripts/verify-release-assets.sh` are also covered by Go tests. Never publish a
-release without authorization.
-
-### Isolated local Sonar preflight
-
-Developer-triggered preflight/analysis uses `./scripts/sonar-local` or an
-installed standalone `sonar-local` release binary; see
-[`docs/sonar-local.md`](docs/sonar-local.md) and the canonical
-[`contracts/sonar-local/v1/result.schema.json`](contracts/sonar-local/v1/result.schema.json).
-Default invocation is read-only local preflight and requires no live
-credential; it prepares fresh full-scope coverage through the configured native
-commands in `sonar-local.json`. External consumers use the checksum-verified
-release archive with `--repo-root`/`--config`; CI keeps the shared coverage
-scripts and secretless OIDC sonar gate.
-Explicit `--submit --target <reserved-local-target>` uploads source/coverage
-data and requires a developer-supplied `SONAR_TOKEN` in the environment only.
-The local result is advisory, never authoritative PR evidence; CI keeps its
-pinned secretless OIDC authentication, `sonar` job and `ci-success` gates.
-Offline Go tests cover the runner, contract and adapters without live scans.
-
-```sh
-./scripts/sonar-local
-# Explicit, authorized isolated cloud submission only:
-# SONAR_TOKEN=... ./scripts/sonar-local --submit --target local-<sha12>-<run-id>
-```
+`scripts/package-viewer.sh` and `scripts/verify-release-assets.sh` are also
+covered by Go tests. Never publish a release without authorization.
 
 ### Documentation
 
@@ -159,9 +135,8 @@ workflow snippet.
   `release-validation` job detects release-relevant changes (including shared
   `go.mod`/`go.sum`, scripts and release/CI workflow files) with
   `scripts/detect-release-validation.sh`, fails closed on detection errors, and
-  runs `go test -tags=release_validation ./cmd/ci-report ./cmd/sonar-local`
-  when required. `publish-release.yml` runs the same tagged validation before
-  packaging assets.
+  runs `go test -tags=release_validation ./cmd/ci-report` when required.
+  `publish-release.yml` runs the same tagged validation before packaging assets.
 - Go and Angular coverage are uploaded as artifacts and imported by SonarCloud
   CI-based analysis (secretless auth); Automatic Analysis is disabled.
 - Quality gate requires at least 80% new-code coverage and no more than 3%
@@ -214,9 +189,8 @@ both web/ and e2e/ and install Chromium as described above.
 - **Validate** tasks run the existing Go, viewer and E2E commands in their
   owning directories. Run all documented contributor checks before publishing.
 - Optional SonarQube for IDE Connected Mode is recommended in
-  `.vscode/extensions.json`; use it when the current SonarCloud plan cannot
-  isolate local branch analysis. Keep tokens in the IDE secret store, never in
-  repository files. See [docs/sonar-local.md](docs/sonar-local.md).
+  `.vscode/extensions.json`; keep tokens in the IDE secret store, never in
+  repository files.
 - Go uses gofmt on save. Viewer formatting remains unchanged by default
   because CI does not enforce a viewer formatter. Worktrees have separate
   dependency installs but share listening ports; stop another viewer first.

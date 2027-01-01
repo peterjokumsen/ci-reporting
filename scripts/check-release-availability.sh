@@ -30,6 +30,8 @@ fi
 viewer="ci-report-viewer-${tag}.tar.gz"
 cli="ci-report-cli-${tag}-linux-amd64.tar.gz"
 legacy_required=("$viewer" "${viewer}.sha256" "$cli" "${cli}.sha256")
+# Historical standalone contract (v0.7.0-v0.8.0 only); future releases use the
+# four legacy ci-report assets.
 sonar_local_assets=()
 for platform in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64; do
   asset="sonar-local-${tag}-${platform}.tar.gz"

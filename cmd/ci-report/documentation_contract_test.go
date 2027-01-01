@@ -82,13 +82,16 @@ func TestDocumentationCoversCLIAndWorkflowBehavior(t *testing.T) {
 		"ci-report-viewer-<tag>.tar.gz.sha256",
 		"ci-report-cli-<tag>-linux-amd64.tar.gz",
 		"ci-report-cli-<tag>-linux-amd64.tar.gz.sha256",
-		"sonar-local-<tag>-<platform>.tar.gz",
-		"sonar-local-<tag>-<platform>.tar.gz.sha256",
-		"sonar-local --version",
-		"scripts/package-sonar-local.sh",
+		"removed after `v0.8.0`",
+		"four `ci-report` assets",
 		"version.json",
 		"manifestSchemaVersion",
 		"sha256sum -c",
+	)
+	rejectText(t, "docs/release.md", releaseDoc,
+		"scripts/package-sonar-local.sh",
+		"sonar-local-<tag>-<platform>.tar.gz",
+		"sonar-local --version",
 	)
 
 	readme := readContractFile(t, root, "README.md")
@@ -116,6 +119,10 @@ func TestDocumentationCoversCLIAndWorkflowBehavior(t *testing.T) {
 		"existing_site_artifact_name",
 		"ci_report_version",
 		"max_prs",
+		"Removal of standalone sonar-local",
+		"v0.8.0",
+		"no future release publishes",
+		"report_config",
 	)
 
 	exampleReadme := readContractFile(t, root, "examples/consumer-repo/README.md")

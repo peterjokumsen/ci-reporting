@@ -57,12 +57,12 @@ func TestReleaseValidationChangeDetectionAndFailClosed(t *testing.T) {
 	for _, path := range []string{
 		"go.mod",
 		"go.sum",
-		"cmd/sonar-local/main.go",
 		"cmd/ci-report/main.go",
+		"cmd/ci-dogfood/main.go",
 		"internal/version/version.go",
 		"internal/release/assets/archive-verification.sh",
 		"scripts/archive-verification.sh",
-		"scripts/package-sonar-local.sh",
+		"scripts/rehearse-release.sh",
 		"web/package.json",
 		".github/workflows/ci.yml",
 		".github/workflows/publish-release.yml",
@@ -145,7 +145,7 @@ func TestReleaseValidationWorkflowContracts(t *testing.T) {
 		"fetch-depth: 0",
 		"scripts/detect-release-validation.sh",
 		"steps.scope.outputs.release_validation_required == 'true'",
-		"go test -tags=release_validation ./... -run 'Test(ReleaseRehearsalRunsOfflineAndVerifiesAssets|StandaloneReleaseAssetsRunExternalConsumerPreflight)$' -count=1",
+		"go test -tags=release_validation ./... -run 'TestReleaseRehearsalRunsOfflineAndVerifiesAssets$' -count=1",
 	)
 	requireText(t, "ci.yml release validation gate", workflowJobBlock(t, workflow, "ci-success"),
 		"needs: [build, go-format, go-test, release-validation, web, web-test, sonar, e2e]",
@@ -155,19 +155,13 @@ func TestReleaseValidationWorkflowContracts(t *testing.T) {
 	// The full release integration tests are excluded from the default local
 	// test suite and retained behind the release_validation build tag.
 	rehearsal := readContractFile(t, root, "cmd/ci-report/release_rehearsal_integration_test.go")
-	standalone := readContractFile(t, root, "cmd/sonar-local/standalone_release_validation_test.go")
-	for name, content := range map[string]string{
-		"release rehearsal integration": rehearsal,
-		"standalone release validation": standalone,
-	} {
-		if !strings.HasPrefix(content, "//go:build release_validation\n") {
-			t.Errorf("%s must use the release_validation build tag", name)
-		}
+	if !strings.HasPrefix(rehearsal, "//go:build release_validation\n") {
+		t.Error("release rehearsal integration must use the release_validation build tag")
 	}
 
 	publish := readContractFile(t, root, ".github/workflows/publish-release.yml")
 	requireText(t, "publish-release full validation", publish,
 		"Run full release validation",
-		"go test -tags=release_validation ./... -run 'Test(ReleaseRehearsalRunsOfflineAndVerifiesAssets|StandaloneReleaseAssetsRunExternalConsumerPreflight)$' -count=1",
+		"go test -tags=release_validation ./... -run 'TestReleaseRehearsalRunsOfflineAndVerifiesAssets$' -count=1",
 	)
 }

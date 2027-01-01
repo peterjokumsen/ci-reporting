@@ -8,6 +8,8 @@ import (
 	"testing"
 )
 
+// Historical standalone assets remain verifiable for v0.7.0/v0.8.0 releases;
+// future releases publish only the four ci-report assets.
 func TestSonarLocalReleaseAssetsMetadataAndIsolatedExecution(t *testing.T) {
 	t.Parallel()
 	tag := "v1.2.3"

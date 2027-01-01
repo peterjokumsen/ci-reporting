@@ -174,17 +174,21 @@ For recovery/rollback steps and bounded cost measurements, see
   rules, support policy, compatibility matrix and breaking-change release gate.
 
 
-## Local Sonar CLI pre-v1 contract
+## Removal of standalone sonar-local
 
-The reusable local Sonar CLI (`sonar-local`) keeps one canonical pre-v1 result
-schema under `contracts/sonar-local/v1/` (`schemaVersion: 1`) extended in place
-for Python/Go/JavaScript/TypeScript coverage, capability evidence and task
-revision provenance. The earlier proposed v2/dual-version path was removed.
-Because this is pre-1.0 tooling, the canonical contract intentionally changes
-from earlier pre-release local result documents and from the previous Go/Angular
-`config/sonar-scanner.json` layout. Pin consumers to a new exact verified
-release, verify `contracts/sonar-local/v1/SHA256SUMS` and the release archive
-checksums, and do not rewrite historical published tags or assets. Consumer
-repositories own only `sonar-local.json` coverage commands and
-`sonar-project.properties`; the CLI owns scanner download/pin/checksum, API
-checks, isolation, gate verification and findings retrieval.
+The standalone `sonar-local` scanner, its source/contracts/fixtures/tests,
+coverage-runner configuration, local preflight workflow and release packaging
+were removed after `v0.8.0`. This is a breaking removal on the `0.x` line and
+ships as the next minor release; `v0.7.0` and `v0.8.0` remain immutable and
+keep their originally published assets, but no future release publishes
+`sonar-local` archives or expects `sonar-local.json`. Future releases contain
+only the four `ci-report` viewer/CLI assets.
+
+Consumers should remove `sonar-local` binaries, `sonar-local.json` and any
+local/CI preflight commands, and use their existing official SonarCloud CI
+analysis and quality gates instead. CI reporting remains unchanged: configure
+the `sonar` adapter in `report_config` to report existing SonarCloud check and
+quality-gate evidence read-only. Downstream scanner adoption attempts were
+closed without merge; coordinate consumer pin updates separately and move
+pinned workflows, CLI and viewer references together on one exact tag. Never
+rewrite historical tags, checksums or release assets.

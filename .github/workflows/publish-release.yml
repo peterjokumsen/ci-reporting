@@ -106,7 +106,7 @@ jobs:
       - name: Run full release validation
         if: ${{ steps.target.outputs.mode != 'verify-published' }}
         working-directory: source
-        run: go test -tags=release_validation ./... -run 'Test(ReleaseRehearsalRunsOfflineAndVerifiesAssets|StandaloneReleaseAssetsRunExternalConsumerPreflight)$' -count=1
+        run: go test -tags=release_validation ./... -run 'TestReleaseRehearsalRunsOfflineAndVerifiesAssets$' -count=1
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: ${{ steps.target.outputs.mode != 'verify-published' }}
@@ -166,21 +166,12 @@ jobs:
             echo "Built CLI version '${installed_version}' does not match ${RELEASE_TAG}." >&2
             exit 1
           fi
+          if [[ "$ASSET_CONTRACT" != "legacy" ]]; then
+            echo "Unsupported release asset contract for packaging: ${ASSET_CONTRACT:-empty}" >&2
+            exit 1
+          fi
           "$workspace/orchestration/scripts/package-viewer.sh" \
             "$RELEASE_TAG" "$workspace/source/web/dist/browser" "$release_dir"
-          case "$ASSET_CONTRACT" in
-            standalone)
-              "$workspace/orchestration/scripts/package-sonar-local.sh" \
-                "$RELEASE_TAG" "$workspace/source" "$release_dir"
-              ;;
-            legacy)
-              echo "Legacy release source commit; skipping standalone sonar-local packaging."
-              ;;
-            *)
-              echo "Unsupported release asset contract: ${ASSET_CONTRACT:-empty}" >&2
-              exit 1
-              ;;
-          esac
           cli_asset="ci-report-cli-${RELEASE_TAG}-linux-amd64.tar.gz"
           tar -C "$cli_stage" -czf "$release_dir/${cli_asset}" ci-report
           (

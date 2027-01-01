@@ -22,6 +22,8 @@ const (
 	sha256DigestPrefix   = "sha256:"
 	sha256DigestHexChars = 64
 
+	// Historical source commits through v0.8.0 shipped standalone sonar-local
+	// assets and contain this marker; future commits publish four assets.
 	standaloneSourceMarkerPath = "scripts/package-sonar-local.sh"
 )
 

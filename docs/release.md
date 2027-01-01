@@ -7,9 +7,8 @@
 - CLI and Angular viewer are released from the same tag. Consumers must use one
   matching tag for both; never mix versions or use floating `latest`.
 - `ci-report version` prints the installed CLI version (`ci-report <version>`)
-  and `sonar-local --version` prints `sonar-local <version>` from build metadata
-  or the release tag. The release workflow verifies both match the tag before
-  publishing.
+  from build metadata or the release tag. The release workflow verifies it
+  matches the tag before publishing.
 - Packaged viewer assets include `version.json`:
 
   ```json
@@ -21,9 +20,12 @@
   sections, readable metadata disclosures, responsive gallery/comparison layouts
   and shared themes). These UX changes are included in published `v0.5.0`
   through `v0.7.0` assets; the published `v0.3.0` viewer predates them.
-  `v0.7.0` additionally distributes the standalone `sonar-local` CLI as ten
-  platform archives/checksums (14 release assets total). Upgrade viewer and CLI
-  together on matching tags. Public schemas and compatibility rules are in
+  Historical `v0.7.0` and `v0.8.0` releases also distributed the standalone
+  `sonar-local` CLI as ten platform archives/checksums (14 release assets
+  total). The standalone scanner and its packaging were removed after `v0.8.0`
+  (#176); future releases publish only the four `ci-report` assets while
+  historical tags/assets remain immutable. Upgrade viewer and CLI together on
+  matching tags. Public schemas and compatibility rules are in
   [contracts.md](contracts.md).
 
 - CLI/viewer compatibility requires the same manifest schema (`1`) and the same
@@ -44,8 +46,8 @@ Release PRs update `CHANGELOG.md`, `web/package.json` and
 - `.github/workflows/release.yml` runs release-please and pending-draft
   reconciliation dispatch after successful `main` CI runs.
 - `.github/workflows/publish-release.yml` validates a release target, runs the
-  full `release_validation` Go rehearsal/preflight tests, builds all release
-  assets from the exact release commit, verifies them and publishes them.
+  full `release_validation` Go rehearsal tests, builds all release assets from
+  the exact release commit, verifies them and publishes them.
   Ordinary `ci` runs execute those full cross-platform tests in the
   `release-validation` job only when release-relevant code, shared
   dependencies, scripts, viewer files or release workflows change; change
@@ -85,28 +87,26 @@ Release PRs update `CHANGELOG.md`, `web/package.json` and
    tooling/source versions fail closed. Go/web tests and builds run from that
    commit; packaging and verification use trusted scripts from
    `orchestration/`.
-7. The CLI and standalone `sonar-local` binaries are built with the tag injected
-   into `internal/version.Version` and must print exactly `ci-report <tag>` and
-   `sonar-local <tag>`. The viewer is packaged with `scripts/package-viewer.sh`
-   and, for standalone-contract source commits, the five platform standalone
-   binaries (`linux-amd64`, `linux-arm64`, `darwin-amd64`, `darwin-arm64`,
-   `windows-amd64`) with `scripts/package-sonar-local.sh`; viewer, ci-report
-   CLI, sonar-local archives and all SHA-256 checksums are staged, and the
-   shared `scripts/archive-verification.sh` helper (canonical implementation
-   embedded by Go tooling and fetched by consumer workflows at the exact
-   executing workflow commit bound to `job.workflow_ref`/`job.workflow_sha`)
-   verifies strict checksum line format and bounded compressed/decompressed
-   archive extraction before remote mutation. Passive asset verification is
-   separated from isolated credential-free CLI execution and sonar-local
-   version/help tests (`ci-release verify` and `verify-release-assets.sh` run
-   host executables with a scrubbed environment, not publication credentials).
+7. The CLI is built with the tag injected into `internal/version.Version` and
+   must print exactly `ci-report <tag>`. The viewer is packaged with
+   `scripts/package-viewer.sh`; viewer, ci-report CLI archives and all SHA-256
+   checksums are staged, and the shared `scripts/archive-verification.sh`
+   helper (canonical implementation embedded by Go tooling and fetched by
+   consumer workflows at the exact executing workflow commit bound to
+   `job.workflow_ref`/`job.workflow_sha`) verifies strict checksum line format
+   and bounded compressed/decompressed archive extraction before remote
+   mutation. Passive asset verification is separated from isolated
+   credential-free CLI execution/version tests (`ci-release verify` and
+   `verify-release-assets.sh` run host executables with a scrubbed environment,
+   not publication credentials).
 8. `cmd/ci-release publish` separates published-release verification from draft
    reconciliation and binds the expected asset contract to verified immutable
-   source provenance at the resolved tag commit (`scripts/package-sonar-local.sh`
-   marker): legacy source commits expect the original four ci-report assets,
-   while new source commits require those four plus the ten standalone
-   sonar-local assets (14 files total). Partial, unexpected, duplicate or
-   corrupted assets fail closed. For an existing published release it performs
+   source provenance at the resolved tag commit. Future source commits (and
+   historical legacy tags before `v0.7.0`) expect the four `ci-report` assets;
+   historical `v0.7.0`/`v0.8.0` source commits still resolve to their immutable
+   standalone 14-file asset set for read-only verification. Partial, unexpected,
+   duplicate or corrupted assets fail closed. For an existing published release
+   it performs
    passive remote verification only: REST numeric release/asset IDs, exact
    tag-commit binding, uploaded states, positive sizes, digests/checksums,
    viewer `version.json` (`version == tag`, `manifestSchemaVersion == 1`) and
@@ -188,10 +188,11 @@ Dispatch `publish-release` from `main` with an exact `version` (and optionally
   remotely and publishes with the matching `prerelease` flag. Stable drafts
   recover without creating a new version.
 - **Existing published release**: `verify-published` skips source checkout,
-  build, tests and packaging, resolves the expected legacy or standalone asset
-  contract from the verified tag commit, verifies the exact required remote
-  asset set and returns success without overwriting anything; missing/invalid
-  published assets fail closed.
+  build, tests and packaging, resolves the expected asset contract from the
+  verified tag commit (four assets for future/legacy releases; the historical
+  standalone asset set for `v0.7.0`/`v0.8.0`), verifies the exact required
+  remote asset set and returns success without overwriting anything;
+  missing/invalid published assets fail closed.
 - **New pre-release tag** (for example `v0.2.0-rc.1`): tag must include a
   pre-release suffix, must not exist and must have no release. The dispatch
   commit on `main` must have a successful `ci-success` check. The workflow
@@ -237,9 +238,9 @@ Maintainer-only approval checklist before authorizing stable publication:
   metadata agree on the exact tag.
 - [ ] Required CI jobs, Go/Angular/E2E tests and release lifecycle/dry-run
   checks passed on the candidate commit.
-- [ ] All release assets (viewer, ci-report CLI, sonar-local platform archives)
-  were built from the exact tag commit, checksums pass strict verification and
-  CLI/viewer/sonar-local versions match the tag and schema `1`.
+- [ ] All release assets (viewer and ci-report CLI) were built from the exact
+  tag commit, checksums pass strict verification and CLI/viewer versions match
+  the tag and schema `1`.
 - [ ] RC pinned-release matrix and rollback rehearsal evidence are recorded,
   with remaining limitations explicit.
 - [ ] Maintainer authorization is recorded; no release is published from an
@@ -247,9 +248,11 @@ Maintainer-only approval checklist before authorizing stable publication:
 
 ### RC preparation and owner-gated commands
 
-The v0.7.0 release is the current verified baseline (14 assets, release ID
-`505624418`, commit `c2014d80f5bc549ba07cd660356cb2de6ef3c029`). Preparing
-`v1.0.0-rc.1` is **not authorized by this documentation**: the maintainer must
+The verified historical baseline is `v0.7.0` (14 assets at the time, release ID
+`505624418`, commit `c2014d80f5bc549ba07cd660356cb2de6ef3c029`); `v0.8.0` was
+subsequently published as the final release containing the retired standalone
+`sonar-local` assets. Preparing `v1.0.0-rc.1` is **not authorized by this
+documentation**: the maintainer must
 confirm the exact reviewed `main` commit, record authorization and then run the
 owner-gated dispatch. Before approval, verify:
 
@@ -258,15 +261,14 @@ owner-gated dispatch. Before approval, verify:
 - [ ] `CHANGELOG.md`, `web/package.json`, `internal/version/version.go` and
   `.release-please-manifest.json` match the intended release plan; never
   hand-edit versions for an RC.
-- [ ] Offline lifecycle/security/consumer tests and local Sonar preflight
-  passed; downloaded `v0.7.0` baseline assets and existing releases remain
-  immutable.
+- [ ] Offline lifecycle/security/consumer tests passed; downloaded `v0.7.0`
+  baseline assets and existing releases remain immutable.
 - [ ] RC consumer matrix owners (non-Nx fixture/simple consumer, progressive
   config, advanced prebuilt/composite action, and workspace #336/#337) are
   ready for separately authorized execution after the RC exists.
 - [ ] Maintainer approval is recorded in the release/RC issue or epic #98 with
   exact candidate SHA and time; rollback target is the previous verified exact
-  release (`v0.7.0` until a newer stable release exists).
+  release (`v0.8.0` until a newer stable release exists).
 
 Owner-gated RC publication command (after explicit approval only):
 
@@ -280,8 +282,9 @@ gh workflow run publish-release.yml \
 Verify the RC before any consumer adoption: REST release ID/asset IDs and
 digests, exact peeled tag commit, `draft=false`/`prerelease=true`,
 `ci-success` on the exact commit, strict checksum/archive verification, isolated
-CLI and host `sonar-local` version/help, viewer `version.json` matching
-`v1.0.0-rc.1` with schema `1`, and no mutation of published stable releases.
+CLI version, viewer `version.json` matching `v1.0.0-rc.1` with schema `1`, and
+no mutation of published stable releases. Future releases must contain only the
+four `ci-report` assets; standalone `sonar-local` distribution remains removed.
 Then execute `docs/pinned-release-validation.md` M1–M10 and attach evidence to
 #105/#98. Stable `v1.0.0` is published only by merging the approved
 release-please PR after RC evidence review.
@@ -373,10 +376,9 @@ go run ./cmd/ci-release verify --tag v0.7.0 --assets-dir /tmp/ci-release
 ```
 
 The rehearsal script refuses non-empty output directories and viewer builds
-containing symlinks/non-regular files, builds the ci-report CLI and standalone
-sonar-local platform binaries with the injected tag, strictly verifies
-checksums and archive layout, then runs the offline `ci-release verify` path
-with `GH_TOKEN`/`GITHUB_TOKEN` unset.
+containing symlinks/non-regular files, builds the ci-report CLI with the
+injected tag, strictly verifies checksums and archive layout, then runs the
+offline `ci-release verify` path with `GH_TOKEN`/`GITHUB_TOKEN` unset.
 
 ## Release assets
 
@@ -386,19 +388,19 @@ with `GH_TOKEN`/`GITHUB_TOKEN` unset.
 | `ci-report-viewer-<tag>.tar.gz.sha256` | SHA-256 checksum line for the viewer archive. |
 | `ci-report-cli-<tag>-linux-amd64.tar.gz` | Linux AMD64 `ci-report` executable built with the release tag. |
 | `ci-report-cli-<tag>-linux-amd64.tar.gz.sha256` | SHA-256 checksum line for the CLI archive. |
-| `sonar-local-<tag>-<platform>.tar.gz` | Standalone `sonar-local` executable for `linux-amd64`, `linux-arm64`, `darwin-amd64`, `darwin-arm64` or `windows-amd64` (`sonar-local.exe` inside Windows archives). |
-| `sonar-local-<tag>-<platform>.tar.gz.sha256` | SHA-256 checksum line for each sonar-local platform archive. |
 
-Existing published releases (`v0.1.0`–`v0.6.0`) remain immutable with their
-original four ci-report assets. `v0.7.0` and later standalone-contract releases
-include the ci-report assets unchanged plus the ten standalone sonar-local
-assets (14 files total). The
-expected contract is derived from the verified immutable tag commit
-(`scripts/package-sonar-local.sh` source marker), not from a caller flag, asset
-presence or version guess: legacy source commits verify their four ci-report
-assets and new source commits require the complete 14-file set. Consumer
-workflow metadata verification uses the same source-provenance contract for
-pinned-release compatibility; partial, malformed or unexpected sets fail closed.
+Existing published releases (`v0.1.0`–`v0.6.0`) and future releases publish the
+four `ci-report` assets. Historical `v0.7.0` and `v0.8.0` also published the ten
+standalone `sonar-local` platform archives/checksums (14 files total); that
+scanner and future scanner asset expectations were removed in #176 while those
+historical tags/assets remain immutable. The expected contract is derived from
+verified immutable tag-commit provenance (the historical packaging marker for
+`v0.7.0`/`v0.8.0`), not from a caller flag, asset presence or version guess:
+future/legacy source commits verify their four ci-report assets and historical
+standalone commits verify their complete 14-file set. Consumer workflow
+metadata verification uses the same source-provenance contract for
+pinned-release compatibility; partial, malformed or unexpected sets fail
+closed.
 
 Other platforms can install the exact same ci-report CLI tag with:
 
@@ -406,21 +408,11 @@ Other platforms can install the exact same ci-report CLI tag with:
 go install "github.com/peterjokumsen/ci-reporting/cmd/ci-report@<tag>"
 ```
 
-Standalone `sonar-local` installation uses the checksum-verified release
-archive for the host platform (no ci-reporting checkout or Go module required):
-
-```sh
-VERSION=v0.7.0
-PLATFORM=linux-amd64
-gh release download "$VERSION" --repo peterjokumsen/ci-reporting \
-  --dir /tmp/sonar-local-release \
-  --pattern "sonar-local-${VERSION}-${PLATFORM}.tar.gz" \
-  --pattern "sonar-local-${VERSION}-${PLATFORM}.tar.gz.sha256"
-(cd /tmp/sonar-local-release && sha256sum -c "sonar-local-${VERSION}-${PLATFORM}.tar.gz.sha256")
-tar -xzf "/tmp/sonar-local-release/sonar-local-${VERSION}-${PLATFORM}.tar.gz" -C /usr/local/bin
-sonar-local --version
-sonar-local --help
-```
+The standalone `sonar-local` scanner and its release archives were removed
+after `v0.8.0`; see
+[migration.md](migration.md#removal-of-standalone-sonar-local) for the consumer
+retirement path. Historical `v0.7.0`/`v0.8.0` assets are not rewritten or
+deleted.
 
 ## Verification and extraction
 
@@ -434,29 +426,24 @@ gh release download "$VERSION" --repo peterjokumsen/ci-reporting \
   --pattern "ci-report-viewer-${VERSION}.tar.gz" \
   --pattern "ci-report-viewer-${VERSION}.tar.gz.sha256" \
   --pattern "ci-report-cli-${VERSION}-linux-amd64.tar.gz" \
-  --pattern "ci-report-cli-${VERSION}-linux-amd64.tar.gz.sha256" \
-  --pattern "sonar-local-${VERSION}-linux-amd64.tar.gz" \
-  --pattern "sonar-local-${VERSION}-linux-amd64.tar.gz.sha256"
-(cd dist/release && sha256sum -c "ci-report-viewer-${VERSION}.tar.gz.sha256" "ci-report-cli-${VERSION}-linux-amd64.tar.gz.sha256" "sonar-local-${VERSION}-linux-amd64.tar.gz.sha256")
+  --pattern "ci-report-cli-${VERSION}-linux-amd64.tar.gz.sha256"
+(cd dist/release && sha256sum -c "ci-report-viewer-${VERSION}.tar.gz.sha256" "ci-report-cli-${VERSION}-linux-amd64.tar.gz.sha256")
 mkdir -p dist/viewer
 tar -xzf "dist/release/ci-report-viewer-${VERSION}.tar.gz" -C dist/viewer
 tar -xzf "dist/release/ci-report-cli-${VERSION}-linux-amd64.tar.gz" -C dist/release
-tar -xzf "dist/release/sonar-local-${VERSION}-linux-amd64.tar.gz" -C dist/release
 cat dist/viewer/version.json
 dist/release/ci-report version
-dist/release/sonar-local --version
 ```
 
-Expected: `version.json` version equals `<tag>` with `manifestSchemaVersion: 1`,
-`ci-report version` prints `ci-report <tag>`, and `sonar-local --version`
-prints `sonar-local <tag>`.
+Expected: `version.json` version equals `<tag>` with `manifestSchemaVersion: 1`
+and `ci-report version` prints `ci-report <tag>`.
 
 A release is consumable only when verified from remote state:
 
 1. **Final state/assets** — published, non-draft, expected REST `prerelease`
    flag, exact tag commit, and the exact asset set selected from verified
-   source provenance (legacy four ci-report assets for older releases;
-   fourteen assets including sonar-local for new releases) with numeric IDs,
+   source provenance (four ci-report assets for older/future releases;
+   historical 14-file standalone set for `v0.7.0`/`v0.8.0`) with numeric IDs,
    `uploaded` states, positive sizes and checksums/digests:
 
    ```sh
@@ -484,13 +471,12 @@ Local pre-publication validation:
 ```sh
 cd web && pnpm build && cd ..
 ./scripts/package-viewer.sh v0.7.0 web/dist/browser /tmp/ci-release
-./scripts/package-sonar-local.sh v0.7.0 . /tmp/ci-release
 go build -trimpath \
   -ldflags "-s -w -X github.com/peterjokumsen/ci-reporting/internal/version.Version=v0.7.0" \
   -o /tmp/ci-release/ci-report ./cmd/ci-report
 tar -C /tmp/ci-release -czf /tmp/ci-release/ci-report-cli-v0.7.0-linux-amd64.tar.gz ci-report
 (cd /tmp/ci-release && sha256sum ci-report-cli-v0.7.0-linux-amd64.tar.gz > ci-report-cli-v0.7.0-linux-amd64.tar.gz.sha256)
-./scripts/verify-release-assets.sh v0.7.0 /tmp/ci-release
+./scripts/verify-release-assets.sh v0.7.0 /tmp/ci-release legacy
 ```
 
 ## Post-release validation
@@ -500,7 +486,7 @@ downloaded-asset checks on 2026-12-31:
 
 | Release | Published | Status / assets |
 |---|---|---|
-| `v0.7.0` | 2026-12-31 | Published, non-draft, non-prerelease; latest verified stable release. Release ID `505624418`, tag commit `c2014d80f5bc549ba07cd660356cb2de6ef3c029`, exact commit CI `ci-success` success (run `53003938205`), 14 immutable assets (four ci-report assets plus ten standalone `sonar-local` archives/checksums). All 14 downloaded read-only; REST IDs/sizes/strict `sha256:` digests, `.sha256` files, archive layouts, CLI/viewer/`sonar-local` versions and Go build provenance matched. Includes released-lane exact-tag checks, standalone Sonar CLI distribution and REST/verify-published hardening. |
+| `v0.7.0` | 2026-12-31 | Published, non-draft, non-prerelease; historical verified baseline (standalone `sonar-local` assets were later removed for future releases after `v0.8.0`). Release ID `505624418`, tag commit `c2014d80f5bc549ba07cd660356cb2de6ef3c029`, exact commit CI `ci-success` success (run `53003938205`), 14 immutable assets (four ci-report assets plus ten historical standalone `sonar-local` archives/checksums). All 14 downloaded read-only; REST IDs/sizes/strict `sha256:` digests, `.sha256` files, archive layouts, CLI/viewer/`sonar-local` versions and Go build provenance matched. Includes released-lane exact-tag checks, standalone Sonar CLI distribution and REST/verify-published hardening. `v0.8.0` (2027-01-01) subsequently published as the final release with those historical standalone assets; its tags/assets remain immutable. |
 | `v0.6.0` | 2026-12-30 | Published, non-draft, non-prerelease; its original four ci-report versioned assets present and independently downloaded/checksum/version verified with `scripts/verify-release-assets.sh` (SHA-256 evidence in [pinned-release-validation.md](pinned-release-validation.md)); includes #137/#99/#102 and local Sonar tooling. Legacy source contract remains verified for recovery; superseded by `v0.7.0`. |
 | `v0.5.0` | 2026-12-30 | Published, non-draft, non-prerelease; its original four ci-report assets present and independently downloaded/checksum/version verified (evidence in [pinned-release-validation.md](pinned-release-validation.md)). |
 | `v0.4.1` | 2026-12-29 | Published, non-draft, non-prerelease; its original four ci-report assets present. |
@@ -541,9 +527,9 @@ standalone` passed; `sha256sum -c *.sha256` passed; extracted CLI printed
 and `--help` usage; viewer `version.json` was
 `{"version":"v0.7.0","manifestSchemaVersion":1}`; `go version -m` on both Linux
 binaries reported `vcs.revision=c2014d80f5bc549ba07cd660356cb2de6ef3c029` and
-`vcs.modified=false`; the tag commit contains the standalone source marker
-`scripts/package-sonar-local.sh`. Non-host `sonar-local` archives were verified
-structurally and by checksum, not executed on the Linux host. These are
+`vcs.modified=false`; the historical tag commit contains the retired standalone
+source marker. Non-host `sonar-local` archives were verified structurally and
+by checksum, not executed on the Linux host. These are
 **downloaded-asset verification** results, distinct from real pinned-consumer
 execution.
 
@@ -585,13 +571,10 @@ Baseline selection steps require `GH_TOKEN` with `actions: read`; missing auth
 surfaces as `baseline-query-failed`. See [dogfooding.md](dogfooding.md) for lane
 details.
 
-The local Sonar developer-tooling contract lives under
-`contracts/sonar-local/v1/` with `contracts/sonar-local/v1/SHA256SUMS`. The
-intentional pre-1.0 canonical v1 contract extension (Python/TypeScript/LCOV,
-capability evidence and task revision) supersedes the previous pre-release
-local result shape; there is no v2 contract or runtime schema-version switch.
-Pin consumers to the new verified exact release and keep published historical
-tags/assets immutable.
+The standalone `sonar-local` scanner, its local contract and release archives
+were removed after `v0.8.0` (#176). Published historical tags/assets remain
+immutable; future releases publish only the four `ci-report` assets. See
+[migration.md](migration.md#removal-of-standalone-sonar-local).
 
 ## Compatibility and upgrade rules
 

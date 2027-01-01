@@ -128,15 +128,6 @@ func TestReleaseScriptsRejectNonSemanticTags(t *testing.T) {
 			}
 		}
 	}
-	packageSonarLocal := filepath.Join(root, "scripts", "package-sonar-local.sh")
-	for _, tag := range []string{"latest", "v1.2", "v1.2.3.4", "v1.2.3-", "v1.2.3-rc..1"} {
-		if err := exec.Command("bash", packageSonarLocal, tag, root, t.TempDir()).Run(); err == nil {
-			t.Errorf("package-sonar-local.sh accepted invalid tag %q", tag)
-		}
-	}
-	if err := exec.Command("bash", packageSonarLocal, "v1.2.3", t.TempDir(), t.TempDir()).Run(); err == nil {
-		t.Error("package-sonar-local.sh should reject source directory without go.mod")
-	}
 }
 
 func writeSonarLocalFixtureAssets(t *testing.T, releaseDir, tag, version string) {
@@ -226,16 +217,6 @@ func TestVerifyReleaseAssetsSupportsHistoricalLegacySetAndRejectsMismatch(t *tes
 	} else if !strings.Contains(string(output), "checksum mismatch") {
 		t.Fatalf("unexpected corrupted legacy checksum error: %s", output)
 	}
-	// Legacy source commits cannot be packaged as standalone sonar-local unreleased assets.
-	legacySource := t.TempDir()
-	if err := os.WriteFile(filepath.Join(legacySource, "go.mod"), []byte("module example.com/legacy\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if output, err := exec.Command("bash", filepath.Join(root, "scripts", "package-sonar-local.sh"), tag, legacySource, t.TempDir()).CombinedOutput(); err == nil {
-		t.Fatal("package-sonar-local must reject legacy source without standalone contract")
-	} else if !strings.Contains(string(output), "standalone sonar-local release contract") {
-		t.Fatalf("unexpected legacy source packaging error: %s", output)
-	}
 }
 
 func writeLegacyCLIReleaseArchive(t *testing.T, releaseDir, tag, version string) {
@@ -254,7 +235,7 @@ func writeLegacyCLIReleaseArchive(t *testing.T, releaseDir, tag, version string)
 	}
 }
 
-func TestVerifyReleaseAssetsValidatesViewerAndCli(t *testing.T) {
+func TestVerifyReleaseAssetsValidatesHistoricalStandaloneViewerAndCLI(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
 	tag := "v1.2.3"
