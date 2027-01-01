@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -21,6 +20,7 @@ const (
 	selectModeShards       = "shards"
 	selectModePackaging    = "packaging"
 	maxWorkflowAttempts    = 50
+	artifactDigestPrefix   = "sha256:"
 )
 
 // SelectionArtifact records the immutable GitHub artifact chosen for a
@@ -110,8 +110,11 @@ type artifactSpec struct {
 // DefaultGHAPIRunner executes the repository's standard read-only GitHub CLI.
 func DefaultGHAPIRunner(ctx context.Context) ghapi.Runner {
 	return func(ctx context.Context, args ...string) ([]byte, error) {
-		command := exec.CommandContext(ctx, "gh", args...)
-		command.Env = os.Environ()
+		executable, err := exec.LookPath("gh")
+		if err != nil {
+			return nil, err
+		}
+		command := exec.CommandContext(ctx, executable, args...)
 		var stderr bytes.Buffer
 		command.Stderr = &stderr
 		output, err := command.Output()
@@ -299,20 +302,28 @@ func fetchAttemptStarts(ctx context.Context, runner ghapi.Runner, repo, runID st
 		if err != nil {
 			return nil, fmt.Errorf("read workflow attempt %d: %w", attempt, err)
 		}
-		var metadata githubAttempt
-		if err := json.Unmarshal(data, &metadata); err != nil {
-			return nil, fmt.Errorf("parse workflow attempt %d: %w", attempt, err)
-		}
-		if strconv.FormatInt(metadata.ID, 10) != runID || metadata.RunAttempt != attempt {
-			return nil, fmt.Errorf("workflow attempt %d metadata does not match run %s", attempt, runID)
-		}
-		started, err := parseTimestamp(metadata.RunStartedAt)
+		started, err := decodeAttemptStart(data, runID, attempt)
 		if err != nil {
-			return nil, fmt.Errorf("workflow attempt %d start: %w", attempt, err)
+			return nil, fmt.Errorf("workflow attempt %d: %w", attempt, err)
 		}
 		starts[attempt] = started
 	}
 	return starts, nil
+}
+
+func decodeAttemptStart(data []byte, runID string, attempt int) (time.Time, error) {
+	var metadata githubAttempt
+	if err := json.Unmarshal(data, &metadata); err != nil {
+		return time.Time{}, fmt.Errorf("parse metadata: %w", err)
+	}
+	if strconv.FormatInt(metadata.ID, 10) != runID || metadata.RunAttempt != attempt {
+		return time.Time{}, fmt.Errorf("metadata does not match run %s attempt %d", runID, attempt)
+	}
+	started, err := parseTimestamp(metadata.RunStartedAt)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("start: %w", err)
+	}
+	return started, nil
 }
 
 func fetchProducerJobs(ctx context.Context, runner ghapi.Runner, repo, runID string, current int, attemptStarts map[int]time.Time, runHeadSHA string) (map[string]githubJob, error) {
@@ -322,27 +333,30 @@ func fetchProducerJobs(ctx context.Context, runner ghapi.Runner, repo, runID str
 		if err != nil {
 			return nil, err
 		}
-		for _, job := range jobs {
-			actualAttempt, ok := actualJobAttempt(job, attempt, attemptStarts)
-			if !ok {
-				continue
-			}
-			if actualAttempt != attempt || job.RunAttempt != attempt {
-				continue
-			}
-			if existing, found := latest[job.Name]; found {
-				if existing.RunAttempt == actualAttempt {
-					return nil, fmt.Errorf("duplicate producer job %q at attempt %d", job.Name, actualAttempt)
-				}
-				if existing.RunAttempt > actualAttempt {
-					continue
-				}
-			}
-			job.RunAttempt = actualAttempt
-			latest[job.Name] = job
+		if err := mergeAttemptJobs(latest, jobs, attempt, attemptStarts); err != nil {
+			return nil, err
 		}
 	}
 	return latest, nil
+}
+
+func mergeAttemptJobs(latest map[string]githubJob, jobs []githubJob, attempt int, attemptStarts map[int]time.Time) error {
+	for _, job := range jobs {
+		actualAttempt, ok := actualJobAttempt(job, attempt, attemptStarts)
+		if !ok || actualAttempt != attempt || job.RunAttempt != attempt {
+			continue
+		}
+		existing, found := latest[job.Name]
+		if found && existing.RunAttempt == actualAttempt {
+			return fmt.Errorf("duplicate producer job %q at attempt %d", job.Name, actualAttempt)
+		}
+		if found && existing.RunAttempt > actualAttempt {
+			continue
+		}
+		job.RunAttempt = actualAttempt
+		latest[job.Name] = job
+	}
+	return nil
 }
 
 func actualJobAttempt(job githubJob, endpointAttempt int, attemptStarts map[int]time.Time) (int, bool) {
@@ -503,10 +517,10 @@ func validateArtifact(artifact githubArtifact, options SelectOptions, runHeadSHA
 }
 
 func validArtifactDigest(digest string) bool {
-	if !strings.HasPrefix(digest, "sha256:") || len(digest) != len("sha256:")+64 {
+	if !strings.HasPrefix(digest, artifactDigestPrefix) || len(digest) != len(artifactDigestPrefix)+64 {
 		return false
 	}
-	_, err := hex.DecodeString(digest[len("sha256:"):])
+	_, err := hex.DecodeString(digest[len(artifactDigestPrefix):])
 	return err == nil
 }
 

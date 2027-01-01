@@ -41,6 +41,11 @@ func run(args []string) int {
 	return 0
 }
 
+const (
+	repoRootFlagName  = "repo-root"
+	repoRootFlagUsage = "Repository root"
+)
+
 func usage() {
 	fmt.Fprintln(os.Stderr, "Usage: ci-test run|merge|prepare-packaging|select|validate-partition [options]")
 }
@@ -50,7 +55,7 @@ func runShard(args []string) error {
 	opts := citest.RunOptions{}
 	fs.StringVar(&opts.Lane, "lane", "", "Go test lane")
 	fs.StringVar(&opts.Shard, "shard", "", "Lane shard")
-	fs.StringVar(&opts.RepoRoot, "repo-root", ".", "Repository root")
+	fs.StringVar(&opts.RepoRoot, repoRootFlagName, ".", repoRootFlagUsage)
 	fs.StringVar(&opts.OutputDir, "output-dir", "", "Shard output directory")
 	fs.StringVar(&opts.HeadSHA, "head-sha", os.Getenv("GITHUB_SHA"), "Exact tested commit SHA")
 	fs.StringVar(&opts.RunID, "run-id", os.Getenv("GITHUB_RUN_ID"), "GitHub run id")
@@ -65,7 +70,7 @@ func runShard(args []string) error {
 func mergeShards(args []string) error {
 	fs := flag.NewFlagSet("merge", flag.ContinueOnError)
 	opts := citest.MergeOptions{}
-	fs.StringVar(&opts.RepoRoot, "repo-root", ".", "Repository root")
+	fs.StringVar(&opts.RepoRoot, repoRootFlagName, ".", repoRootFlagUsage)
 	fs.StringVar(&opts.InputDir, "input-dir", "", "Downloaded shard artifact directory")
 	fs.StringVar(&opts.SelectionPath, "selection", "", "Authoritative artifact selection manifest")
 	fs.StringVar(&opts.CoveragePath, "coverage", "", "Merged coverage profile output")
@@ -98,7 +103,7 @@ func selectArtifacts(args []string) error {
 	opts := citest.SelectOptions{}
 	fs.StringVar(&opts.Mode, "mode", "", "Selection mode (shards or packaging)")
 	fs.StringVar(&opts.Repo, "repo", os.Getenv("GITHUB_REPOSITORY"), "GitHub repository owner/name")
-	fs.StringVar(&opts.RepoRoot, "repo-root", ".", "Repository root")
+	fs.StringVar(&opts.RepoRoot, repoRootFlagName, ".", repoRootFlagUsage)
 	fs.StringVar(&opts.RunID, "run-id", os.Getenv("GITHUB_RUN_ID"), "GitHub run id")
 	fs.StringVar(&opts.RunAttempt, "run-attempt", os.Getenv("GITHUB_RUN_ATTEMPT"), "GitHub run attempt")
 	fs.StringVar(&opts.HeadSHA, "head-sha", os.Getenv("GITHUB_SHA"), "Exact tested commit SHA")
@@ -117,7 +122,7 @@ func selectArtifacts(args []string) error {
 
 func validatePartition(args []string) error {
 	fs := flag.NewFlagSet("validate-partition", flag.ContinueOnError)
-	root := fs.String("repo-root", ".", "Repository root")
+	root := fs.String(repoRootFlagName, ".", repoRootFlagUsage)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
