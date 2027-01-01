@@ -12,18 +12,22 @@ tests (`go-test`, `web-test`) so compilation and test feedback run concurrently.
 Go tests run in four independently scheduled lanes (`go-unit`,
 `go-release-lifecycle` with two matrix shards, `go-cli-integration`, and
 `go-release-packaging` backed by a five-platform packaging matrix that reuses
-provenance-checked prebuilt artifacts). The stable `go-test` job validates and
-merges every shard's atomic coverage profile and `go test -json` stream into
-the canonical `coverage.out` / `go-test.json` evidence, failing closed on
-missing, duplicate, wrong-attempt, malformed or incomplete shard inputs.
+provenance-checked prebuilt artifacts). The stable `go-test` job resolves
+authoritative successful producer jobs and immutable artifact IDs through the
+GitHub API, validates each shard's producer attempt and run/head provenance, and
+merges atomic coverage profiles plus `go test -json` streams into canonical
+`coverage.out` / `go-test.json` evidence. Missing, duplicate, stale, failed,
+superseded, malformed or incomplete inputs fail closed. Canonical uploads use
+overwrite semantics and stage an explicit unavailable marker when selection or
+merging fails, so prior-attempt evidence is never silently reused.
 SonarCloud consumes only the canonical Go and web coverage artifacts, and
-`ci-success` requires success of every mandatory job. Evidence is produced
-alongside the required `ci-success` gate; this does not change consumer
-contracts.
+`ci-success` requires success of every mandatory job. Downstream dogfood
+collection requires the mapped producer job to have succeeded before consuming
+an artifact. Evidence is produced alongside the required `ci-success` gate;
+this does not change consumer contracts.
 
 | Artifact | Produced by | Contents | Retention |
 |---|---|---|---|
-| `go-test-tool-attempt-<n>` | `build` | compiled `ci-test` shard helper reused by aggregation/packaging jobs when available | 7 days |
 | `go-shard-<lane>-<shard>-attempt-<n>` | Go lane jobs | shard `coverage.out`, `go-test.json`, provenance `metadata.json` | 7 days |
 | `go-packaging-<platform>-attempt-<n>` | `go-release-packaging-build` | one platform `sonar-local` archive/checksum and provenance metadata (plus versioned `ci-report` on `linux-amd64`) | 7 days |
 | `go-coverage` | `go-test` | merged `coverage.out` | 14 days |

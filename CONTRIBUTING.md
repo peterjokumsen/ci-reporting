@@ -76,12 +76,15 @@ gofmt -l .   # must print nothing
 go run ./cmd/ci-test validate-partition
 ```
 
-CI runs Go tests with coverage (`coverage.out`) across four lanes defined in
-`internal/citest/partition.json`: `go-unit`, `go-release-lifecycle` (two
-shards), `go-cli-integration` and `go-release-packaging`. The stable `go-test`
-job merges shard coverage and `go test -json` evidence into the canonical
-`coverage.out` / `go-test.json`. Validate the partition after adding or renaming
-a test; local full-suite commands above remain supported.
+CI runs Go tests with coverage (`coverage.out`) across four lanes discovered by
+convention in `internal/citest/plan.go` (with explicit exceptions where needed):
+`go-unit`, `go-release-lifecycle` (two shards), `go-cli-integration` and
+`go-release-packaging`. The stable `go-test` job validates selected producer
+attempts and artifact IDs, merges shard coverage and `go test -json` evidence
+into the canonical `coverage.out` / `go-test.json`, and records a failure marker
+instead of leaving stale canonical evidence. Validate discovery with
+`go run ./cmd/ci-test validate-partition` after adding or renaming a test; local
+full-suite commands above remain supported.
 
 ### Angular (web/)
 
@@ -162,9 +165,13 @@ workflow snippet.
   shard artifacts, and `sonar` depends only on `go-test` and `web-test`.
 - Go shard coverage/result artifacts are attempt-scoped and retained 7 days;
   canonical `go-coverage` / `go-test-results` are produced by `go-test` with
-  14-day retention. `go-release-packaging` consumes a matrix-built, five-target
-  `sonar-local` set plus versioned `ci-report` CLI tied to the exact commit,
-  run and attempt; local packaging/rehearsal paths remain unchanged.
+  14-day retention, overwrite semantics and explicit unavailable markers on
+  failure. `go-test` and `go-release-packaging` resolve authoritative producer
+  jobs and immutable artifact IDs through the GitHub API, supporting full and
+  partial reruns while rejecting failed, stale, duplicate or unverifiable
+  evidence. `go-release-packaging` consumes a matrix-built, five-target
+  `sonar-local` set plus versioned `ci-report` CLI; local packaging/rehearsal
+  paths remain unchanged.
 - Go and Angular coverage are uploaded as artifacts and imported by SonarCloud
   CI-based analysis (secretless auth); Automatic Analysis is disabled.
 - Quality gate requires at least 80% new-code coverage and no more than 3%

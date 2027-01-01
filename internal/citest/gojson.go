@@ -18,17 +18,32 @@ type goTestEvent struct {
 
 // GoTestJSONResult summarizes terminal top-level test results in a stream.
 type GoTestJSONResult struct {
-	Terminal map[string]bool // package/test -> terminal event observed
+	Terminal map[string]bool
 }
 
 // ValidateGoTestJSONStream validates one `go test -json` event stream.
 func ValidateGoTestJSONStream(data []byte) (GoTestJSONResult, error) {
-	result := GoTestJSONResult{Terminal: map[string]bool{}}
+	lines, err := jsonLines(data)
+	if err != nil {
+		return GoTestJSONResult{}, err
+	}
+	terminal, err := terminalEvents(lines)
+	if err != nil {
+		return GoTestJSONResult{}, err
+	}
+	if len(terminal) == 0 {
+		return GoTestJSONResult{}, errors.New("go test JSON stream has no terminal test results")
+	}
+	return GoTestJSONResult{Terminal: terminal}, nil
+}
+
+func jsonLines(data []byte) ([]string, error) {
 	if len(data) == 0 {
-		return result, errors.New("go test JSON stream is empty")
+		return nil, errors.New("go test JSON stream is empty")
 	}
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	var lines []string
 	lineNumber := 0
 	for scanner.Scan() {
 		lineNumber++
@@ -37,89 +52,101 @@ func ValidateGoTestJSONStream(data []byte) (GoTestJSONResult, error) {
 			continue
 		}
 		if !json.Valid([]byte(line)) {
-			return result, fmt.Errorf("go test JSON line %d is malformed", lineNumber)
+			return nil, fmt.Errorf("go test JSON line %d is malformed", lineNumber)
 		}
+		lines = append(lines, line)
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return lines, nil
+}
+
+func terminalEvents(lines []string) (map[string]bool, error) {
+	terminal := map[string]bool{}
+	for _, line := range lines {
 		var event goTestEvent
 		if err := json.Unmarshal([]byte(line), &event); err != nil {
-			return result, fmt.Errorf("go test JSON line %d: %w", lineNumber, err)
+			return nil, err
 		}
-		if event.Test == "" || strings.Contains(event.Test, "/") {
-			continue
-		}
-		if event.Action != "pass" && event.Action != "fail" && event.Action != "skip" {
+		if !terminalEvent(event) {
 			continue
 		}
 		if event.Package == "" {
-			return result, fmt.Errorf("go test JSON line %d has terminal test event without package", lineNumber)
+			return nil, errors.New("go test JSON has terminal test event without package")
 		}
 		key := event.Package + "\x00" + event.Test
-		if result.Terminal[key] {
-			return result, fmt.Errorf("go test JSON stream has duplicate terminal event for %s/%s", event.Package, event.Test)
+		if terminal[key] {
+			return nil, fmt.Errorf("go test JSON has duplicate terminal event for %s/%s", event.Package, event.Test)
 		}
-		result.Terminal[key] = true
+		terminal[key] = true
 	}
-	if err := scanner.Err(); err != nil {
-		return result, err
+	return terminal, nil
+}
+
+func terminalEvent(event goTestEvent) bool {
+	if event.Test == "" || strings.Contains(event.Test, "/") {
+		return false
 	}
-	if len(result.Terminal) == 0 {
-		return result, errors.New("go test JSON stream has no terminal test results")
-	}
-	return result, nil
+	return event.Action == "pass" || event.Action == "fail" || event.Action == "skip"
 }
 
 // ValidateShardJSON checks a shard stream against its exact assignment set.
-func ValidateShardJSON(data []byte, assignments []TestAssignment) (GoTestJSONResult, error) {
+func ValidateShardJSON(data []byte, assignments []Assignment) (GoTestJSONResult, error) {
 	raw, err := ValidateGoTestJSONStream(data)
 	if err != nil {
 		return raw, err
 	}
-	expected := map[string]TestAssignment{}
-	covered := map[string]bool{}
+	expected := make(map[string]Assignment, len(assignments))
 	for _, assignment := range assignments {
-		key := assignment.Package + "\x00" + assignment.Test
-		expected[key] = assignment
-		covered[key] = false
+		expected[assignment.Package+"\x00"+assignment.Test] = assignment
 	}
-	result := GoTestJSONResult{Terminal: map[string]bool{}}
+	matched := map[string]bool{}
 	var unexpected []string
 	for rawKey := range raw.Terminal {
-		parts := strings.SplitN(rawKey, "\x00", 2)
-		eventPackage, test := parts[0], parts[1]
-		matched := false
-		for key, assignment := range expected {
-			if assignment.Test != test {
-				continue
-			}
-			if eventPackage != assignment.Package && !strings.HasSuffix(eventPackage, "/"+assignment.Package) {
-				continue
-			}
-			if covered[key] {
-				return result, fmt.Errorf("go test JSON stream has duplicate terminal event for %s/%s", assignment.Package, test)
-			}
-			covered[key] = true
-			result.Terminal[key] = true
-			matched = true
-			break
+		key, ok := matchAssignment(rawKey, expected)
+		if !ok {
+			unexpected = append(unexpected, strings.ReplaceAll(rawKey, "\x00", "/"))
+			continue
 		}
-		if !matched {
-			unexpected = append(unexpected, eventPackage+"/"+test)
+		if matched[key] {
+			return raw, fmt.Errorf("go test JSON has duplicate terminal event for %s", strings.ReplaceAll(key, "\x00", "/"))
+		}
+		matched[key] = true
+	}
+	return validateMatchedAssignments(matched, expected, unexpected)
+}
+
+func matchAssignment(rawKey string, expected map[string]Assignment) (string, bool) {
+	parts := strings.SplitN(rawKey, "\x00", 2)
+	eventPackage, test := parts[0], parts[1]
+	for key, assignment := range expected {
+		if assignment.Test != test {
+			continue
+		}
+		if eventPackage == assignment.Package || strings.HasSuffix(eventPackage, "/"+assignment.Package) {
+			return key, true
 		}
 	}
+	return "", false
+}
+
+func validateMatchedAssignments(matched map[string]bool, expected map[string]Assignment, unexpected []string) (GoTestJSONResult, error) {
 	var missing []string
-	for key, seen := range covered {
-		if !seen {
+	for key := range expected {
+		if !matched[key] {
 			missing = append(missing, strings.ReplaceAll(key, "\x00", "/"))
 		}
 	}
 	if len(missing) > 0 {
 		sort.Strings(missing)
-		return result, fmt.Errorf("go test JSON missing assigned tests: %s", strings.Join(missing, ", "))
+		return GoTestJSONResult{}, fmt.Errorf("go test JSON missing assigned tests: %s", strings.Join(missing, ", "))
 	}
 	if len(unexpected) > 0 {
 		sort.Strings(unexpected)
-		return result, fmt.Errorf("go test JSON contains unassigned tests: %s", strings.Join(unexpected, ", "))
+		return GoTestJSONResult{}, fmt.Errorf("go test JSON contains unassigned tests: %s", strings.Join(unexpected, ", "))
 	}
-	return result, nil
+	return GoTestJSONResult{Terminal: matched}, nil
 }
 
 // MergeGoTestJSONStreams preserves every validated event line in shard order.
@@ -129,24 +156,13 @@ func MergeGoTestJSONStreams(streams [][]byte) ([]byte, error) {
 	}
 	var output bytes.Buffer
 	for index, stream := range streams {
-		if len(stream) == 0 {
-			return nil, fmt.Errorf("go test JSON stream %d is empty", index+1)
+		lines, err := jsonLines(stream)
+		if err != nil {
+			return nil, fmt.Errorf("go test JSON stream %d: %w", index+1, err)
 		}
-		scanner := bufio.NewScanner(bytes.NewReader(stream))
-		scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
-		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			if line == "" {
-				continue
-			}
-			if !json.Valid([]byte(line)) {
-				return nil, fmt.Errorf("go test JSON stream %d contains malformed line", index+1)
-			}
+		for _, line := range lines {
 			output.WriteString(line)
 			output.WriteByte('\n')
-		}
-		if err := scanner.Err(); err != nil {
-			return nil, fmt.Errorf("read go test JSON stream %d: %w", index+1, err)
 		}
 	}
 	if output.Len() == 0 {

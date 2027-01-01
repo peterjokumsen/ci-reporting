@@ -26,7 +26,7 @@ func TestCIWorkflowEvidenceAndGateContracts(t *testing.T) {
 	)
 	requireText(t, "ci.yml", workflow,
 		"go run ./cmd/ci-test",
-		"dist/tools/ci-test",
+		"--mode shards",
 		"./scripts/prepare-web-coverage.sh coverage-web.info",
 		"name: go-test-results",
 		"name: web-test-results",
@@ -50,8 +50,6 @@ func TestCIWorkflowEvidenceAndGateContracts(t *testing.T) {
 			"name: dogfood-config", "path: .github/ci-report/expected-coverage.json",
 			"name: report-config", "path: internal/dogfood/config.json",
 			"name: candidate-tools", "path: dist/candidate/ci-report",
-			"name: go-test-tool-attempt-${{ github.run_attempt }}", "path: dist/tools/ci-test",
-			"retention-days: 7",
 		},
 		"go-unit": {
 			"name: go-shard-go-unit-1-attempt-${{ github.run_attempt }}", "path: dist/go-shards/go-unit-1",
@@ -78,9 +76,10 @@ func TestCIWorkflowEvidenceAndGateContracts(t *testing.T) {
 			"retention-days: 7",
 		},
 		"go-test": {
-			"name: go-coverage", "path: coverage.out",
-			"name: go-test-results", "path: go-test.json",
+			"name: go-coverage", "path: dist/canonical/go-coverage",
+			"name: go-test-results", "path: dist/canonical/go-test-results",
 			"retention-days: 14",
+			"overwrite: true",
 		},
 		"web": {
 			"name: candidate-viewer", "path: web/dist/browser/",
@@ -95,7 +94,7 @@ func TestCIWorkflowEvidenceAndGateContracts(t *testing.T) {
 		},
 	}
 	artifactCounts := map[string]int{
-		"build": 4, "go-unit": 1, "go-release-lifecycle": 1, "go-cli-integration": 1,
+		"build": 3, "go-unit": 1, "go-release-lifecycle": 1, "go-cli-integration": 1,
 		"go-release-packaging-build": 1, "go-release-packaging": 1, "go-test": 2,
 		"web": 1, "web-test": 2, "e2e": 2,
 	}
@@ -105,8 +104,9 @@ func TestCIWorkflowEvidenceAndGateContracts(t *testing.T) {
 		uploads := strings.Count(block, "uses: actions/upload-artifact@")
 		retentions := strings.Count(block, "retention-days:")
 		always := strings.Count(block, "if: always()")
-		if uploads != artifactCounts[job] || retentions != uploads || always < uploads {
-			t.Errorf("%s uploads/retention/always = %d/%d/%d, want %d uploads with retention and always", job, uploads, retentions, always, artifactCounts[job])
+		overwrites := strings.Count(block, "overwrite: true")
+		if uploads != artifactCounts[job] || retentions != uploads || always < uploads || overwrites != uploads {
+			t.Errorf("%s uploads/retention/always/overwrite = %d/%d/%d/%d, want %d uploads with retention, always and overwrite", job, uploads, retentions, always, overwrites, artifactCounts[job])
 		}
 	}
 	build := workflowJobBlock(t, workflow, "build")
@@ -137,13 +137,9 @@ func TestCIBuildWebAndTestJobsAreIndependent(t *testing.T) {
 		"go build ./...",
 		"Build candidate CLI",
 		"dist/candidate/ci-report",
-		"Build ci-test helper",
-		"dist/tools/ci-test",
 		"name: candidate-tools",
-		"name: go-test-tool-attempt-${{ github.run_attempt }}",
 		"if: always()",
 		"retention-days: 14",
-		"retention-days: 7",
 	)
 	rejectText(t, "build job", build,
 		"needs:",
@@ -203,42 +199,49 @@ func TestCIBuildWebAndTestJobsAreIndependent(t *testing.T) {
 	packaging := workflowJobBlock(t, workflow, "go-release-packaging")
 	requireText(t, "go-release-packaging job", packaging,
 		"needs: [go-release-packaging-build]",
-		"name: go-test-tool-attempt-${{ github.run_attempt }}",
-		"path: dist/tools",
-		"pattern: go-packaging-*-attempt-${{ github.run_attempt }}",
-		"dist/tools/ci-test",
-		"prepare-packaging",
+		"permissions:\n      contents: read\n      actions: read",
+		"Resolve authoritative packaging artifacts",
+		"--mode packaging",
+		"--run-attempt \"$GITHUB_RUN_ATTEMPT\"",
+		"artifact-ids: ${{ steps.select.outputs.artifact-ids }}",
+		"go run ./cmd/ci-test prepare-packaging",
+		"--selection dist/go-selection/selection.json",
 		"--tag v0.0.0-rehearsal",
 		"CI_REPORT_PREBUILT_SONAR_LOCAL_DIR: ${{ github.workspace }}/dist/prebuilt-sonar-local",
 		"CI_REPORT_PREBUILT_CLI: ${{ github.workspace }}/dist/prebuilt-sonar-local/ci-report",
 		"--lane go-release-packaging --shard 1",
 		"name: go-shard-go-release-packaging-1-attempt-${{ github.run_attempt }}",
 		"retention-days: 7",
+		"overwrite: true",
 	)
 	rejectText(t, "go-release-packaging job", packaging,
-		"secrets.", "gh release", "SONAR_TOKEN", "GH_TOKEN",
+		"secrets.", "gh release", "SONAR_TOKEN",
 	)
 	goTest := workflowJobBlock(t, workflow, "go-test")
 	requireText(t, "go-test job", goTest,
 		"needs: [go-unit, go-release-lifecycle, go-cli-integration, go-release-packaging]",
 		"if: always()",
-		"name: go-test-tool-attempt-${{ github.run_attempt }}",
-		"path: dist/tools",
-		"pattern: go-shard-*-attempt-${{ github.run_attempt }}",
-		"dist/tools/ci-test",
-		"merge",
+		"permissions:\n      contents: read\n      actions: read",
+		"Resolve authoritative Go shard artifacts",
+		"--mode shards",
+		"--run-attempt \"$GITHUB_RUN_ATTEMPT\"",
+		"artifact-ids: ${{ steps.select.outputs.artifact-ids }}",
+		"go run ./cmd/ci-test merge",
+		"--selection dist/go-selection/selection.json",
 		"--coverage coverage.out",
 		"--json go-test.json",
 		"--expected-sha \"$GITHUB_SHA\"",
 		"--expected-run-id \"$GITHUB_RUN_ID\"",
-		"--expected-run-attempt \"$GITHUB_RUN_ATTEMPT\"",
 		"go tool cover -func=coverage.out",
+		"Stage canonical Go evidence",
+		"unavailable.json",
 		"name: go-coverage",
-		"path: coverage.out",
+		"path: dist/canonical/go-coverage",
 		"name: go-test-results",
-		"path: go-test.json",
+		"path: dist/canonical/go-test-results",
 		"if: always()",
 		"retention-days: 14",
+		"overwrite: true",
 	)
 	rejectText(t, "go-test job", goTest,
 		"prepare-go-coverage.sh",
@@ -320,16 +323,20 @@ func TestGoTestShardWorkflowContractsAndGate(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, ".github/workflows/ci.yml")
-	partition, err := citest.LoadPartition()
+	plan, err := citest.LoadPlan(root)
 	if err != nil {
 		t.Fatal(err)
+	}
+	shardsByLane := map[string][]string{}
+	for _, key := range plan.ShardKeys() {
+		shardsByLane[key.Lane] = append(shardsByLane[key.Lane], key.Shard)
 	}
 	for _, lane := range citest.Lanes {
 		block := workflowJobBlock(t, workflow, lane)
 		if !strings.Contains(block, "--lane "+lane) {
 			t.Errorf("%s job must invoke its lane", lane)
 		}
-		shards := partition.Lanes[lane].Shards
+		shards := shardsByLane[lane]
 		if len(shards) == 1 {
 			if !strings.Contains(block, "--shard "+shards[0]) {
 				t.Errorf("%s job must run manifest shard %s", lane, shards[0])
@@ -358,6 +365,7 @@ func TestGoTestShardWorkflowContractsAndGate(t *testing.T) {
 	script := workflowRunScript(t, workflow, "Verify all Go test lanes succeeded")
 	base := map[string]string{
 		"EXPECTED_RESULT":             "success",
+		"SELECT_OUTCOME":              "success",
 		"MERGE_OUTCOME":               "success",
 		"GO_UNIT_RESULT":              "success",
 		"GO_RELEASE_LIFECYCLE_RESULT": "success",
@@ -386,9 +394,14 @@ func TestGoTestShardWorkflowContractsAndGate(t *testing.T) {
 				results[name] = value
 			}
 			results[key] = result
+			sourceName := map[string]string{
+				"MERGE_OUTCOME": "merge", "SELECT_OUTCOME": "select",
+				"GO_UNIT_RESULT": "go-unit", "GO_RELEASE_LIFECYCLE_RESULT": "go-release-lifecycle",
+				"GO_CLI_INTEGRATION_RESULT": "go-cli-integration", "GO_RELEASE_PACKAGING_RESULT": "go-release-packaging",
+			}[key]
 			if output, err := runGate(results); err == nil {
 				t.Errorf("Go lane gate accepted %s=%q", key, result)
-			} else if !strings.Contains(strings.ToLower(string(output)), strings.ToLower(strings.ReplaceAll(strings.TrimSuffix(key, "_RESULT"), "_", "-"))) && key != "MERGE_OUTCOME" {
+			} else if sourceName != "" && !strings.Contains(string(output), sourceName) {
 				t.Errorf("Go lane gate failure for %s=%q did not identify source: %s", key, result, output)
 			}
 		}

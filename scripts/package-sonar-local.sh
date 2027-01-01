@@ -36,9 +36,9 @@ if [[ -n "${CI_REPORT_PREBUILT_SONAR_LOCAL_DIR:-}" ]]; then
   if ! jq -e --arg tag "$tag" '
     .schemaVersion == 1
     and .tag == $tag
-    and (.headSha | type == "string" and length == 40)
-    and (.runId | type == "string" and length > 0)
-    and (.runAttempt | type == "string" and length > 0)
+    and (.headSha | type == "string" and test("^[0-9a-f]{40}$"))
+    and (.runId | type == "string" and test("^[1-9][0-9]*$"))
+    and (.runAttempt | type == "string" and test("^[1-9][0-9]*$"))
     and (.platforms | type == "array" and length == 5)
     and ((.platforms | sort) == ["darwin-amd64","darwin-arm64","linux-amd64","linux-arm64","windows-amd64"])
     and (.includesCiReport == true)

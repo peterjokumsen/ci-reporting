@@ -9,7 +9,15 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+)
+
+const (
+	checksumSuffix      = ".sha256"
+	ciReportBinary      = "ci-report"
+	linuxAMD64Platform  = "linux-amd64"
+	packagingInputsFile = "packaging-inputs.json"
 )
 
 // PackagingMetadata describes one prebuilt sonar-local platform artifact.
@@ -23,8 +31,7 @@ type PackagingMetadata struct {
 	IncludesCiReport bool   `json:"includesCiReport"`
 }
 
-// PackagingInputs is the aggregate manifest written for tests/scripts that
-// reuse verified prebuilt release packaging artifacts.
+// PackagingInputs is the aggregate manifest staged for tests/scripts.
 type PackagingInputs struct {
 	SchemaVersion    int      `json:"schemaVersion"`
 	Tag              string   `json:"tag"`
@@ -38,178 +45,166 @@ type PackagingInputs struct {
 // PreparePackagingOptions configures validation and staging of prebuilt
 // platform packaging artifacts.
 type PreparePackagingOptions struct {
-	InputDir   string
-	OutputDir  string
-	Tag        string
-	HeadSHA    string
-	RunID      string
-	RunAttempt string
+	InputDir        string
+	SelectionPath   string
+	OutputDir       string
+	Tag             string
+	ExpectedRunID   string
+	ExpectedHeadSHA string
 }
 
-// PreparePackagingInputs validates the complete five-platform artifact set
-// against exact commit/run provenance and stages verified files for tests.
+// PreparePackagingInputs validates the selected five-platform artifact set
+// against authoritative producer metadata and stages it for tests.
 func PreparePackagingInputs(options PreparePackagingOptions) error {
-	if options.InputDir == "" || options.OutputDir == "" || options.Tag == "" {
-		return errors.New("input dir, output dir and tag are required")
+	if err := validatePreparePackagingOptions(options); err != nil {
+		return err
 	}
-	if options.HeadSHA == "" || options.RunID == "" || options.RunAttempt == "" {
-		return errors.New("head sha, run id and run attempt are required")
-	}
-	expectedPlatforms := map[string]bool{}
-	for _, platform := range SonarLocalPlatforms {
-		expectedPlatforms[platform] = true
-	}
-	entries, err := os.ReadDir(options.InputDir)
-	if err != nil {
-		return fmt.Errorf("read packaging artifact input directory: %w", err)
-	}
-	stagedPlatform := map[string]string{}
-	var problems []string
-	for _, entry := range entries {
-		dir := filepath.Join(options.InputDir, entry.Name())
-		info, err := os.Lstat(dir)
-		if err != nil {
-			return err
-		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			problems = append(problems, fmt.Sprintf("unexpected non-directory packaging input %s", entry.Name()))
-			continue
-		}
-		metadataData, err := readRegularFile(filepath.Join(dir, "metadata.json"))
-		if err != nil {
-			problems = append(problems, fmt.Sprintf("%s metadata: %v", entry.Name(), err))
-			continue
-		}
-		var metadata PackagingMetadata
-		if err := validateStrictJSON(metadataData, &metadata); err != nil {
-			problems = append(problems, fmt.Sprintf("%s metadata: %v", entry.Name(), err))
-			continue
-		}
-		if err := validatePackagingMetadata(metadata, options); err != nil {
-			problems = append(problems, fmt.Sprintf("%s metadata: %v", entry.Name(), err))
-			continue
-		}
-		if !expectedPlatforms[metadata.Platform] {
-			problems = append(problems, fmt.Sprintf("%s has unsupported platform %q", entry.Name(), metadata.Platform))
-			continue
-		}
-		if _, exists := stagedPlatform[metadata.Platform]; exists {
-			problems = append(problems, fmt.Sprintf("duplicate packaging platform %s", metadata.Platform))
-			continue
-		}
-		archiveName := "sonar-local-" + options.Tag + "-" + metadata.Platform + ".tar.gz"
-		expectedFiles := map[string]bool{
-			"metadata.json":         true,
-			archiveName:             true,
-			archiveName + ".sha256": true,
-		}
-		if metadata.Platform == "linux-amd64" {
-			if !metadata.IncludesCiReport {
-				problems = append(problems, "linux-amd64 must include the versioned ci-report binary")
-				continue
-			}
-			expectedFiles["ci-report"] = true
-		} else if metadata.IncludesCiReport {
-			problems = append(problems, fmt.Sprintf("%s must not include ci-report", metadata.Platform))
-			continue
-		}
-		children, err := os.ReadDir(dir)
-		if err != nil {
-			problems = append(problems, fmt.Sprintf("%s entries: %v", entry.Name(), err))
-			continue
-		}
-		for _, child := range children {
-			if !expectedFiles[child.Name()] || child.Type()&os.ModeSymlink != 0 || child.IsDir() {
-				problems = append(problems, fmt.Sprintf("%s has unexpected entry %s", entry.Name(), child.Name()))
-			}
-		}
-		if err := validatePackagingChecksum(dir, archiveName); err != nil {
-			problems = append(problems, fmt.Sprintf("%s %s: %v", entry.Name(), archiveName, err))
-			continue
-		}
-		if metadata.Platform == "linux-amd64" {
-			info, err := os.Lstat(filepath.Join(dir, "ci-report"))
-			if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-				problems = append(problems, "linux-amd64 ci-report must be a non-empty regular file")
-				continue
-			}
-		}
-		stagedPlatform[metadata.Platform] = dir
-	}
-	for _, platform := range SonarLocalPlatforms {
-		if _, ok := stagedPlatform[platform]; !ok {
-			problems = append(problems, fmt.Sprintf("missing packaging platform %s", platform))
-		}
-	}
-	if len(problems) > 0 {
-		sort.Strings(problems)
-		return fmt.Errorf("invalid packaging inputs: %s", strings.Join(problems, "; "))
-	}
-	if entries, err := os.ReadDir(options.OutputDir); err == nil {
-		if len(entries) > 0 {
-			return fmt.Errorf("packaging output directory %s must be empty", options.OutputDir)
-		}
-	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("inspect packaging output directory: %w", err)
-	}
-	if err := os.MkdirAll(options.OutputDir, 0o755); err != nil {
-		return fmt.Errorf("create packaging output directory: %w", err)
-	}
-	for _, platform := range SonarLocalPlatforms {
-		dir := stagedPlatform[platform]
-		archiveName := "sonar-local-" + options.Tag + "-" + platform + ".tar.gz"
-		names := []string{archiveName, archiveName + ".sha256"}
-		if platform == "linux-amd64" {
-			names = append(names, "ci-report")
-		}
-		for _, name := range names {
-			data, err := readRegularFile(filepath.Join(dir, name))
-			if err != nil {
-				return fmt.Errorf("read verified packaging file %s/%s: %w", platform, name, err)
-			}
-			mode := os.FileMode(0o644)
-			if name == "ci-report" {
-				mode = 0o755
-			}
-			if err := os.WriteFile(filepath.Join(options.OutputDir, name), data, mode); err != nil {
-				return fmt.Errorf("stage packaging file %s/%s: %w", platform, name, err)
-			}
-		}
-	}
-	manifest := PackagingInputs{
-		SchemaVersion:    1,
-		Tag:              options.Tag,
-		HeadSHA:          options.HeadSHA,
-		RunID:            options.RunID,
-		RunAttempt:       options.RunAttempt,
-		Platforms:        append([]string(nil), SonarLocalPlatforms...),
-		IncludesCiReport: true,
-	}
-	data, err := json.MarshalIndent(manifest, "", "  ")
+	selection, err := LoadSelection(options.SelectionPath)
 	if err != nil {
 		return err
 	}
-	if err := writeFileAtomic(filepath.Join(options.OutputDir, "packaging-inputs.json"), append(data, '\n')); err != nil {
-		return fmt.Errorf("write packaging inputs manifest: %w", err)
+	selected, err := validatePackagingSelection(selection, options)
+	if err != nil {
+		return err
+	}
+	dirs, err := mapPackagingDirectories(options.InputDir, selected)
+	if err != nil {
+		return err
+	}
+	for _, platform := range SonarLocalPlatforms {
+		if err := validatePlatformFiles(dirs[platform], selected[platform], selection, options); err != nil {
+			return err
+		}
+	}
+	if err := prepareOutputDir(options.OutputDir); err != nil {
+		return err
+	}
+	for _, platform := range SonarLocalPlatforms {
+		archiveName := packagingArchiveName(options.Tag, platform)
+		if err := stagePlatformFiles(dirs[platform], options.OutputDir, platform, archiveName); err != nil {
+			return err
+		}
+	}
+	return writePackagingManifest(options.OutputDir, selection, options.Tag)
+}
+
+func validatePreparePackagingOptions(options PreparePackagingOptions) error {
+	if options.InputDir == "" || options.SelectionPath == "" || options.OutputDir == "" || options.Tag == "" {
+		return errors.New("input dir, selection path, output dir and tag are required")
+	}
+	if options.ExpectedRunID == "" || options.ExpectedHeadSHA == "" {
+		return errors.New("expected run id and head sha are required")
 	}
 	return nil
 }
 
-func validatePackagingMetadata(metadata PackagingMetadata, options PreparePackagingOptions) error {
+func mapPackagingDirectories(inputDir string, selected map[string]SelectionArtifact) (map[string]string, error) {
+	expectedByName := map[string]string{}
+	for platform, artifact := range selected {
+		expectedByName[artifact.Name] = platform
+	}
+	entries, err := os.ReadDir(inputDir)
+	if err != nil {
+		return nil, fmt.Errorf("read packaging artifact input directory: %w", err)
+	}
+	dirs := map[string]string{}
+	for _, entry := range entries {
+		platform, ok := expectedByName[entry.Name()]
+		if !ok || !entry.IsDir() {
+			return nil, fmt.Errorf("unexpected packaging artifact directory %q", entry.Name())
+		}
+		dir := filepath.Join(inputDir, entry.Name())
+		info, err := os.Lstat(dir)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("unsafe packaging artifact directory %q", entry.Name())
+		}
+		if _, exists := dirs[platform]; exists {
+			return nil, fmt.Errorf("duplicate packaging platform %q", platform)
+		}
+		dirs[platform] = dir
+	}
+	if len(dirs) != len(selected) {
+		return nil, errors.New("downloaded packaging artifacts are missing or extra")
+	}
+	return dirs, nil
+}
+
+func validatePlatformFiles(dir string, selected SelectionArtifact, selection *Selection, options PreparePackagingOptions) error {
+	metadata, err := readPackagingMetadata(filepath.Join(dir, "metadata.json"))
+	if err != nil {
+		return fmt.Errorf("packaging %s metadata: %w", selected.Platform, err)
+	}
+	if err := validatePackagingMetadata(metadata, selected, selection, options.Tag); err != nil {
+		return fmt.Errorf("packaging %s metadata: %w", selected.Platform, err)
+	}
+	archiveName := packagingArchiveName(options.Tag, selected.Platform)
+	if err := validatePackagingEntries(dir, selected.Platform, archiveName); err != nil {
+		return fmt.Errorf("packaging %s: %w", selected.Platform, err)
+	}
+	if err := validatePackagingChecksum(dir, archiveName); err != nil {
+		return fmt.Errorf("packaging %s %s: %w", selected.Platform, archiveName, err)
+	}
+	return nil
+}
+
+func readPackagingMetadata(path string) (PackagingMetadata, error) {
+	data, err := readRegularFile(path)
+	if err != nil {
+		return PackagingMetadata{}, err
+	}
+	var metadata PackagingMetadata
+	if err := validateStrictJSON(data, &metadata); err != nil {
+		return metadata, err
+	}
+	return metadata, nil
+}
+
+func packagingArchiveName(tag, platform string) string {
+	return "sonar-local-" + tag + "-" + platform + ".tar.gz"
+}
+
+func validatePackagingEntries(dir, platform, archiveName string) error {
+	expected := map[string]bool{
+		"metadata.json":              true,
+		archiveName:                  true,
+		archiveName + checksumSuffix: true,
+	}
+	if platform == linuxAMD64Platform {
+		expected[ciReportBinary] = true
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !expected[entry.Name()] || entry.Type()&os.ModeSymlink != 0 || entry.IsDir() {
+			return fmt.Errorf("unexpected entry %q", entry.Name())
+		}
+	}
+	for name := range expected {
+		info, err := os.Lstat(filepath.Join(dir, name))
+		if err != nil || !info.Mode().IsRegular() {
+			return fmt.Errorf("missing or unsafe entry %q", name)
+		}
+	}
+	return nil
+}
+
+func validatePackagingMetadata(metadata PackagingMetadata, selected SelectionArtifact, selection *Selection, tag string) error {
 	if metadata.SchemaVersion != 1 {
 		return fmt.Errorf("unsupported schemaVersion %d", metadata.SchemaVersion)
 	}
-	if metadata.HeadSHA != options.HeadSHA {
-		return fmt.Errorf("headSha %q does not match expected %q", metadata.HeadSHA, options.HeadSHA)
+	if metadata.HeadSHA != selection.HeadSHA || metadata.RunID != selection.RunID {
+		return errors.New("head SHA or run id does not match selection")
 	}
-	if metadata.RunID != options.RunID {
-		return fmt.Errorf("runId %q does not match expected %q", metadata.RunID, options.RunID)
+	if metadata.RunAttempt != strconv.Itoa(selected.ProducerAttempt) {
+		return fmt.Errorf("run attempt %q does not match selected producer attempt %d", metadata.RunAttempt, selected.ProducerAttempt)
 	}
-	if metadata.RunAttempt != options.RunAttempt {
-		return fmt.Errorf("runAttempt %q does not match expected %q", metadata.RunAttempt, options.RunAttempt)
+	if metadata.Tag != tag || metadata.Platform != selected.Platform {
+		return errors.New("tag or platform does not match selection")
 	}
-	if metadata.Tag != options.Tag {
-		return fmt.Errorf("tag %q does not match expected %q", metadata.Tag, options.Tag)
+	if metadata.IncludesCiReport != (selected.Platform == linuxAMD64Platform) {
+		return errors.New("includesCiReport does not match platform")
 	}
 	return nil
 }
@@ -219,7 +214,7 @@ func validatePackagingChecksum(dir, archiveName string) error {
 	if err != nil {
 		return err
 	}
-	checksumData, err := readRegularFile(filepath.Join(dir, archiveName+".sha256"))
+	checksumData, err := readRegularFile(filepath.Join(dir, archiveName+checksumSuffix))
 	if err != nil {
 		return err
 	}
@@ -228,15 +223,60 @@ func validatePackagingChecksum(dir, archiveName string) error {
 		return errors.New("checksum file must contain exactly one line")
 	}
 	fields := strings.Fields(line)
-	if len(fields) != 2 {
-		return errors.New("checksum file must contain '<sha256>  <filename>'")
-	}
-	if fields[1] != archiveName {
-		return fmt.Errorf("checksum references %q, expected %q", fields[1], archiveName)
+	if len(fields) != 2 || fields[1] != archiveName {
+		return errors.New("checksum must reference the archive name")
 	}
 	digest := sha256.Sum256(archiveData)
 	if fields[0] != hex.EncodeToString(digest[:]) {
 		return errors.New("checksum digest does not match archive")
 	}
+	if archiveName == "" {
+		return errors.New("empty archive name")
+	}
+	return nil
+}
+
+func stagePlatformFiles(dir, outputDir, platform, archiveName string) error {
+	names := []string{archiveName, archiveName + checksumSuffix}
+	if platform == linuxAMD64Platform {
+		names = append(names, ciReportBinary)
+	}
+	for _, name := range names {
+		data, err := readRegularFile(filepath.Join(dir, name))
+		if err != nil {
+			return fmt.Errorf("read verified packaging file %s: %w", name, err)
+		}
+		if name == ciReportBinary && len(data) == 0 {
+			return errors.New("linux-amd64 ci-report must be non-empty")
+		}
+		mode := os.FileMode(0o644)
+		if name == ciReportBinary {
+			mode = 0o755
+		}
+		if err := os.WriteFile(filepath.Join(outputDir, name), data, mode); err != nil {
+			return fmt.Errorf("stage packaging file %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func writePackagingManifest(outputDir string, selection *Selection, tag string) error {
+	manifest := PackagingInputs{
+		SchemaVersion:    1,
+		Tag:              tag,
+		HeadSHA:          selection.HeadSHA,
+		RunID:            selection.RunID,
+		RunAttempt:       strconv.Itoa(selection.RunAttempt),
+		Platforms:        append([]string(nil), SonarLocalPlatforms...),
+		IncludesCiReport: true,
+	}
+	data, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := writeFileAtomic(filepath.Join(outputDir, packagingInputsFile), append(data, '\n')); err != nil {
+		return fmt.Errorf("write packaging inputs manifest: %w", err)
+	}
+	sort.Strings(manifest.Platforms)
 	return nil
 }

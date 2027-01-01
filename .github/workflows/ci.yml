@@ -18,6 +18,7 @@ jobs:
           name: dogfood-config
           path: .github/ci-report/expected-coverage.json
           if-no-files-found: warn
+          overwrite: true
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -25,6 +26,7 @@ jobs:
           name: report-config
           path: internal/dogfood/config.json
           if-no-files-found: error
+          overwrite: true
           retention-days: 14
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -35,24 +37,14 @@ jobs:
         run: |
           mkdir -p dist/candidate
           go build -o dist/candidate/ci-report ./cmd/ci-report
-      - name: Build ci-test helper
-        run: |
-          mkdir -p dist/tools
-          go build -o dist/tools/ci-test ./cmd/ci-test
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: candidate-tools
           path: dist/candidate/ci-report
           if-no-files-found: warn
+          overwrite: true
           retention-days: 14
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: go-test-tool-attempt-${{ github.run_attempt }}
-          path: dist/tools/ci-test
-          if-no-files-found: warn
-          retention-days: 7
 
   go-unit:
     runs-on: ubuntu-latest
@@ -76,6 +68,7 @@ jobs:
           name: go-shard-go-unit-1-attempt-${{ github.run_attempt }}
           path: dist/go-shards/go-unit-1
           if-no-files-found: warn
+          overwrite: true
           retention-days: 7
 
   go-release-lifecycle:
@@ -103,6 +96,7 @@ jobs:
           name: go-shard-go-release-lifecycle-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
           path: dist/go-shards/go-release-lifecycle-${{ matrix.shard }}
           if-no-files-found: warn
+          overwrite: true
           retention-days: 7
 
   go-cli-integration:
@@ -126,6 +120,7 @@ jobs:
           name: go-shard-go-cli-integration-1-attempt-${{ github.run_attempt }}
           path: dist/go-shards/go-cli-integration-1
           if-no-files-found: warn
+          overwrite: true
           retention-days: 7
 
   go-release-packaging-build:
@@ -169,45 +164,53 @@ jobs:
           name: go-packaging-${{ matrix.platform }}-attempt-${{ github.run_attempt }}
           path: dist/go-packaging-${{ matrix.platform }}
           if-no-files-found: warn
+          overwrite: true
           retention-days: 7
 
   go-release-packaging:
     runs-on: ubuntu-latest
     needs: [go-release-packaging-build]
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27'
+      - name: Resolve authoritative packaging artifacts
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist/go-selection
+          ids="$(go run ./cmd/ci-test select \
+            --mode packaging \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --head-sha "$GITHUB_SHA" \
+            --output dist/go-selection/selection.json)"
+          echo "artifact-ids=${ids}" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        continue-on-error: true
         with:
-          name: go-test-tool-attempt-${{ github.run_attempt }}
-          path: dist/tools
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: go-packaging-*-attempt-${{ github.run_attempt }}
+          artifact-ids: ${{ steps.select.outputs.artifact-ids }}
           path: dist/go-packaging-inputs
-          merge-multiple: false
       - name: Validate prebuilt release packaging
         run: |
-          if [ -f dist/tools/ci-test ]; then chmod +x dist/tools/ci-test; fi
-          if [ -x dist/tools/ci-test ]; then ci_test=(dist/tools/ci-test); else ci_test=(go run ./cmd/ci-test); fi
-          "${ci_test[@]}" prepare-packaging \
+          go run ./cmd/ci-test prepare-packaging \
+            --selection dist/go-selection/selection.json \
             --input-dir dist/go-packaging-inputs \
             --output-dir "$GITHUB_WORKSPACE/dist/prebuilt-sonar-local" \
             --tag v0.0.0-rehearsal \
             --expected-sha "$GITHUB_SHA" \
-            --expected-run-id "$GITHUB_RUN_ID" \
-            --expected-run-attempt "$GITHUB_RUN_ATTEMPT"
+            --expected-run-id "$GITHUB_RUN_ID"
       - name: Run go-release-packaging shard 1
         env:
           CI_REPORT_PREBUILT_SONAR_LOCAL_DIR: ${{ github.workspace }}/dist/prebuilt-sonar-local
           CI_REPORT_PREBUILT_CLI: ${{ github.workspace }}/dist/prebuilt-sonar-local/ci-report
         run: |
-          if [ -f dist/tools/ci-test ]; then chmod +x dist/tools/ci-test; fi
-          if [ -x dist/tools/ci-test ]; then ci_test=(dist/tools/ci-test); else ci_test=(go run ./cmd/ci-test); fi
-          "${ci_test[@]}" run \
+          go run ./cmd/ci-test run \
             --lane go-release-packaging --shard 1 \
             --output-dir dist/go-shards/go-release-packaging-1 \
             --head-sha "$GITHUB_SHA" \
@@ -220,63 +223,94 @@ jobs:
           path: dist/go-shards/go-release-packaging-1
           if-no-files-found: warn
           retention-days: 7
+          overwrite: true
 
   go-test:
     runs-on: ubuntu-latest
     needs: [go-unit, go-release-lifecycle, go-cli-integration, go-release-packaging]
     if: always()
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27'
+      - name: Resolve authoritative Go shard artifacts
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist/go-selection
+          ids="$(go run ./cmd/ci-test select \
+            --mode shards \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --head-sha "$GITHUB_SHA" \
+            --output dist/go-selection/selection.json)"
+          echo "artifact-ids=${ids}" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        continue-on-error: true
+        if: steps.select.outcome == 'success'
         with:
-          name: go-test-tool-attempt-${{ github.run_attempt }}
-          path: dist/tools
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: go-shard-*-attempt-${{ github.run_attempt }}
+          artifact-ids: ${{ steps.select.outputs.artifact-ids }}
           path: dist/go-shards
-          merge-multiple: false
       - name: Merge Go test evidence
         id: merge
+        if: steps.select.outcome == 'success'
         run: |
-          if [ -f dist/tools/ci-test ]; then chmod +x dist/tools/ci-test; fi
-          if [ -x dist/tools/ci-test ]; then ci_test=(dist/tools/ci-test); else ci_test=(go run ./cmd/ci-test); fi
-          "${ci_test[@]}" merge \
+          go run ./cmd/ci-test merge \
+            --repo-root . \
             --input-dir dist/go-shards \
+            --selection dist/go-selection/selection.json \
             --coverage coverage.out \
             --json go-test.json \
             --expected-sha "$GITHUB_SHA" \
-            --expected-run-id "$GITHUB_RUN_ID" \
-            --expected-run-attempt "$GITHUB_RUN_ATTEMPT"
+            --expected-run-id "$GITHUB_RUN_ID"
+      - name: Stage canonical Go evidence
+        if: always()
+        run: |
+          rm -rf dist/canonical/go-coverage dist/canonical/go-test-results
+          mkdir -p dist/canonical/go-coverage dist/canonical/go-test-results
+          if [ -s coverage.out ]; then cp coverage.out dist/canonical/go-coverage/coverage.out; fi
+          if [ -s go-test.json ]; then cp go-test.json dist/canonical/go-test-results/go-test.json; fi
+          if [ -z "$(ls -A dist/canonical/go-coverage)" ]; then
+            printf '{"status":"unavailable","reason":"Go evidence selection or merge failed for run attempt %s"}\n' "$GITHUB_RUN_ATTEMPT" > dist/canonical/go-coverage/unavailable.json
+          fi
+          if [ -z "$(ls -A dist/canonical/go-test-results)" ]; then
+            printf '{"status":"unavailable","reason":"Go evidence selection or merge failed for run attempt %s"}\n' "$GITHUB_RUN_ATTEMPT" > dist/canonical/go-test-results/unavailable.json
+          fi
       - run: go tool cover -func=coverage.out
+        if: steps.merge.outcome == 'success'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: go-coverage
-          path: coverage.out
+          path: dist/canonical/go-coverage
           if-no-files-found: warn
           retention-days: 14
+          overwrite: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: go-test-results
-          path: go-test.json
+          path: dist/canonical/go-test-results
           if-no-files-found: warn
           retention-days: 14
+          overwrite: true
       - name: Verify all Go test lanes succeeded
         if: always()
         env:
           EXPECTED_RESULT: success
+          SELECT_OUTCOME: ${{ steps.select.outcome }}
           MERGE_OUTCOME: ${{ steps.merge.outcome }}
           GO_UNIT_RESULT: ${{ needs.go-unit.result }}
           GO_RELEASE_LIFECYCLE_RESULT: ${{ needs.go-release-lifecycle.result }}
           GO_CLI_INTEGRATION_RESULT: ${{ needs.go-cli-integration.result }}
           GO_RELEASE_PACKAGING_RESULT: ${{ needs.go-release-packaging.result }}
         run: |
+          if [ "$SELECT_OUTCOME" != "$EXPECTED_RESULT" ]; then echo "select: $SELECT_OUTCOME"; exit 1; fi
           if [ "$MERGE_OUTCOME" != "$EXPECTED_RESULT" ]; then echo "merge: $MERGE_OUTCOME"; exit 1; fi
           if [ "$GO_UNIT_RESULT" != "$EXPECTED_RESULT" ]; then echo "go-unit: $GO_UNIT_RESULT"; exit 1; fi
           if [ "$GO_RELEASE_LIFECYCLE_RESULT" != "$EXPECTED_RESULT" ]; then echo "go-release-lifecycle: $GO_RELEASE_LIFECYCLE_RESULT"; exit 1; fi
@@ -323,6 +357,7 @@ jobs:
           name: candidate-viewer
           path: web/dist/browser/
           if-no-files-found: warn
+          overwrite: true
           retention-days: 14
 
   web-test:
@@ -347,6 +382,7 @@ jobs:
         with:
           name: web-coverage
           path: coverage-web.info
+          overwrite: true
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -354,6 +390,7 @@ jobs:
           name: web-test-results
           path: web/unit-test-results.json
           if-no-files-found: warn
+          overwrite: true
           retention-days: 14
 
   sonar:
@@ -423,6 +460,7 @@ jobs:
           name: e2e-results
           path: e2e/test-results/e2e-results.json
           if-no-files-found: warn
+          overwrite: true
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -430,6 +468,7 @@ jobs:
           name: viewer-screenshots
           path: dist/.playwright/screenshots/
           if-no-files-found: warn
+          overwrite: true
           retention-days: 30
 
   ci-success:

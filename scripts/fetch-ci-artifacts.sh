@@ -75,9 +75,32 @@ if [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]]; then
   rm -f "$checks_err"
 fi
 
+artifact_job() {
+  case "$1" in
+    go-coverage|go-test-results) echo "go-test" ;;
+    web-coverage|web-test-results) echo "web-test" ;;
+    e2e-results|viewer-screenshots) echo "e2e" ;;
+    dogfood-config|report-config|candidate-tools) echo "build" ;;
+    candidate-viewer) echo "web" ;;
+    *) echo "" ;;
+  esac
+}
+
+job_succeeded() {
+  local job="$1"
+  [[ -f "${out_dir}/jobs.json" ]] || return 1
+  jq -e --arg name "$job" \
+    '[(.jobs // [])[] | select(.name == $name and .conclusion == "success")] | length > 0' \
+    "${out_dir}/jobs.json" >/dev/null 2>&1
+}
+
 artifact_available() {
-  local name="$1"
+  local name="$1" job
   [[ -f "${out_dir}/artifacts.json" ]] || return 1
+  job="$(artifact_job "$name")"
+  if [[ -n "$job" ]] && ! job_succeeded "$job"; then
+    return 1
+  fi
   jq -e --arg name "$name" \
     '.artifacts[]? | select(.name == $name and (.expired | not))' \
     "${out_dir}/artifacts.json" >/dev/null 2>&1
