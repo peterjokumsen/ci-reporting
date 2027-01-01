@@ -18,14 +18,9 @@ MODE = __MODE__
 REPO = __REPO__
 args = sys.argv[1:]
 profile = next((a.split("=", 1)[1] for a in args if a.startswith("-coverprofile=")), None)
-if "-json" not in args:
-    if MODE == "coverage_only_fail":
-        sys.exit(1)
-    if MODE == "coverage_only_missing":
-        sys.exit(0)
-    open(profile, "w").write("mode: atomic\n")
-    sys.exit(0)
-pkg = args[-1].lstrip("./")
+if MODE == "coverage_only_fail":
+    sys.exit(1)
+packages = [a.lstrip("./") for a in args if a.startswith("./")]
 pattern = args[args.index("-run") + 1]
 if MODE == "malformed_json":
     open(profile, "w").write("mode: atomic\n")
@@ -35,25 +30,29 @@ if MODE == "no_json":
     open(profile, "w").write("mode: atomic\n")
     sys.exit(0)
 manifest = json.load(open(os.path.join(REPO, "internal/citest/partition.json")))
-full = "github.com/peterjokumsen/ci-reporting/" + pkg
-tests = sorted(a["test"] for a in manifest["assignments"] if a["package"] == pkg and re.match(pattern, a["test"]))
-if MODE == "missing_test" and tests:
-    tests = tests[:-1]
-if MODE == "extra_test":
-    tests = tests + ["TestUnexpected"]
-print(json.dumps({"Action": "start", "Package": full}))
+events = []
 exit_code = 0
-for index, test in enumerate(tests):
-    print(json.dumps({"Action": "run", "Package": full, "Test": test}))
-    if MODE == "fail_test" and index == 0:
-        print(json.dumps({"Action": "fail", "Package": full, "Test": test}))
-        exit_code = 1
-    else:
-        print(json.dumps({"Action": "pass", "Package": full, "Test": test}))
-if MODE == "duplicate_test" and tests:
-    print(json.dumps({"Action": "pass", "Package": full, "Test": tests[0]}))
-print(json.dumps({"Action": "pass", "Package": full}))
-if MODE != "skip_profile":
+for pkg in packages:
+    full = "github.com/peterjokumsen/ci-reporting/" + pkg
+    tests = sorted(a["test"] for a in manifest["assignments"] if a["package"] == pkg and re.match(pattern, a["test"]))
+    if MODE == "missing_test" and tests:
+        tests = tests[:-1]
+    if MODE == "extra_test" and tests:
+        tests = tests + ["TestUnexpected"]
+    events.append({"Action": "start", "Package": full})
+    for index, test in enumerate(tests):
+        events.append({"Action": "run", "Package": full, "Test": test})
+        if MODE == "fail_test" and index == 0 and exit_code == 0:
+            events.append({"Action": "fail", "Package": full, "Test": test})
+            exit_code = 1
+        else:
+            events.append({"Action": "pass", "Package": full, "Test": test})
+    if MODE == "duplicate_test" and tests:
+        events.append({"Action": "pass", "Package": full, "Test": tests[0]})
+    events.append({"Action": "pass", "Package": full})
+for event in events:
+    print(json.dumps(event))
+if MODE != "skip_profile" and MODE != "coverage_only_missing":
     if MODE == "bad_profile":
         open(profile, "w").write("bad\n")
     else:
@@ -144,11 +143,11 @@ func TestRunShardFailureModes(t *testing.T) {
 		wantCoverageFile bool
 	}{
 		{mode: "fail_test", lane: "go-cli-integration", shard: "1", wantCompleteCov: true, wantCoverageFile: true},
-		{mode: "malformed_json", lane: "go-cli-integration", shard: "1", wantCompleteCov: true, wantCoverageFile: true},
+		{mode: "malformed_json", lane: "go-cli-integration", shard: "1", wantCompleteCov: false, wantCoverageFile: false},
 		{mode: "no_json", lane: "go-cli-integration", shard: "1", wantCompleteCov: false, wantCoverageFile: false},
-		{mode: "missing_test", lane: "go-cli-integration", shard: "1", wantCompleteCov: true, wantCoverageFile: true},
-		{mode: "extra_test", lane: "go-cli-integration", shard: "1", wantCompleteCov: true, wantCoverageFile: true},
-		{mode: "duplicate_test", lane: "go-cli-integration", shard: "1", wantCompleteCov: true, wantCoverageFile: true},
+		{mode: "missing_test", lane: "go-cli-integration", shard: "1", wantCompleteCov: false, wantCoverageFile: false},
+		{mode: "extra_test", lane: "go-cli-integration", shard: "1", wantCompleteCov: false, wantCoverageFile: false},
+		{mode: "duplicate_test", lane: "go-cli-integration", shard: "1", wantCompleteCov: false, wantCoverageFile: false},
 		{mode: "skip_profile", lane: "go-cli-integration", shard: "1", wantCompleteCov: false, wantCoverageFile: false},
 		{mode: "bad_profile", lane: "go-cli-integration", shard: "1", wantCompleteCov: false, wantCoverageFile: false},
 		{mode: "coverage_only_fail", lane: "go-unit", shard: "1", wantCompleteCov: false, wantCoverageFile: false},

@@ -225,7 +225,8 @@ func TestCIAndReleaseWorkflowsRetainAuthoritativeSonarGates(t *testing.T) {
 		"needs: [build, go-format, go-test, web, web-test, sonar, e2e]",
 		"EXPECTED_RESULT: success",
 		"if [ \"${{ needs.sonar.result }}\" != \"$EXPECTED_RESULT\" ]",
-		"go run ./cmd/ci-test merge",
+		"go run ./cmd/ci-test",
+		"dist/tools/ci-test",
 		"needs: [go-unit, go-release-lifecycle, go-cli-integration, go-release-packaging]",
 		"./scripts/prepare-web-coverage.sh coverage-web.info",
 	} {

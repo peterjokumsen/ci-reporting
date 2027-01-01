@@ -23,6 +23,7 @@ contracts.
 
 | Artifact | Produced by | Contents | Retention |
 |---|---|---|---|
+| `go-test-tool-attempt-<n>` | `build` | compiled `ci-test` shard helper reused by aggregation/packaging jobs when available | 7 days |
 | `go-shard-<lane>-<shard>-attempt-<n>` | Go lane jobs | shard `coverage.out`, `go-test.json`, provenance `metadata.json` | 7 days |
 | `go-packaging-<platform>-attempt-<n>` | `go-release-packaging-build` | one platform `sonar-local` archive/checksum and provenance metadata (plus versioned `ci-report` on `linux-amd64`) | 7 days |
 | `go-coverage` | `go-test` | merged `coverage.out` | 14 days |

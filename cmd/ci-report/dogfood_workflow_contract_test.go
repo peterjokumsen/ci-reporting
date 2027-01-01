@@ -25,8 +25,8 @@ func TestCIWorkflowEvidenceAndGateContracts(t *testing.T) {
 		"web/coverage/ci-dashboard/lcov.info",
 	)
 	requireText(t, "ci.yml", workflow,
-		"go run ./cmd/ci-test run",
-		"go run ./cmd/ci-test merge",
+		"go run ./cmd/ci-test",
+		"dist/tools/ci-test",
 		"./scripts/prepare-web-coverage.sh coverage-web.info",
 		"name: go-test-results",
 		"name: web-test-results",
@@ -50,6 +50,8 @@ func TestCIWorkflowEvidenceAndGateContracts(t *testing.T) {
 			"name: dogfood-config", "path: .github/ci-report/expected-coverage.json",
 			"name: report-config", "path: internal/dogfood/config.json",
 			"name: candidate-tools", "path: dist/candidate/ci-report",
+			"name: go-test-tool-attempt-${{ github.run_attempt }}", "path: dist/tools/ci-test",
+			"retention-days: 7",
 		},
 		"go-unit": {
 			"name: go-shard-go-unit-1-attempt-${{ github.run_attempt }}", "path: dist/go-shards/go-unit-1",
@@ -93,7 +95,7 @@ func TestCIWorkflowEvidenceAndGateContracts(t *testing.T) {
 		},
 	}
 	artifactCounts := map[string]int{
-		"build": 3, "go-unit": 1, "go-release-lifecycle": 1, "go-cli-integration": 1,
+		"build": 4, "go-unit": 1, "go-release-lifecycle": 1, "go-cli-integration": 1,
 		"go-release-packaging-build": 1, "go-release-packaging": 1, "go-test": 2,
 		"web": 1, "web-test": 2, "e2e": 2,
 	}
@@ -135,9 +137,13 @@ func TestCIBuildWebAndTestJobsAreIndependent(t *testing.T) {
 		"go build ./...",
 		"Build candidate CLI",
 		"dist/candidate/ci-report",
+		"Build ci-test helper",
+		"dist/tools/ci-test",
 		"name: candidate-tools",
+		"name: go-test-tool-attempt-${{ github.run_attempt }}",
 		"if: always()",
 		"retention-days: 14",
+		"retention-days: 7",
 	)
 	rejectText(t, "build job", build,
 		"needs:",
@@ -197,8 +203,11 @@ func TestCIBuildWebAndTestJobsAreIndependent(t *testing.T) {
 	packaging := workflowJobBlock(t, workflow, "go-release-packaging")
 	requireText(t, "go-release-packaging job", packaging,
 		"needs: [go-release-packaging-build]",
+		"name: go-test-tool-attempt-${{ github.run_attempt }}",
+		"path: dist/tools",
 		"pattern: go-packaging-*-attempt-${{ github.run_attempt }}",
-		"go run ./cmd/ci-test prepare-packaging",
+		"dist/tools/ci-test",
+		"prepare-packaging",
 		"--tag v0.0.0-rehearsal",
 		"CI_REPORT_PREBUILT_SONAR_LOCAL_DIR: ${{ github.workspace }}/dist/prebuilt-sonar-local",
 		"CI_REPORT_PREBUILT_CLI: ${{ github.workspace }}/dist/prebuilt-sonar-local/ci-report",
@@ -213,8 +222,11 @@ func TestCIBuildWebAndTestJobsAreIndependent(t *testing.T) {
 	requireText(t, "go-test job", goTest,
 		"needs: [go-unit, go-release-lifecycle, go-cli-integration, go-release-packaging]",
 		"if: always()",
+		"name: go-test-tool-attempt-${{ github.run_attempt }}",
+		"path: dist/tools",
 		"pattern: go-shard-*-attempt-${{ github.run_attempt }}",
-		"go run ./cmd/ci-test merge",
+		"dist/tools/ci-test",
+		"merge",
 		"--coverage coverage.out",
 		"--json go-test.json",
 		"--expected-sha \"$GITHUB_SHA\"",

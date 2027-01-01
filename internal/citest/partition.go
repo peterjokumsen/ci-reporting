@@ -222,6 +222,15 @@ func (p *Partition) ValidateSource(root string) error {
 	if err != nil {
 		return err
 	}
+	byName := map[string]string{}
+	for pkg, tests := range discovered {
+		for name := range tests {
+			if existing, ok := byName[name]; ok {
+				return fmt.Errorf("test name %s is not globally unique: %s and %s", name, existing, pkg)
+			}
+			byName[name] = pkg
+		}
+	}
 	assigned := map[string]bool{}
 	for _, assignment := range p.Assignments {
 		key := assignment.Package + "\x00" + assignment.Test

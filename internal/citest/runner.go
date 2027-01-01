@@ -37,17 +37,7 @@ type ShardMetadata struct {
 	CoverageOnly     []string         `json:"coverageOnlyPackages,omitempty"`
 	Status           string           `json:"status"`
 	CompleteCoverage bool             `json:"completeCoverage"`
-	FailedPackages   []string         `json:"failedPackages,omitempty"`
 	Errors           []string         `json:"errors,omitempty"`
-}
-
-type packageRunResult struct {
-	pkg         string
-	tests       []string
-	profilePath string
-	jsonData    []byte
-	commandErr  error
-	err         error
 }
 
 // RunShard executes exactly the tests assigned to one lane shard.
@@ -88,195 +78,45 @@ func RunShard(options RunOptions) error {
 	}
 	defer os.RemoveAll(tempDir)
 
-	byPackage := map[string][]string{}
-	for _, assignment := range assignments {
-		byPackage[assignment.Package] = append(byPackage[assignment.Package], assignment.Test)
-	}
-	packages := make([]string, 0, len(byPackage))
-	for pkg := range byPackage {
-		packages = append(packages, pkg)
-	}
-	sort.Strings(packages)
-
-	var results []packageRunResult
-	var errorsList []string
+	packages := packageSet(assignments)
 	coverageLane, coverageShard := partition.CoverageOnlyLaneShard()
 	includeCoverageOnly := options.Lane == coverageLane && options.Shard == coverageShard
-	if includeCoverageOnly {
-		for _, pkg := range partition.CoverageOnlyPackages {
-			profilePath := filepath.Join(tempDir, "coverage-only-"+regexp.MustCompile(`[^A-Za-z0-9]+`).ReplaceAllString(pkg, "_")+".out")
-			commandErr, err := runCoverageOnlyPackage(options, pkg, profilePath)
-			result := packageRunResult{pkg: pkg, profilePath: profilePath, commandErr: commandErr, err: err}
-			if err != nil {
-				errorsList = append(errorsList, err.Error())
-			}
-			results = append(results, result)
+	coverageOnly := coverageOnlyPackages(partition, includeCoverageOnly)
+	for _, pkg := range coverageOnly {
+		if !packages[pkg] {
+			packages[pkg] = true
 		}
 	}
-	for index, pkg := range packages {
-		tests := append([]string(nil), byPackage[pkg]...)
-		sort.Strings(tests)
-		safeName := fmt.Sprintf("pkg-%02d-%s", index, regexp.MustCompile(`[^A-Za-z0-9]+`).ReplaceAllString(pkg, "_"))
-		profilePath := filepath.Join(tempDir, safeName+".cover.out")
-		jsonPath := filepath.Join(tempDir, safeName+".json")
-		result := packageRunResult{pkg: pkg, tests: tests, profilePath: profilePath}
-		result.commandErr, result.jsonData, result.err = runPackageTests(options, pkg, tests, profilePath, jsonPath)
-		if result.err != nil {
-			errorsList = append(errorsList, result.err.Error())
-		}
-		results = append(results, result)
+	packageList := make([]string, 0, len(packages))
+	for pkg := range packages {
+		packageList = append(packageList, pkg)
 	}
+	sort.Strings(packageList)
 
-	completeCoverage := true
-	var profilePaths []string
-	var streams [][]byte
-	var failedPackages []string
-	streamResults := 0
-	for _, result := range results {
-		if result.commandErr != nil || result.err != nil {
-			failedPackages = append(failedPackages, result.pkg)
-			if result.err != nil {
-				failedPackages[len(failedPackages)-1] += ": " + result.err.Error()
-			} else {
-				failedPackages[len(failedPackages)-1] += ": " + result.commandErr.Error()
-			}
-		}
-		profileExists := false
-		if _, statErr := os.Lstat(result.profilePath); statErr == nil {
-			profileExists = true
-			profileData, readErr := readRegularFile(result.profilePath)
-			if readErr != nil {
-				errorsList = append(errorsList, fmt.Sprintf("%s coverage: %v", result.pkg, readErr))
-				completeCoverage = false
-			} else if _, parseErr := ParseCoverageProfile(profileData); parseErr != nil {
-				errorsList = append(errorsList, fmt.Sprintf("%s coverage: %v", result.pkg, parseErr))
-				completeCoverage = false
-			} else {
-				profilePaths = append(profilePaths, result.profilePath)
-			}
-		} else {
-			errorsList = append(errorsList, fmt.Sprintf("%s did not produce coverage output", result.pkg))
-			completeCoverage = false
-		}
-		_ = profileExists
-		if len(result.tests) == 0 {
-			continue
-		}
-		streamResults++
-		if len(result.jsonData) > 0 {
-			streams = append(streams, result.jsonData)
-		} else {
-			errorsList = append(errorsList, fmt.Sprintf("%s did not produce go test JSON output", result.pkg))
-			completeCoverage = false
-		}
+	quoted := make([]string, len(assignments))
+	for index, assignment := range assignments {
+		quoted[index] = regexp.QuoteMeta(assignment.Test)
 	}
-
-	if completeCoverage && len(profilePaths) == len(results) {
-		merged, mergeErr := MergeCoverageFiles(profilePaths)
-		if mergeErr != nil {
-			errorsList = append(errorsList, fmt.Sprintf("merge shard coverage: %v", mergeErr))
-			completeCoverage = false
-		} else if err := WriteCoverageProfile(filepath.Join(options.OutputDir, "coverage.out"), merged); err != nil {
-			return fmt.Errorf("write shard coverage: %w", err)
-		}
-	} else {
-		completeCoverage = false
-	}
-
-	var mergedJSON []byte
-	if len(streams) == streamResults {
-		mergedJSON, err = MergeGoTestJSONStreams(streams)
-		if err != nil {
-			errorsList = append(errorsList, fmt.Sprintf("merge shard go test JSON: %v", err))
-		}
-	}
-	if len(mergedJSON) > 0 {
-		if err := writeFileAtomic(filepath.Join(options.OutputDir, "go-test.json"), mergedJSON); err != nil {
-			return fmt.Errorf("write shard go test JSON: %w", err)
-		}
-	}
-
-	status := "passed"
-	if len(failedPackages) > 0 || len(errorsList) > 0 || !completeCoverage || len(mergedJSON) == 0 {
-		status = "failed"
-	}
-	sort.Strings(errorsList)
-	metadata := ShardMetadata{
-		SchemaVersion:    1,
-		Lane:             options.Lane,
-		Shard:            options.Shard,
-		HeadSHA:          options.HeadSHA,
-		RunID:            options.RunID,
-		RunAttempt:       options.RunAttempt,
-		Assignments:      assignments,
-		CoverageOnly:     coverageOnlyPackages(partition, includeCoverageOnly),
-		Status:           status,
-		CompleteCoverage: completeCoverage,
-		FailedPackages:   failedPackages,
-		Errors:           errorsList,
-	}
-	metadataBytes, err := json.MarshalIndent(metadata, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := writeFileAtomic(filepath.Join(options.OutputDir, "metadata.json"), append(metadataBytes, '\n')); err != nil {
-		return fmt.Errorf("write shard metadata: %w", err)
-	}
-	if status != "passed" {
-		return fmt.Errorf("shard %s/%s failed: %s", options.Lane, options.Shard, strings.Join(append(failedPackages, errorsList...), "; "))
-	}
-	return nil
-}
-
-func coverageOnlyPackages(partition *Partition, include bool) []string {
-	if !include {
-		return nil
-	}
-	result := append([]string(nil), partition.CoverageOnlyPackages...)
-	sort.Strings(result)
-	return result
-}
-
-func runCoverageOnlyPackage(options RunOptions, pkg, profilePath string) (error, error) {
-	packageArgument := "./" + strings.TrimPrefix(filepath.ToSlash(pkg), "./")
-	command := exec.Command(options.GoCommand, "test", "-count=1", "-covermode=atomic", "-run", "^$", "-coverprofile="+profilePath, packageArgument)
-	command.Dir = options.RepoRoot
-	command.Env = os.Environ()
-	var stderr bytes.Buffer
-	command.Stderr = &stderr
-	commandErr := command.Run()
-	if stderr.Len() > 0 {
-		_, _ = os.Stderr.Write(stderr.Bytes())
-	}
-	if commandErr != nil {
-		return commandErr, fmt.Errorf("%s coverage-only instrumentation failed: %w", pkg, commandErr)
-	}
-	if _, err := os.Lstat(profilePath); err != nil {
-		return commandErr, fmt.Errorf("%s did not produce coverage-only output", pkg)
-	}
-	return commandErr, nil
-}
-
-func runPackageTests(options RunOptions, pkg string, tests []string, profilePath, jsonPath string) (error, []byte, error) {
-	quoted := make([]string, len(tests))
-	for index, name := range tests {
-		quoted[index] = regexp.QuoteMeta(name)
-	}
+	sort.Strings(quoted)
 	filter := "^(" + strings.Join(quoted, "|") + ")$"
-	packageArgument := "./" + strings.TrimPrefix(filepath.ToSlash(pkg), "./")
+	profilePath := filepath.Join(tempDir, "coverage.out")
+	jsonPath := filepath.Join(tempDir, "go-test.json")
+	packageArgs := make([]string, len(packageList))
+	for index, pkg := range packageList {
+		packageArgs[index] = "./" + strings.TrimPrefix(filepath.ToSlash(pkg), "./")
+	}
 	args := []string{
 		"test", "-json", "-count=1", "-covermode=atomic",
 		"-coverprofile=" + profilePath,
 		"-run", filter,
-		packageArgument,
 	}
+	args = append(args, packageArgs...)
 	command := exec.Command(options.GoCommand, args...)
 	command.Dir = options.RepoRoot
 	jsonFile, err := os.Create(jsonPath)
 	if err != nil {
-		return nil, nil, fmt.Errorf("create JSON output: %w", err)
+		return fmt.Errorf("create JSON output: %w", err)
 	}
-	defer jsonFile.Close()
 	var stderr bytes.Buffer
 	command.Stdout = jsonFile
 	command.Stderr = &stderr
@@ -290,19 +130,95 @@ func runPackageTests(options RunOptions, pkg string, tests []string, profilePath
 	}
 	jsonData, readErr := os.ReadFile(jsonPath)
 	if readErr != nil {
-		return commandErr, nil, fmt.Errorf("read JSON output: %w", readErr)
+		jsonData = nil
 	}
-	if _, err := ValidateGoTestJSONStream(jsonData); err != nil {
-		return commandErr, jsonData, fmt.Errorf("invalid go test JSON output: %w", err)
+
+	var errorsList []string
+	completeCoverage := true
+	var coverageData []byte
+	if data, readErr := readRegularFile(profilePath); readErr != nil {
+		errorsList = append(errorsList, fmt.Sprintf("shard did not produce complete coverage: %v", readErr))
+		completeCoverage = false
+	} else if _, parseErr := ParseCoverageProfile(data); parseErr != nil {
+		errorsList = append(errorsList, fmt.Sprintf("invalid shard coverage: %v", parseErr))
+		completeCoverage = false
+	} else {
+		coverageData = data
 	}
-	expected := make([]TestAssignment, 0, len(tests))
-	for _, test := range tests {
-		expected = append(expected, TestAssignment{Package: pkg, Test: test})
+
+	jsonValid := false
+	if readErr != nil || len(jsonData) == 0 {
+		errorsList = append(errorsList, "shard did not produce go test JSON output")
+		completeCoverage = false
+	} else if _, validateErr := ValidateShardJSON(jsonData, assignments); validateErr != nil {
+		errorsList = append(errorsList, fmt.Sprintf("shard JSON validation failed: %v", validateErr))
+		completeCoverage = false
+	} else {
+		jsonValid = true
 	}
-	if _, err := ValidateShardJSON(jsonData, expected); err != nil {
-		return commandErr, jsonData, fmt.Errorf("partition validation failed: %w", err)
+	if commandErr != nil {
+		errorsList = append(errorsList, fmt.Sprintf("go test exited with error: %v", commandErr))
 	}
-	return commandErr, jsonData, nil
+	if completeCoverage && len(coverageData) > 0 {
+		if err := WriteCoverageProfile(filepath.Join(options.OutputDir, "coverage.out"), coverageData); err != nil {
+			return fmt.Errorf("write shard coverage: %w", err)
+		}
+	}
+	if len(jsonData) > 0 {
+		if err := writeFileAtomic(filepath.Join(options.OutputDir, "go-test.json"), jsonData); err != nil {
+			return fmt.Errorf("write shard go test JSON: %w", err)
+		}
+	}
+	if !jsonValid && len(jsonData) == 0 {
+		completeCoverage = false
+	}
+
+	status := "passed"
+	if len(errorsList) > 0 || !completeCoverage || commandErr != nil {
+		status = "failed"
+	}
+	sort.Strings(errorsList)
+	metadata := ShardMetadata{
+		SchemaVersion:    1,
+		Lane:             options.Lane,
+		Shard:            options.Shard,
+		HeadSHA:          options.HeadSHA,
+		RunID:            options.RunID,
+		RunAttempt:       options.RunAttempt,
+		Assignments:      assignments,
+		CoverageOnly:     coverageOnly,
+		Status:           status,
+		CompleteCoverage: completeCoverage,
+		Errors:           errorsList,
+	}
+	metadataBytes, err := json.MarshalIndent(metadata, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := writeFileAtomic(filepath.Join(options.OutputDir, "metadata.json"), append(metadataBytes, '\n')); err != nil {
+		return fmt.Errorf("write shard metadata: %w", err)
+	}
+	if status != "passed" {
+		return fmt.Errorf("shard %s/%s failed: %s", options.Lane, options.Shard, strings.Join(errorsList, "; "))
+	}
+	return nil
+}
+
+func packageSet(assignments []TestAssignment) map[string]bool {
+	result := map[string]bool{}
+	for _, assignment := range assignments {
+		result[assignment.Package] = true
+	}
+	return result
+}
+
+func coverageOnlyPackages(partition *Partition, include bool) []string {
+	if !include {
+		return nil
+	}
+	result := append([]string(nil), partition.CoverageOnlyPackages...)
+	sort.Strings(result)
+	return result
 }
 
 func writeFileAtomic(path string, data []byte) error {

@@ -35,6 +35,10 @@ jobs:
         run: |
           mkdir -p dist/candidate
           go build -o dist/candidate/ci-report ./cmd/ci-report
+      - name: Build ci-test helper
+        run: |
+          mkdir -p dist/tools
+          go build -o dist/tools/ci-test ./cmd/ci-test
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -42,6 +46,13 @@ jobs:
           path: dist/candidate/ci-report
           if-no-files-found: warn
           retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: go-test-tool-attempt-${{ github.run_attempt }}
+          path: dist/tools/ci-test
+          if-no-files-found: warn
+          retention-days: 7
 
   go-unit:
     runs-on: ubuntu-latest
@@ -169,13 +180,20 @@ jobs:
         with:
           go-version: '1.27'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: go-test-tool-attempt-${{ github.run_attempt }}
+          path: dist/tools
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: go-packaging-*-attempt-${{ github.run_attempt }}
           path: dist/go-packaging-inputs
           merge-multiple: false
       - name: Validate prebuilt release packaging
         run: |
-          go run ./cmd/ci-test prepare-packaging \
+          if [ -f dist/tools/ci-test ]; then chmod +x dist/tools/ci-test; fi
+          if [ -x dist/tools/ci-test ]; then ci_test=(dist/tools/ci-test); else ci_test=(go run ./cmd/ci-test); fi
+          "${ci_test[@]}" prepare-packaging \
             --input-dir dist/go-packaging-inputs \
             --output-dir "$GITHUB_WORKSPACE/dist/prebuilt-sonar-local" \
             --tag v0.0.0-rehearsal \
@@ -187,7 +205,9 @@ jobs:
           CI_REPORT_PREBUILT_SONAR_LOCAL_DIR: ${{ github.workspace }}/dist/prebuilt-sonar-local
           CI_REPORT_PREBUILT_CLI: ${{ github.workspace }}/dist/prebuilt-sonar-local/ci-report
         run: |
-          go run ./cmd/ci-test run \
+          if [ -f dist/tools/ci-test ]; then chmod +x dist/tools/ci-test; fi
+          if [ -x dist/tools/ci-test ]; then ci_test=(dist/tools/ci-test); else ci_test=(go run ./cmd/ci-test); fi
+          "${ci_test[@]}" run \
             --lane go-release-packaging --shard 1 \
             --output-dir dist/go-shards/go-release-packaging-1 \
             --head-sha "$GITHUB_SHA" \
@@ -211,6 +231,11 @@ jobs:
         with:
           go-version: '1.27'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: go-test-tool-attempt-${{ github.run_attempt }}
+          path: dist/tools
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: go-shard-*-attempt-${{ github.run_attempt }}
           path: dist/go-shards
@@ -218,7 +243,9 @@ jobs:
       - name: Merge Go test evidence
         id: merge
         run: |
-          go run ./cmd/ci-test merge \
+          if [ -f dist/tools/ci-test ]; then chmod +x dist/tools/ci-test; fi
+          if [ -x dist/tools/ci-test ]; then ci_test=(dist/tools/ci-test); else ci_test=(go run ./cmd/ci-test); fi
+          "${ci_test[@]}" merge \
             --input-dir dist/go-shards \
             --coverage coverage.out \
             --json go-test.json \
