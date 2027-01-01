@@ -555,7 +555,7 @@ func TestDogfoodWorkflowContracts(t *testing.T) {
 		"\"$SOURCE_RUN_ID\" \"$SOURCE_RUN_ATTEMPT\" \"ci.yml\" \"$GITHUB_OUTPUT\"",
 		"id: upload_pages",
 		"pages_artifact_id: ${{ steps.upload_pages.outputs.artifact_id }}",
-		"pages_artifact_name: github-pages-${{ github.run_attempt }}",
+		"pages_artifact_name: ${{ format('github-pages-{0}', github.run_attempt) }}",
 		"if: steps.publication_guard.outputs.skip_publication != 'true'",
 		"name: github-pages-${{ github.run_attempt }}",
 		"actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf",
