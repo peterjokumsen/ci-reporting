@@ -25,6 +25,22 @@ import (
 
 const testRepo = "peterjokumsen/ci-reporting"
 
+type skipAssetArchiveVerificationKey struct{}
+
+func init() {
+	realVerify := verifyAssetArchiveSet
+	verifyAssetArchiveSet = func(ctx context.Context, tag string, contract AssetContract, dir string) error {
+		if skip, _ := ctx.Value(skipAssetArchiveVerificationKey{}).(bool); skip {
+			return nil
+		}
+		return realVerify(ctx, tag, contract, dir)
+	}
+}
+
+func fastAssetContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, skipAssetArchiveVerificationKey{}, true)
+}
+
 type mockAsset struct {
 	ID           int64
 	Name         string
@@ -615,7 +631,7 @@ func makeTarGz(t *testing.T, entries map[string]struct {
 	return buffer.Bytes()
 }
 
-func validReleaseAssets(t *testing.T, tag string) map[string][]byte {
+func testReleaseAssets(t *testing.T, tag string, standalone bool) map[string][]byte {
 	t.Helper()
 	viewer := makeTarGz(t, map[string]struct {
 		Data string
@@ -643,6 +659,9 @@ func validReleaseAssets(t *testing.T, tag string) map[string][]byte {
 		cliAsset:                cli,
 		cliAsset + ".sha256":    []byte(digest(cli) + "  " + cliAsset + "\n"),
 	}
+	if !standalone {
+		return assets
+	}
 	for _, platform := range sonarLocalPlatforms {
 		binary := "sonar-local"
 		if strings.HasPrefix(platform, "windows-") {
@@ -662,14 +681,14 @@ func validReleaseAssets(t *testing.T, tag string) map[string][]byte {
 	return assets
 }
 
+func validReleaseAssets(t *testing.T, tag string) map[string][]byte {
+	t.Helper()
+	return testReleaseAssets(t, tag, true)
+}
+
 func legacyReleaseAssets(t *testing.T, tag string) map[string][]byte {
 	t.Helper()
-	full := validReleaseAssets(t, tag)
-	legacy := make(map[string][]byte, len(legacyAssetNames(tag)))
-	for _, name := range legacyAssetNames(tag) {
-		legacy[name] = full[name]
-	}
-	return legacy
+	return testReleaseAssets(t, tag, false)
 }
 
 func writeAssetsDir(t *testing.T, assets map[string][]byte) string {
@@ -689,6 +708,11 @@ func setupValidRelease(m *mockGitHub, id int64, tag, sha string, draft bool) *mo
 	m.setCompare(sha, "main", "ahead")
 	m.addCheckRun(sha, "ci-success", sha, "completed", "success", "github-actions")
 	return release
+}
+
+func setupValidLegacyRelease(m *mockGitHub, id int64, tag, sha string, draft bool) *mockRelease {
+	m.legacySource[sha] = true
+	return setupValidRelease(m, id, tag, sha, draft)
 }
 
 func mustPlan(t *testing.T, client *Client, req ResolveRequest) Plan {

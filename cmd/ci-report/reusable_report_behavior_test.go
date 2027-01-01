@@ -123,6 +123,7 @@ func TestReusableReportPrepareStepBehavior(t *testing.T) {
 		"custom trusted branch": func(env map[string]string) { env["TRUSTED_BRANCH"] = "release/stable" },
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			if _, output, err := run(t, mutate); err != nil {
 				t.Fatalf("prepare failed: %v\n%s", err, output)
 			}
@@ -187,6 +188,7 @@ func TestReusableReportPrepareStepBehavior(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			if _, output, err := run(t, mutate); err == nil {
 				t.Fatalf("expected validation failure, got success:\n%s", output)
 			}
@@ -643,6 +645,7 @@ func TestReusableReportToolingStepBehavior(t *testing.T) {
 		},
 	} {
 		t.Run("helper binding "+name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			fixtureDir := filepath.Join(root, "fixture")
 			createReleaseFixture(t, filepath.Join(fixtureDir, "release"), releaseFixtureOptions{tag: "v9.9.9"})
@@ -667,6 +670,7 @@ func TestReusableReportToolingStepBehavior(t *testing.T) {
 		"missing version in release": {env: map[string]string{"VERSION": ""}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			if options := testCase.options; options.tag == "" {
 				options.tag = "v9.9.9"
 			}
@@ -743,6 +747,7 @@ func TestReusableReportToolingStepBehavior(t *testing.T) {
 		}
 		for _, testCase := range cases {
 			t.Run(testCase.name, func(t *testing.T) {
+				t.Parallel()
 				root := t.TempDir()
 				fixtureDir := filepath.Join(root, "fixture")
 				createReleaseFixture(t, filepath.Join(fixtureDir, "release"), releaseFixtureOptions{tag: "v9.9.9"})
@@ -812,6 +817,7 @@ func TestReusableReportToolingStepBehavior(t *testing.T) {
 		"has pull requests":    {"pull_requests": []any{map[string]any{"number": 1}}},
 	} {
 		t.Run("candidate provenance "+name, func(t *testing.T) {
+			t.Parallel()
 			if _, output, _, err := runCandidate(t, overrides, nil); err == nil {
 				t.Fatalf("expected candidate provenance failure:\n%s", output)
 			}
@@ -1094,6 +1100,7 @@ JSON
 		"invalid discovered head":  {"DISCOVER_EXISTING_SITE": "true", "EXISTING_SITE_ARTIFACT_NAME": "snapshot", "DISCOVERED_SITE_STATUS": "found", "DISCOVERED_SITE_RUN_ID": "123", "DISCOVERED_SITE_HEAD_SHA": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			if _, _, output, err := runRestore(t, env); err == nil {
 				t.Fatalf("expected restore failure:\n%s", output)
 			}
@@ -1170,6 +1177,7 @@ printf '%s\n' '` + sourceRun + `'
 		"wrong source branch":     {sourceRun: `{"repository":{"full_name":"acme/widgets"},"head_repository":{"full_name":"acme/widgets"},"head_branch":"feature","status":"completed","conclusion":"success","event":"push"}`},
 	} {
 		t.Run("snapshot "+name, func(t *testing.T) {
+			t.Parallel()
 			if output, err := runValidateSnapshot(t, testCase.setup, testCase.sourceRun); err == nil {
 				t.Fatalf("expected snapshot validation failure:\n%s", output)
 			}
@@ -1590,6 +1598,7 @@ func TestReusablePublishToolingStepBehavior(t *testing.T) {
 		},
 	} {
 		t.Run("helper binding "+name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			fixtureDir := filepath.Join(root, "fixture")
 			createReleaseFixture(t, filepath.Join(fixtureDir, "release"), releaseFixtureOptions{tag: "v9.9.9"})
@@ -1684,6 +1693,7 @@ func TestReusablePublishToolingStepBehavior(t *testing.T) {
 		},
 	} {
 		t.Run(name+" rejected", func(t *testing.T) {
+			t.Parallel()
 			_, output, err := run(t, "v9.9.9", func(fixtureDir string) {
 				path := filepath.Join(fixtureDir, "release-view.json")
 				data, _ := os.ReadFile(path)
@@ -1730,6 +1740,7 @@ func TestReusablePublishToolingStepBehavior(t *testing.T) {
 		}
 		for name, entries := range cases {
 			t.Run(name, func(t *testing.T) {
+				t.Parallel()
 				_, output, err := run(t, "v9.9.9", func(fixtureDir string) {
 					rewriteReleaseArchive(t, fixtureDir, "v9.9.9", "ci-report-cli-v9.9.9-linux-amd64.tar.gz", entries)
 				})
@@ -1819,6 +1830,7 @@ func TestReusablePublishValidateStepRejectsMismatchedWorkflowAndToolingVersions(
 		"wrong workflow repository": func(env map[string]string) { env["WORKFLOW_REPOSITORY"] = "other/repo" },
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			env := map[string]string{}
 			for key, value := range base {
 				env[key] = value

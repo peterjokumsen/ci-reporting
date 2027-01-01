@@ -204,6 +204,7 @@ func TestVerifyReleaseAssetsRejectsUnsafeArchives(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			writeTarGzFixture(t, filepath.Join(dir, viewer), tc.viewer)
 			writeTarGzFixture(t, filepath.Join(dir, cli), tc.cli)
@@ -272,6 +273,7 @@ func TestCheckReleaseAvailabilityRejectsAmbiguousReleaseAndAssetSets(t *testing.
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			writeJSONFixture(t, filepath.Join(dir, "releases.json"), tc.releases)
 			writeJSONFixture(t, filepath.Join(dir, "tag-ref.json"), map[string]any{
@@ -455,6 +457,7 @@ test ! -e "$2/too-big.bin"
 		"decompressed": {env: "ARCHIVE_MAX_DECOMPRESSED_BYTES=5", want: "decompressed size limit"},
 	} {
 		t.Run("zip "+name, func(t *testing.T) {
+			t.Parallel()
 			dest := filepath.Join(t.TempDir(), "out")
 			cmd := exec.Command("bash", library, "extract-zip", zipArchive, dest, "fixture")
 			cmd.Env = append(os.Environ(), tc.env)
@@ -478,6 +481,7 @@ test ! -e "$2/too-big.bin"
 		"decompressed": {env: "ARCHIVE_MAX_DECOMPRESSED_BYTES=1024", want: "decompressed size limit"},
 	} {
 		t.Run("tar "+name, func(t *testing.T) {
+			t.Parallel()
 			dest := filepath.Join(t.TempDir(), "out")
 			cmd := exec.Command("bash", library, "extract-tar-gz", tarArchive, dest, "fixture")
 			cmd.Env = append(os.Environ(), tc.env)

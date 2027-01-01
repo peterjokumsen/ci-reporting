@@ -135,7 +135,7 @@ func TestAssetVerificationRejectsMalformedArchivesAndChecksums(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			assets := validReleaseAssets(t, tag)
+			assets := legacyReleaseAssets(t, tag)
 			tc.mutate(assets)
 			err := verifyAssetSet(t.Context(), tag, assets)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {

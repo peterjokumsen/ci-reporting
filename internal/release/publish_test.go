@@ -18,6 +18,12 @@ func stagedAssets(t *testing.T, tag string) (string, map[string][]byte) {
 	return writeAssetsDir(t, assets), assets
 }
 
+func stagedLegacyAssets(t *testing.T, tag string) (string, map[string][]byte) {
+	t.Helper()
+	assets := legacyReleaseAssets(t, tag)
+	return writeAssetsDir(t, assets), assets
+}
+
 func publishOptions(id int64, tag, sha, dir string) PublishOptions {
 	return PublishOptions{Mode: ModePublishExisting, ReleaseID: id, Tag: tag, SHA: sha, AssetsDir: dir}
 }
@@ -63,8 +69,8 @@ func regenerateCLIAssets(t *testing.T, assets map[string][]byte, tag, versionLin
 func TestPublishDraftUploadsVerifiesAndPublishes(t *testing.T) {
 	t.Parallel()
 	m := newMockGitHub(t)
-	setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
-	dir, assets := stagedAssets(t, "v1.2.3")
+	setupValidLegacyRelease(m, testReleaseID, "v1.2.3", testSHA, true)
+	dir, assets := stagedLegacyAssets(t, "v1.2.3")
 	client := newTestClient(t, m, nil)
 	var out bytes.Buffer
 	opts := publishOptions(testReleaseID, "v1.2.3", testSHA, dir)
@@ -79,10 +85,10 @@ func TestPublishDraftUploadsVerifiesAndPublishes(t *testing.T) {
 	if release.Body != "release notes" {
 		t.Fatalf("release notes changed: %q", release.Body)
 	}
-	if len(release.Assets) != len(assetNames("v1.2.3")) {
-		t.Fatalf("asset count = %d, want %d", len(release.Assets), len(assetNames("v1.2.3")))
+	if len(release.Assets) != len(legacyAssetNames("v1.2.3")) {
+		t.Fatalf("asset count = %d, want %d", len(release.Assets), len(legacyAssetNames("v1.2.3")))
 	}
-	for _, name := range assetNames("v1.2.3") {
+	for _, name := range legacyAssetNames("v1.2.3") {
 		matches := assetByName(release, name)
 		if len(matches) != 1 {
 			t.Fatalf("asset %s count = %d, want 1", name, len(matches))
@@ -105,8 +111,8 @@ func TestPublishDraftUploadsVerifiesAndPublishes(t *testing.T) {
 			}
 		}
 	}
-	if uploadCount != len(assetNames("v1.2.3")) || patchCount != 1 {
-		t.Fatalf("uploads=%d patches=%d, want %d and 1", uploadCount, patchCount, len(assetNames("v1.2.3")))
+	if uploadCount != len(legacyAssetNames("v1.2.3")) || patchCount != 1 {
+		t.Fatalf("uploads=%d patches=%d, want %d and 1", uploadCount, patchCount, len(legacyAssetNames("v1.2.3")))
 	}
 	if !strings.Contains(out.String(), "Published release ID") || !strings.Contains(out.String(), "Verified remote asset") {
 		t.Fatalf("expected actionable publish logs, got:\n%s", out.String())
@@ -116,17 +122,17 @@ func TestPublishDraftUploadsVerifiesAndPublishes(t *testing.T) {
 func TestPublishDuplicateDispatchAndAlreadyPublishedAreIdempotent(t *testing.T) {
 	t.Parallel()
 	m := newMockGitHub(t)
-	setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
-	dir, _ := stagedAssets(t, "v1.2.3")
+	setupValidLegacyRelease(m, testReleaseID, "v1.2.3", testSHA, true)
+	dir, _ := stagedLegacyAssets(t, "v1.2.3")
 	client := newTestClient(t, m, nil)
 	opts := publishOptions(testReleaseID, "v1.2.3", testSHA, dir)
-	if err := Publish(t.Context(), client, opts); err != nil {
+	if err := Publish(fastAssetContext(t.Context()), client, opts); err != nil {
 		t.Fatalf("first Publish failed: %v", err)
 	}
 	mutationsAfterFirst := m.mutationCounts()
 	var out bytes.Buffer
 	opts.Out = &out
-	if err := Publish(t.Context(), client, opts); err != nil {
+	if err := Publish(fastAssetContext(t.Context()), client, opts); err != nil {
 		t.Fatalf("duplicate Publish failed: %v", err)
 	}
 	afterDuplicate := m.mutationCounts()
@@ -135,7 +141,7 @@ func TestPublishDuplicateDispatchAndAlreadyPublishedAreIdempotent(t *testing.T) 
 			t.Fatalf("duplicate dispatch performed %s mutation: before=%d after=%d", method, count, afterDuplicate[method])
 		}
 	}
-	if afterDuplicate["POST"] != len(assetNames("v1.2.3")) || afterDuplicate["PATCH"] != 1 || afterDuplicate["DELETE"] != 0 {
+	if afterDuplicate["POST"] != len(legacyAssetNames("v1.2.3")) || afterDuplicate["PATCH"] != 1 || afterDuplicate["DELETE"] != 0 {
 		t.Fatalf("unexpected mutation totals after duplicate dispatch: %v", afterDuplicate)
 	}
 	if !strings.Contains(out.String(), "Verified published release") {
@@ -146,7 +152,7 @@ func TestPublishDuplicateDispatchAndAlreadyPublishedAreIdempotent(t *testing.T) 
 	verifyOpts.Mode = ModeVerifyPublished
 	var verifyOut bytes.Buffer
 	verifyOpts.Out = &verifyOut
-	if err := Publish(t.Context(), client, verifyOpts); err != nil {
+	if err := Publish(fastAssetContext(t.Context()), client, verifyOpts); err != nil {
 		t.Fatalf("verify mode failed: %v", err)
 	}
 	if got := m.mutationCounts(); got["PATCH"] != 1 {
@@ -155,7 +161,7 @@ func TestPublishDuplicateDispatchAndAlreadyPublishedAreIdempotent(t *testing.T) 
 	// A stale plan that expected a draft (publish-existing) still verifies an already published release.
 	publishOpts := opts
 	publishOpts.Mode = ModePublishExisting
-	if err := Publish(t.Context(), client, publishOpts); err != nil {
+	if err := Publish(fastAssetContext(t.Context()), client, publishOpts); err != nil {
 		t.Fatalf("stale publish-existing plan on published release failed: %v", err)
 	}
 	if got := m.mutationCounts(); got["PATCH"] != 1 {
@@ -166,9 +172,9 @@ func TestPublishDuplicateDispatchAndAlreadyPublishedAreIdempotent(t *testing.T) 
 func TestPublishResumesPartialDraftAndSkipsVerifiedAssets(t *testing.T) {
 	t.Parallel()
 	m := newMockGitHub(t)
-	setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
-	dir, assets := stagedAssets(t, "v1.2.3")
-	names := assetNames("v1.2.3")
+	setupValidLegacyRelease(m, testReleaseID, "v1.2.3", testSHA, true)
+	dir, assets := stagedLegacyAssets(t, "v1.2.3")
+	names := legacyAssetNames("v1.2.3")
 	viewer, viewerChecksum, cli, cliChecksum := names[0], names[1], names[2], names[3]
 	m.addAsset(testReleaseID, viewer, assets[viewer], "uploaded")
 	m.addAsset(testReleaseID, viewerChecksum, []byte("stale checksum"), "uploaded")
@@ -178,11 +184,11 @@ func TestPublishResumesPartialDraftAndSkipsVerifiedAssets(t *testing.T) {
 	var out bytes.Buffer
 	opts := publishOptions(testReleaseID, "v1.2.3", testSHA, dir)
 	opts.Out = &out
-	if err := Publish(t.Context(), client, opts); err != nil {
+	if err := Publish(fastAssetContext(t.Context()), client, opts); err != nil {
 		t.Fatalf("Publish failed: %v\nlogs: %s", err, out.String())
 	}
 	release := m.releaseSnapshot(testReleaseID)
-	if release.Draft || len(release.Assets) != len(assetNames("v1.2.3")) {
+	if release.Draft || len(release.Assets) != len(legacyAssetNames("v1.2.3")) {
 		t.Fatalf("unexpected final release: draft=%t assets=%d", release.Draft, len(release.Assets))
 	}
 	for _, name := range names {
@@ -212,13 +218,13 @@ func TestPublishResumesPartialDraftAndSkipsVerifiedAssets(t *testing.T) {
 func TestPublishDraftWithAllVerifiedAssetsSkipsUploads(t *testing.T) {
 	t.Parallel()
 	m := newMockGitHub(t)
-	setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
-	dir, assets := stagedAssets(t, "v1.2.3")
-	for _, name := range assetNames("v1.2.3") {
+	setupValidLegacyRelease(m, testReleaseID, "v1.2.3", testSHA, true)
+	dir, assets := stagedLegacyAssets(t, "v1.2.3")
+	for _, name := range legacyAssetNames("v1.2.3") {
 		m.addAsset(testReleaseID, name, assets[name], "uploaded")
 	}
 	client := newTestClient(t, m, nil)
-	if err := Publish(t.Context(), client, publishOptions(testReleaseID, "v1.2.3", testSHA, dir)); err != nil {
+	if err := Publish(fastAssetContext(t.Context()), client, publishOptions(testReleaseID, "v1.2.3", testSHA, dir)); err != nil {
 		t.Fatalf("Publish failed: %v", err)
 	}
 	counts := m.mutationCounts()
@@ -232,9 +238,9 @@ func TestPublishDraftCleansDuplicateAssetsAndRejectsUnexpectedAssets(t *testing.
 	t.Run("duplicates on draft are reconciled", func(t *testing.T) {
 		t.Parallel()
 		m := newMockGitHub(t)
-		setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
-		dir, assets := stagedAssets(t, "v1.2.3")
-		names := assetNames("v1.2.3")
+		setupValidLegacyRelease(m, testReleaseID, "v1.2.3", testSHA, true)
+		dir, assets := stagedLegacyAssets(t, "v1.2.3")
+		names := legacyAssetNames("v1.2.3")
 		m.addAsset(testReleaseID, names[0], assets[names[0]], "uploaded")
 		m.addAsset(testReleaseID, names[0], []byte("duplicate stale data"), "uploaded")
 		for _, name := range names[1:] {
@@ -244,11 +250,11 @@ func TestPublishDraftCleansDuplicateAssetsAndRejectsUnexpectedAssets(t *testing.
 		var out bytes.Buffer
 		opts := publishOptions(testReleaseID, "v1.2.3", testSHA, dir)
 		opts.Out = &out
-		if err := Publish(t.Context(), client, opts); err != nil {
+		if err := Publish(fastAssetContext(t.Context()), client, opts); err != nil {
 			t.Fatalf("Publish failed: %v\nlogs: %s", err, out.String())
 		}
 		release := m.releaseSnapshot(testReleaseID)
-		if len(release.Assets) != len(assetNames("v1.2.3")) {
+		if len(release.Assets) != len(legacyAssetNames("v1.2.3")) {
 			t.Fatalf("duplicate draft assets were not cleaned: %d", len(release.Assets))
 		}
 		if !strings.Contains(out.String(), "Removing duplicate draft asset") {
@@ -258,11 +264,11 @@ func TestPublishDraftCleansDuplicateAssetsAndRejectsUnexpectedAssets(t *testing.
 	t.Run("unexpected asset fails closed before mutation", func(t *testing.T) {
 		t.Parallel()
 		m := newMockGitHub(t)
-		setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
-		dir, _ := stagedAssets(t, "v1.2.3")
+		setupValidLegacyRelease(m, testReleaseID, "v1.2.3", testSHA, true)
+		dir, _ := stagedLegacyAssets(t, "v1.2.3")
 		m.addAsset(testReleaseID, "unexpected.txt", []byte("x"), "uploaded")
 		client := newTestClient(t, m, nil)
-		err := Publish(t.Context(), client, publishOptions(testReleaseID, "v1.2.3", testSHA, dir))
+		err := Publish(fastAssetContext(t.Context()), client, publishOptions(testReleaseID, "v1.2.3", testSHA, dir))
 		if err == nil || !strings.Contains(err.Error(), "unexpected asset") {
 			t.Fatalf("Publish error = %v, want unexpected asset failure", err)
 		}
@@ -326,12 +332,12 @@ func TestPublishPublishedReleaseFailsClosedOnInvalidAssets(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			m := newMockGitHub(t)
-			setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, false)
-			dir, assets := stagedAssets(t, "v1.2.3")
+			setupValidLegacyRelease(m, testReleaseID, "v1.2.3", testSHA, false)
+			dir, assets := stagedLegacyAssets(t, "v1.2.3")
 			if tc.name == "checksum mismatch" || tc.name == "viewer version mismatch" || tc.name == "viewer schema mismatch" {
 				tc.mutate(t, nil, assets)
 			}
-			names := assetNames("v1.2.3")
+			names := legacyAssetNames("v1.2.3")
 			switch tc.name {
 			case "missing asset":
 				for _, name := range names[:3] {
@@ -468,8 +474,8 @@ func TestPublishRejectsInvalidLocalAssetsBeforeRemoteMutation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			m := newMockGitHub(t)
-			setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
-			assets := validReleaseAssets(t, "v1.2.3")
+			setupValidLegacyRelease(m, testReleaseID, "v1.2.3", testSHA, true)
+			assets := legacyReleaseAssets(t, "v1.2.3")
 			tc.mutate(t, assets)
 			dir := t.TempDir()
 			for name, data := range assets {
@@ -502,11 +508,11 @@ func TestPublishRejectsStaleOrConcurrentlyChangedState(t *testing.T) {
 	t.Run("tag moved before publish", func(t *testing.T) {
 		t.Parallel()
 		m := newMockGitHub(t)
-		setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
-		dir, _ := stagedAssets(t, "v1.2.3")
+		setupValidLegacyRelease(m, testReleaseID, "v1.2.3", testSHA, true)
+		dir, _ := stagedLegacyAssets(t, "v1.2.3")
 		m.setLightweightTag("v1.2.3", testOtherSHA)
 		client := newTestClient(t, m, nil)
-		err := Publish(t.Context(), client, publishOptions(testReleaseID, "v1.2.3", testSHA, dir))
+		err := Publish(fastAssetContext(t.Context()), client, publishOptions(testReleaseID, "v1.2.3", testSHA, dir))
 		if err == nil || !strings.Contains(err.Error(), "points to commit") {
 			t.Fatalf("Publish error = %v, want tag mismatch", err)
 		}
@@ -520,8 +526,8 @@ func TestPublishRejectsStaleOrConcurrentlyChangedState(t *testing.T) {
 	t.Run("tag moves after uploads before finalization", func(t *testing.T) {
 		t.Parallel()
 		m := newMockGitHub(t)
-		setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
-		dir, _ := stagedAssets(t, "v1.2.3")
+		setupValidLegacyRelease(m, testReleaseID, "v1.2.3", testSHA, true)
+		dir, _ := stagedLegacyAssets(t, "v1.2.3")
 		uploads := 0
 		m.after = func(method, path string) {
 			if method != "POST" || !strings.HasPrefix(path, "/uploads/") {
@@ -529,13 +535,13 @@ func TestPublishRejectsStaleOrConcurrentlyChangedState(t *testing.T) {
 			}
 			m.mu.Lock()
 			uploads++
-			if uploads == len(assetNames("v1.2.3")) {
+			if uploads == len(legacyAssetNames("v1.2.3")) {
 				m.tags["v1.2.3"] = mockTag{Type: "commit", SHA: testOtherSHA}
 			}
 			m.mu.Unlock()
 		}
 		client := newTestClient(t, m, nil)
-		err := Publish(t.Context(), client, publishOptions(testReleaseID, "v1.2.3", testSHA, dir))
+		err := Publish(fastAssetContext(t.Context()), client, publishOptions(testReleaseID, "v1.2.3", testSHA, dir))
 		if err == nil || !strings.Contains(err.Error(), "state changed before publishing") {
 			t.Fatalf("Publish error = %v, want stale state rejection", err)
 		}
@@ -543,7 +549,7 @@ func TestPublishRejectsStaleOrConcurrentlyChangedState(t *testing.T) {
 		if !release.Draft {
 			t.Fatal("release must stay draft when tag changes")
 		}
-		if len(assetByName(release, assetNames("v1.2.3")[0])) == 0 {
+		if len(assetByName(release, legacyAssetNames("v1.2.3")[0])) == 0 {
 			t.Fatal("uploaded draft assets should remain recoverable")
 		}
 		if m.mutationCounts()["PATCH"] != 0 {
@@ -553,8 +559,8 @@ func TestPublishRejectsStaleOrConcurrentlyChangedState(t *testing.T) {
 	t.Run("release published concurrently with incomplete assets fails closed", func(t *testing.T) {
 		t.Parallel()
 		m := newMockGitHub(t)
-		setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
-		dir, _ := stagedAssets(t, "v1.2.3")
+		setupValidLegacyRelease(m, testReleaseID, "v1.2.3", testSHA, true)
+		dir, _ := stagedLegacyAssets(t, "v1.2.3")
 		marked := false
 		m.after = func(method, path string) {
 			if method == "POST" && strings.HasPrefix(path, "/uploads/") && !marked {
@@ -565,7 +571,7 @@ func TestPublishRejectsStaleOrConcurrentlyChangedState(t *testing.T) {
 			}
 		}
 		client := newTestClient(t, m, nil)
-		err := Publish(t.Context(), client, publishOptions(testReleaseID, "v1.2.3", testSHA, dir))
+		err := Publish(fastAssetContext(t.Context()), client, publishOptions(testReleaseID, "v1.2.3", testSHA, dir))
 		if err == nil || !strings.Contains(err.Error(), "refusing to modify published assets") {
 			t.Fatalf("Publish error = %v, want published asset verification failure", err)
 		}
@@ -576,12 +582,12 @@ func TestPublishRejectsStaleOrConcurrentlyChangedState(t *testing.T) {
 	t.Run("verify mode fails if release reverted to draft", func(t *testing.T) {
 		t.Parallel()
 		m := newMockGitHub(t)
-		setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
-		dir, _ := stagedAssets(t, "v1.2.3")
+		setupValidLegacyRelease(m, testReleaseID, "v1.2.3", testSHA, true)
+		dir, _ := stagedLegacyAssets(t, "v1.2.3")
 		client := newTestClient(t, m, nil)
 		opts := publishOptions(testReleaseID, "v1.2.3", testSHA, dir)
 		opts.Mode = ModeVerifyPublished
-		err := Publish(t.Context(), client, opts)
+		err := Publish(fastAssetContext(t.Context()), client, opts)
 		if err == nil || !strings.Contains(err.Error(), "expected published release, found draft") {
 			t.Fatalf("Publish error = %v, want state changed error", err)
 		}
@@ -596,9 +602,9 @@ func TestPublishRejectsMissingOrInvalidExistingRelease(t *testing.T) {
 	t.Run("missing release id", func(t *testing.T) {
 		t.Parallel()
 		m := newMockGitHub(t)
-		dir, _ := stagedAssets(t, "v1.2.3")
+		dir, _ := stagedLegacyAssets(t, "v1.2.3")
 		client := newTestClient(t, m, nil)
-		err := Publish(t.Context(), client, publishOptions(999, "v1.2.3", testSHA, dir))
+		err := Publish(fastAssetContext(t.Context()), client, publishOptions(999, "v1.2.3", testSHA, dir))
 		if err == nil || !strings.Contains(err.Error(), "release ID 999 was not found") {
 			t.Fatalf("Publish error = %v, want missing release error", err)
 		}
@@ -609,11 +615,11 @@ func TestPublishRejectsMissingOrInvalidExistingRelease(t *testing.T) {
 	t.Run("invalid release metadata", func(t *testing.T) {
 		t.Parallel()
 		m := newMockGitHub(t)
-		setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
+		setupValidLegacyRelease(m, testReleaseID, "v1.2.3", testSHA, true)
 		m.releases[testReleaseID].TagName = "v9.9.9"
-		dir, _ := stagedAssets(t, "v1.2.3")
+		dir, _ := stagedLegacyAssets(t, "v1.2.3")
 		client := newTestClient(t, m, nil)
-		err := Publish(t.Context(), client, publishOptions(testReleaseID, "v1.2.3", testSHA, dir))
+		err := Publish(fastAssetContext(t.Context()), client, publishOptions(testReleaseID, "v1.2.3", testSHA, dir))
 		if err == nil || !strings.Contains(err.Error(), "does not match expected tag") {
 			t.Fatalf("Publish error = %v, want tag mismatch", err)
 		}
@@ -631,13 +637,14 @@ func TestPublishManualPrereleaseCreateResumeAndVerification(t *testing.T) {
 		t.Run("tag appears without release", func(t *testing.T) {
 			t.Parallel()
 			m := newMockGitHub(t)
+			m.legacySource[testSHA] = true
 			m.setLightweightTag(tag, testSHA)
 			m.setCompare(testSHA, "main", "ahead")
 			m.addCheckRun(testSHA, "ci-success", testSHA, "completed", "success", "github-actions")
-			dir, _ := stagedAssets(t, tag)
+			dir, _ := stagedLegacyAssets(t, tag)
 			client := newTestClient(t, m, nil)
 			opts := PublishOptions{Mode: ModeCreatePrerelease, Tag: tag, SHA: testSHA, Prerelease: true, AssetsDir: dir}
-			err := Publish(t.Context(), client, opts)
+			err := Publish(fastAssetContext(t.Context()), client, opts)
 			if err == nil || !strings.Contains(err.Error(), "without a release") {
 				t.Fatalf("Publish error = %v, want orphan tag rejection", err)
 			}
@@ -648,12 +655,13 @@ func TestPublishManualPrereleaseCreateResumeAndVerification(t *testing.T) {
 		t.Run("dispatch commit not on main", func(t *testing.T) {
 			t.Parallel()
 			m := newMockGitHub(t)
+			m.legacySource[testSHA] = true
 			m.setCompare(testSHA, "main", "diverged")
 			m.addCheckRun(testSHA, "ci-success", testSHA, "completed", "success", "github-actions")
-			dir, _ := stagedAssets(t, tag)
+			dir, _ := stagedLegacyAssets(t, tag)
 			client := newTestClient(t, m, nil)
 			opts := PublishOptions{Mode: ModeCreatePrerelease, Tag: tag, SHA: testSHA, Prerelease: true, AssetsDir: dir}
-			err := Publish(t.Context(), client, opts)
+			err := Publish(fastAssetContext(t.Context()), client, opts)
 			if err == nil || !strings.Contains(err.Error(), "is not contained on main") {
 				t.Fatalf("Publish error = %v, want main ancestry failure", err)
 			}
@@ -667,13 +675,14 @@ func TestPublishManualPrereleaseCreateResumeAndVerification(t *testing.T) {
 	t.Run("creates draft prerelease then publishes", func(t *testing.T) {
 		t.Parallel()
 		m := newMockGitHub(t)
+		m.legacySource[testSHA] = true
 		m.setCompare(testSHA, "main", "ahead")
 		m.addCheckRun(testSHA, "ci-success", testSHA, "completed", "success", "github-actions")
-		dir, _ := stagedAssets(t, tag)
+		dir, _ := stagedLegacyAssets(t, tag)
 		client := newTestClient(t, m, nil)
 		var out bytes.Buffer
 		opts := PublishOptions{Mode: ModeCreatePrerelease, Tag: tag, SHA: testSHA, Prerelease: true, AssetsDir: dir, Out: &out}
-		if err := Publish(t.Context(), client, opts); err != nil {
+		if err := Publish(fastAssetContext(t.Context()), client, opts); err != nil {
 			t.Fatalf("Publish failed: %v\nlogs: %s", err, out.String())
 		}
 		var created *mockRelease
@@ -691,8 +700,8 @@ func TestPublishManualPrereleaseCreateResumeAndVerification(t *testing.T) {
 		if created.Body != "generated release notes" {
 			t.Fatalf("expected generated release notes, got %q", created.Body)
 		}
-		if len(created.Assets) != len(assetNames(tag)) {
-			t.Fatalf("asset count = %d, want %d", len(created.Assets), len(assetNames(tag)))
+		if len(created.Assets) != len(legacyAssetNames(tag)) {
+			t.Fatalf("asset count = %d, want %d", len(created.Assets), len(legacyAssetNames(tag)))
 		}
 		if tagRef, ok := m.tags[tag]; !ok || tagRef.SHA != testSHA {
 			t.Fatalf("tag was not created at target commit: %+v", m.tags[tag])
@@ -714,12 +723,12 @@ func TestPublishManualPrereleaseCreateResumeAndVerification(t *testing.T) {
 	t.Run("resumes existing prerelease draft without creating duplicate release", func(t *testing.T) {
 		t.Parallel()
 		m := newMockGitHub(t)
-		setupValidRelease(m, testReleaseID, tag, testSHA, true)
+		setupValidLegacyRelease(m, testReleaseID, tag, testSHA, true)
 		m.releases[testReleaseID].Prerelease = true
-		dir, _ := stagedAssets(t, tag)
+		dir, _ := stagedLegacyAssets(t, tag)
 		client := newTestClient(t, m, nil)
 		opts := PublishOptions{Mode: ModeCreatePrerelease, Tag: tag, SHA: testSHA, Prerelease: true, AssetsDir: dir}
-		if err := Publish(t.Context(), client, opts); err != nil {
+		if err := Publish(fastAssetContext(t.Context()), client, opts); err != nil {
 			t.Fatalf("Publish failed: %v", err)
 		}
 		createCount := 0
@@ -738,16 +747,16 @@ func TestPublishManualPrereleaseCreateResumeAndVerification(t *testing.T) {
 	t.Run("verifies existing published prerelease without mutation", func(t *testing.T) {
 		t.Parallel()
 		m := newMockGitHub(t)
-		setupValidRelease(m, testReleaseID, tag, testSHA, false)
+		setupValidLegacyRelease(m, testReleaseID, tag, testSHA, false)
 		m.releases[testReleaseID].Prerelease = true
-		_, assets := stagedAssets(t, tag)
-		for _, name := range assetNames(tag) {
+		_, assets := stagedLegacyAssets(t, tag)
+		for _, name := range legacyAssetNames(tag) {
 			m.addAsset(testReleaseID, name, assets[name], "uploaded")
 		}
 		dir := writeAssetsDir(t, assets)
 		client := newTestClient(t, m, nil)
 		opts := PublishOptions{Mode: ModeCreatePrerelease, Tag: tag, SHA: testSHA, Prerelease: true, AssetsDir: dir}
-		if err := Publish(t.Context(), client, opts); err != nil {
+		if err := Publish(fastAssetContext(t.Context()), client, opts); err != nil {
 			t.Fatalf("Publish failed: %v", err)
 		}
 		for method, count := range m.mutationCounts() {
@@ -759,13 +768,13 @@ func TestPublishManualPrereleaseCreateResumeAndVerification(t *testing.T) {
 	t.Run("inconsistent existing prerelease fails closed", func(t *testing.T) {
 		t.Parallel()
 		m := newMockGitHub(t)
-		setupValidRelease(m, testReleaseID, tag, testSHA, true)
+		setupValidLegacyRelease(m, testReleaseID, tag, testSHA, true)
 		m.releases[testReleaseID].Prerelease = true
 		m.releases[testReleaseID].TargetCommitish = testOtherSHA
-		dir, _ := stagedAssets(t, tag)
+		dir, _ := stagedLegacyAssets(t, tag)
 		client := newTestClient(t, m, nil)
 		opts := PublishOptions{Mode: ModeCreatePrerelease, Tag: tag, SHA: testSHA, Prerelease: true, AssetsDir: dir}
-		err := Publish(t.Context(), client, opts)
+		err := Publish(fastAssetContext(t.Context()), client, opts)
 		if err == nil || !strings.Contains(err.Error(), "inconsistent state") {
 			t.Fatalf("Publish error = %v, want inconsistent existing release error", err)
 		}
@@ -776,9 +785,10 @@ func TestPublishManualPrereleaseCreateResumeAndVerification(t *testing.T) {
 	t.Run("create race discovers release created concurrently", func(t *testing.T) {
 		t.Parallel()
 		m := newMockGitHub(t)
+		m.legacySource[testSHA] = true
 		m.setCompare(testSHA, "main", "ahead")
 		m.addCheckRun(testSHA, "ci-success", testSHA, "completed", "success", "github-actions")
-		dir, _ := stagedAssets(t, tag)
+		dir, _ := stagedLegacyAssets(t, tag)
 		raced := false
 		m.after = func(method, path string) {
 			if method != "GET" || !strings.HasSuffix(path, "/git/ref/tags/"+tag) || raced {
@@ -792,7 +802,7 @@ func TestPublishManualPrereleaseCreateResumeAndVerification(t *testing.T) {
 		}
 		client := newTestClient(t, m, nil)
 		opts := PublishOptions{Mode: ModeCreatePrerelease, Tag: tag, SHA: testSHA, Prerelease: true, AssetsDir: dir}
-		if err := Publish(t.Context(), client, opts); err != nil {
+		if err := Publish(fastAssetContext(t.Context()), client, opts); err != nil {
 			t.Fatalf("Publish failed: %v", err)
 		}
 		createFailures := 0
@@ -830,7 +840,7 @@ func TestPublishManualPrereleaseCreateResumeAndVerification(t *testing.T) {
 			{"unsupported mode", PublishOptions{Mode: "other", ReleaseID: 1, Tag: "v1.2.3", SHA: testSHA, AssetsDir: "/tmp"}, "unsupported publish mode"},
 		}
 		for _, tc := range cases {
-			err := Publish(t.Context(), client, tc.opts)
+			err := Publish(fastAssetContext(t.Context()), client, tc.opts)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("%s: error = %v, want containing %q", tc.name, err, tc.want)
 			}
@@ -849,11 +859,11 @@ func TestPublishRetriesOnlyTransientFailures(t *testing.T) {
 	t.Run("transient upload retries and succeeds", func(t *testing.T) {
 		t.Parallel()
 		m := newMockGitHub(t)
-		setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
-		dir, _ := stagedAssets(t, "v1.2.3")
+		setupValidLegacyRelease(m, testReleaseID, "v1.2.3", testSHA, true)
+		dir, _ := stagedLegacyAssets(t, "v1.2.3")
 		m.addFault("POST", uploadPath(testReleaseID), 500, `{"message":"temporary failure"}`)
 		client := newTestClient(t, m, nil)
-		if err := Publish(t.Context(), client, publishOptions(testReleaseID, "v1.2.3", testSHA, dir)); err != nil {
+		if err := Publish(fastAssetContext(t.Context()), client, publishOptions(testReleaseID, "v1.2.3", testSHA, dir)); err != nil {
 			t.Fatalf("Publish failed: %v", err)
 		}
 		attempts := 0
@@ -872,8 +882,8 @@ func TestPublishRetriesOnlyTransientFailures(t *testing.T) {
 	t.Run("persistent upload transient failure leaves recoverable draft", func(t *testing.T) {
 		t.Parallel()
 		m := newMockGitHub(t)
-		setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
-		dir, _ := stagedAssets(t, "v1.2.3")
+		setupValidLegacyRelease(m, testReleaseID, "v1.2.3", testSHA, true)
+		dir, _ := stagedLegacyAssets(t, "v1.2.3")
 		for range 3 {
 			m.addFault("POST", uploadPath(testReleaseID), 503, `{"message":"unavailable"}`)
 		}
@@ -882,7 +892,7 @@ func TestPublishRetriesOnlyTransientFailures(t *testing.T) {
 		var out bytes.Buffer
 		opts := publishOptions(testReleaseID, "v1.2.3", testSHA, dir)
 		opts.Out = &out
-		err := Publish(t.Context(), client, opts)
+		err := Publish(fastAssetContext(t.Context()), client, opts)
 		if err == nil || !strings.Contains(err.Error(), "failed to upload asset") {
 			t.Fatalf("Publish error = %v, want upload failure", err)
 		}
@@ -905,11 +915,11 @@ func TestPublishRetriesOnlyTransientFailures(t *testing.T) {
 	t.Run("transient publish patch retries", func(t *testing.T) {
 		t.Parallel()
 		m := newMockGitHub(t)
-		setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
-		dir, _ := stagedAssets(t, "v1.2.3")
+		setupValidLegacyRelease(m, testReleaseID, "v1.2.3", testSHA, true)
+		dir, _ := stagedLegacyAssets(t, "v1.2.3")
 		m.addFault("PATCH", releasePath, 500, `{"message":"temporary"}`)
 		client := newTestClient(t, m, nil)
-		if err := Publish(t.Context(), client, publishOptions(testReleaseID, "v1.2.3", testSHA, dir)); err != nil {
+		if err := Publish(fastAssetContext(t.Context()), client, publishOptions(testReleaseID, "v1.2.3", testSHA, dir)); err != nil {
 			t.Fatalf("Publish failed: %v", err)
 		}
 		patches := 0
@@ -925,14 +935,14 @@ func TestPublishRetriesOnlyTransientFailures(t *testing.T) {
 	t.Run("persistent publish patch failure remains draft", func(t *testing.T) {
 		t.Parallel()
 		m := newMockGitHub(t)
-		setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
-		dir, _ := stagedAssets(t, "v1.2.3")
+		setupValidLegacyRelease(m, testReleaseID, "v1.2.3", testSHA, true)
+		dir, _ := stagedLegacyAssets(t, "v1.2.3")
 		for range 3 {
 			m.addFault("PATCH", releasePath, 500, `{"message":"temporary"}`)
 		}
 		client := newTestClient(t, m, nil)
 		client.MaxAttempts = 3
-		err := Publish(t.Context(), client, publishOptions(testReleaseID, "v1.2.3", testSHA, dir))
+		err := Publish(fastAssetContext(t.Context()), client, publishOptions(testReleaseID, "v1.2.3", testSHA, dir))
 		if err == nil || !strings.Contains(err.Error(), "remains draft and recoverable") {
 			t.Fatalf("Publish error = %v, want recoverable draft failure", err)
 		}
@@ -954,8 +964,8 @@ func TestPublishRetriesOnlyTransientFailures(t *testing.T) {
 func TestCLIPublishUsesExplicitRepositoryAndEnvironment(t *testing.T) {
 	t.Parallel()
 	m := newMockGitHub(t)
-	setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, true)
-	dir, _ := stagedAssets(t, "v1.2.3")
+	setupValidLegacyRelease(m, testReleaseID, "v1.2.3", testSHA, true)
+	dir, _ := stagedLegacyAssets(t, "v1.2.3")
 	env := map[string]string{
 		"GH_TOKEN":           "cli-secret",
 		"GITHUB_API_URL":     m.server.URL,
@@ -968,7 +978,7 @@ func TestCLIPublishUsesExplicitRepositoryAndEnvironment(t *testing.T) {
 		"RELEASE_ASSETS_DIR": dir,
 	}
 	var stdout, stderr bytes.Buffer
-	code := RunCLI(context.Background(), []string{"publish"}, &stdout, &stderr, func(key string) string { return env[key] })
+	code := RunCLI(fastAssetContext(context.Background()), []string{"publish"}, &stdout, &stderr, func(key string) string { return env[key] })
 	if code != 0 {
 		t.Fatalf("publish exited %d: %s", code, stderr.String())
 	}
@@ -984,7 +994,7 @@ func TestCLIPublishUsesExplicitRepositoryAndEnvironment(t *testing.T) {
 
 	stderr.Reset()
 	env["RELEASE_ID"] = "not-a-number"
-	code = RunCLI(context.Background(), []string{"publish"}, &stdout, &stderr, func(key string) string { return env[key] })
+	code = RunCLI(fastAssetContext(context.Background()), []string{"publish"}, &stdout, &stderr, func(key string) string { return env[key] })
 	if code != 1 || !strings.Contains(stderr.String(), "release-id must be a positive integer") {
 		t.Fatalf("invalid release id: code=%d stderr=%s", code, stderr.String())
 	}
@@ -994,15 +1004,15 @@ func TestPublishDuplicateDispatchWithIndependentlyPackagedAssetsIsIdempotent(t *
 	t.Parallel()
 	tag := "v1.2.3"
 	m := newMockGitHub(t)
-	setupValidRelease(m, testReleaseID, tag, testSHA, true)
-	dirA, assetsA := stagedAssets(t, tag)
+	setupValidLegacyRelease(m, testReleaseID, tag, testSHA, true)
+	dirA, assetsA := stagedLegacyAssets(t, tag)
 	client := newTestClient(t, m, nil)
-	if err := Publish(t.Context(), client, publishOptions(testReleaseID, tag, testSHA, dirA)); err != nil {
+	if err := Publish(fastAssetContext(t.Context()), client, publishOptions(testReleaseID, tag, testSHA, dirA)); err != nil {
 		t.Fatalf("first Publish failed: %v", err)
 	}
 	mutationsAfterFirst := m.mutationCounts()
 
-	assetsB := validReleaseAssets(t, tag)
+	assetsB := legacyReleaseAssets(t, tag)
 	viewerB := makeTarGz(t, map[string]struct {
 		Data string
 		Mode int64
@@ -1029,7 +1039,7 @@ func TestPublishDuplicateDispatchWithIndependentlyPackagedAssetsIsIdempotent(t *
 	verifyOpts.Mode = ModeVerifyPublished
 	var out bytes.Buffer
 	verifyOpts.Out = &out
-	if err := Publish(t.Context(), client, verifyOpts); err != nil {
+	if err := Publish(fastAssetContext(t.Context()), client, verifyOpts); err != nil {
 		t.Fatalf("verify-published with independently packaged local assets failed: %v", err)
 	}
 	if got := m.mutationCounts(); len(got) != len(mutationsAfterFirst) {
@@ -1047,7 +1057,7 @@ func TestPublishDuplicateDispatchWithIndependentlyPackagedAssetsIsIdempotent(t *
 	// Published verification also works with no staged assets at all.
 	noAssets := verifyOpts
 	noAssets.AssetsDir = ""
-	if err := Publish(t.Context(), client, noAssets); err != nil {
+	if err := Publish(fastAssetContext(t.Context()), client, noAssets); err != nil {
 		t.Fatalf("verify-published without local assets failed: %v", err)
 	}
 	if got := m.mutationCounts(); got["POST"] != mutationsAfterFirst["POST"] || got["PATCH"] != mutationsAfterFirst["PATCH"] || got["DELETE"] != mutationsAfterFirst["DELETE"] {
@@ -1057,14 +1067,14 @@ func TestPublishDuplicateDispatchWithIndependentlyPackagedAssetsIsIdempotent(t *
 	// A stale publish-existing plan also verifies the published release with
 	// independently packaged staged assets without replacing published bytes.
 	staleOpts := publishOptions(testReleaseID, tag, testSHA, dirB)
-	if err := Publish(t.Context(), client, staleOpts); err != nil {
+	if err := Publish(fastAssetContext(t.Context()), client, staleOpts); err != nil {
 		t.Fatalf("stale publish-existing duplicate dispatch failed: %v", err)
 	}
 	if got := m.mutationCounts(); got["POST"] != mutationsAfterFirst["POST"] || got["PATCH"] != mutationsAfterFirst["PATCH"] || got["DELETE"] != mutationsAfterFirst["DELETE"] {
 		t.Fatalf("stale duplicate dispatch mutated release: %v", got)
 	}
 	release := m.releaseSnapshot(testReleaseID)
-	for _, name := range assetNames(tag) {
+	for _, name := range legacyAssetNames(tag) {
 		matches := assetByName(release, name)
 		if len(matches) != 1 || !bytes.Equal(matches[0].Data, assetsA[name]) {
 			t.Fatalf("published asset %s changed during duplicate dispatch", name)

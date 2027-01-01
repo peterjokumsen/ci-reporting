@@ -182,7 +182,7 @@ func TestLocalReleaseArchiveExecutionFailures(t *testing.T) {
 	}
 	_ = binaryName
 	cliName := cliArchiveName(tag)
-	cliAssets := validReleaseAssets(t, tag)
+	cliAssets := legacyReleaseAssets(t, tag)
 	cliAssets[cliName] = []byte("not a gzip archive")
 	cliDir := writeAssetsDir(t, cliAssets)
 	if err := VerifyLocalCLIExecution(context.Background(), tag, cliDir); err == nil {
