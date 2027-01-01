@@ -20,6 +20,7 @@ var (
 )
 
 func TestRootReadmeLength(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	content := strings.TrimRight(readContractFile(t, root, "README.md"), "\r\n")
 	lines := strings.Count(content, "\n") + 1
@@ -29,6 +30,7 @@ func TestRootReadmeLength(t *testing.T) {
 }
 
 func TestQuickstartDeploymentRequiresTrustedSource(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	content := readContractFile(t, root, "docs/quickstart.md")
 	requireText(t, "docs/quickstart.md", content,
@@ -41,6 +43,7 @@ func TestQuickstartDeploymentRequiresTrustedSource(t *testing.T) {
 }
 
 func TestMinimalWorkflowSnippetsAreSynchronized(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	canonical := strings.TrimSpace(readContractFile(t, root, "examples/consumer-repo/.github/workflows/minimal-report.yml"))
 	for _, relative := range []string{"README.md", "docs/quickstart.md"} {
@@ -53,6 +56,7 @@ func TestMinimalWorkflowSnippetsAreSynchronized(t *testing.T) {
 }
 
 func TestDocumentationLinksAndAnchors(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	files := []string{
 		"README.md",

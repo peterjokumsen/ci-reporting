@@ -8,10 +8,17 @@ documented in [workflows.md](workflows.md) and [web/README.md](../web/README.md)
 ## CI evidence
 
 The authoritative `ci` workflow separates compilation (`build`, `web`) from
-unit tests (`go-test`, `web-test`) so both pairs run concurrently. SonarCloud
-consumes only the two unit-test coverage artifacts, and `ci-success` requires
-success of every mandatory job. Evidence is produced alongside the required
-`ci-success` gate; this does not change consumer contracts.
+unit tests (`go-test`, `web-test`) so both pairs run concurrently. Ordinary Go
+tests stay fast using native `go test`; full cross-platform release rehearsals
+and packaged standalone preflights live behind the `release_validation` build
+tag in the `release-validation` job. That job runs them only when
+`scripts/detect-release-validation.sh` detects release-relevant changes
+(including shared Go/script/web/workflow dependencies), fails closed on
+detection errors, and `publish-release.yml` runs the same validation before
+packaging. SonarCloud consumes only the two unit-test coverage artifacts, and
+`ci-success` requires success of every mandatory job. Evidence is produced
+alongside the required `ci-success` gate; this does not change consumer
+contracts.
 
 | Artifact | Produced by | Contents | Retention |
 |---|---|---|---|

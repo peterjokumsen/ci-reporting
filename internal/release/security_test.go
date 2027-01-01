@@ -14,9 +14,11 @@ import (
 )
 
 func TestLoadAndVerifyLocalAssetsRejectsSymlinksAndExtraCLIEntries(t *testing.T) {
+	t.Parallel()
 	tag := "v1.2.3"
 	t.Run("symlinked expected asset", func(t *testing.T) {
-		dir, assets := stagedAssets(t, tag)
+		t.Parallel()
+		dir, assets := stagedLegacyAssets(t, tag)
 		viewer := viewerArchiveName(tag)
 		realPath := filepath.Join(t.TempDir(), viewer)
 		if err := os.WriteFile(realPath, assets[viewer], 0o644); err != nil {
@@ -33,7 +35,8 @@ func TestLoadAndVerifyLocalAssetsRejectsSymlinksAndExtraCLIEntries(t *testing.T)
 		}
 	})
 	t.Run("extra cli archive entry", func(t *testing.T) {
-		assets := validReleaseAssets(t, tag)
+		t.Parallel()
+		assets := legacyReleaseAssets(t, tag)
 		cli := cliArchiveName(tag)
 		archive := makeTarGz(t, map[string]struct {
 			Data string
@@ -50,7 +53,9 @@ func TestLoadAndVerifyLocalAssetsRejectsSymlinksAndExtraCLIEntries(t *testing.T)
 }
 
 func TestClientBlocksUntrustedHostsAndRedactsResponseSecrets(t *testing.T) {
+	t.Parallel()
 	t.Run("untrusted absolute url", func(t *testing.T) {
+		t.Parallel()
 		client, err := NewClient(testRepo, "super-secret-token")
 		if err != nil {
 			t.Fatal(err)
@@ -66,6 +71,7 @@ func TestClientBlocksUntrustedHostsAndRedactsResponseSecrets(t *testing.T) {
 		}
 	})
 	t.Run("malicious upload url does not receive token", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		client := newTestClient(t, m, nil)
 		release := &Release{ID: 42, UploadURL: "https://evil.example/uploads{?name,label}"}
@@ -78,6 +84,7 @@ func TestClientBlocksUntrustedHostsAndRedactsResponseSecrets(t *testing.T) {
 		}
 	})
 	t.Run("response message cannot echo token", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		m.addFault("GET", "/repos/"+testRepo+"/releases/500898224", 403, `{"message":"echo test-secret-token-value"}`)
 		client := newTestClient(t, m, nil)
@@ -87,6 +94,7 @@ func TestClientBlocksUntrustedHostsAndRedactsResponseSecrets(t *testing.T) {
 		}
 	})
 	t.Run("limited response reader rejects overflow", func(t *testing.T) {
+		t.Parallel()
 		if _, err := readLimited(bytes.NewReader([]byte("12345")), 4); err == nil || !strings.Contains(err.Error(), "exceeds 4 bytes") {
 			t.Fatalf("readLimited error = %v", err)
 		}
@@ -100,13 +108,14 @@ func TestClientBlocksUntrustedHostsAndRedactsResponseSecrets(t *testing.T) {
 }
 
 func TestVerifyRemoteAssetsRejectsTruncatedDownload(t *testing.T) {
+	t.Parallel()
 	m := newMockGitHub(t)
-	setupValidRelease(m, testReleaseID, "v1.2.3", testSHA, false)
-	assets := validReleaseAssets(t, "v1.2.3")
+	setupValidLegacyRelease(m, testReleaseID, "v1.2.3", testSHA, false)
+	assets := legacyReleaseAssets(t, "v1.2.3")
 	viewer := viewerArchiveName("v1.2.3")
 	asset := m.addAsset(testReleaseID, viewer, assets[viewer], "uploaded")
 	asset.SizeOverride = int64(len(assets[viewer]) + 1)
-	for _, name := range assetNames("v1.2.3")[1:] {
+	for _, name := range legacyAssetNames("v1.2.3")[1:] {
 		m.addAsset(testReleaseID, name, assets[name], "uploaded")
 	}
 	client := newTestClient(t, m, nil)
@@ -114,13 +123,14 @@ func TestVerifyRemoteAssetsRejectsTruncatedDownload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = verifyRemoteAssets(context.Background(), client, release, "v1.2.3", AssetContractStandalone, nil, nil)
+	_, err = verifyRemoteAssets(context.Background(), client, release, "v1.2.3", AssetContractLegacy, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "is incomplete") {
 		t.Fatalf("verifyRemoteAssets error = %v, want incomplete asset rejection", err)
 	}
 }
 
 func TestReleaseClientRequiresHTTPSRestrictsRedirectsAndRedactsSignedURLs(t *testing.T) {
+	t.Parallel()
 	client, err := NewClient(testRepo, "raw-secret-token")
 	if err != nil {
 		t.Fatal(err)
@@ -137,6 +147,7 @@ func TestReleaseClientRequiresHTTPSRestrictsRedirectsAndRedactsSignedURLs(t *tes
 	}
 
 	t.Run("redirect to untrusted host rejected for normal requests", func(t *testing.T) {
+		t.Parallel()
 		transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return &http.Response{
 				StatusCode: http.StatusFound,
@@ -156,6 +167,7 @@ func TestReleaseClientRequiresHTTPSRestrictsRedirectsAndRedactsSignedURLs(t *tes
 	})
 
 	t.Run("asset redirects strip credentials on untrusted HTTPS host", func(t *testing.T) {
+		t.Parallel()
 		requests := 0
 		transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			requests++
@@ -186,6 +198,7 @@ func TestReleaseClientRequiresHTTPSRestrictsRedirectsAndRedactsSignedURLs(t *tes
 	})
 
 	t.Run("transport error redacts signed URL query and token", func(t *testing.T) {
+		t.Parallel()
 		transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return nil, &url.Error{Op: "Get", URL: "https://api.github.com/repos/o/r/releases/1?signature=secret&token=raw-secret-token", Err: errors.New("dial failed raw-secret-token")}
 		})
@@ -207,7 +220,9 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
 func TestReleaseClientDefensiveBranches(t *testing.T) {
+	t.Parallel()
 	t.Run("invalid base url and scheme", func(t *testing.T) {
+		t.Parallel()
 		c := &Client{BaseURL: "://invalid"}
 		if _, err := c.resolveURL("/x"); err == nil {
 			t.Fatal("invalid base URL should fail")
@@ -221,6 +236,7 @@ func TestReleaseClientDefensiveBranches(t *testing.T) {
 		}
 	})
 	t.Run("enterprise uploads host allowed", func(t *testing.T) {
+		t.Parallel()
 		c := &Client{BaseURL: "https://api.enterprise.example"}
 		if !c.allowedAbsoluteHost("uploads.enterprise.example") || !c.allowedAbsoluteHost("API.ENTERPRISE.EXAMPLE") {
 			t.Fatal("expected enterprise API/uploads hosts to be allowed")
@@ -230,11 +246,13 @@ func TestReleaseClientDefensiveBranches(t *testing.T) {
 		}
 	})
 	t.Run("redirect policy blocks insecure userinfo and loops", func(t *testing.T) {
+		t.Parallel()
 		for name, location := range map[string]string{
 			"insecure": "http://evil.example/next",
 			"userinfo": "https://user:pass@api.github.com/next",
 		} {
 			t.Run(name, func(t *testing.T) {
+				t.Parallel()
 				transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 					return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": []string{location}}, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
 				})
@@ -253,6 +271,7 @@ func TestReleaseClientDefensiveBranches(t *testing.T) {
 		}
 	})
 	t.Run("base redirect policy error propagated", func(t *testing.T) {
+		t.Parallel()
 		transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": []string{"https://api.github.com/next"}}, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
 		})
@@ -263,6 +282,7 @@ func TestReleaseClientDefensiveBranches(t *testing.T) {
 		}
 	})
 	t.Run("plain transport error sanitized", func(t *testing.T) {
+		t.Parallel()
 		transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return nil, errors.New("plain failure raw-secret-token")
 		})
@@ -273,6 +293,7 @@ func TestReleaseClientDefensiveBranches(t *testing.T) {
 		}
 	})
 	t.Run("absolute URL trusted https and token redaction pattern", func(t *testing.T) {
+		t.Parallel()
 		c := &Client{BaseURL: "https://api.github.com"}
 		if _, err := c.resolveURL("https://api.github.com/x?q=1"); err != nil {
 			t.Fatalf("trusted absolute URL rejected: %v", err)
@@ -291,7 +312,7 @@ func TestReleaseClientDefensiveBranches(t *testing.T) {
 
 func TestVerifyLocalCLIExecutionRejectsVersionMismatchWithoutCredentials(t *testing.T) {
 	tag := "v1.2.3"
-	assets := validReleaseAssets(t, tag)
+	assets := legacyReleaseAssets(t, tag)
 	script := "#!/usr/bin/env bash\nset -euo pipefail\nif [[ -n \"${GH_TOKEN:-}${GITHUB_TOKEN:-}\" ]]; then echo leaked >&2; exit 9; fi\necho 'ci-report v9.9.9'\n"
 	replaceArchiveWithChecksum(t, assets, cliArchiveName(tag), makeTarGz(t, map[string]struct {
 		Data string
@@ -303,7 +324,7 @@ func TestVerifyLocalCLIExecutionRejectsVersionMismatchWithoutCredentials(t *test
 	}
 	// A matching executable succeeds even when the parent process has tokens in
 	// its environment because execution uses a scrubbed environment.
-	valid, _ := stagedAssets(t, tag)
+	valid, _ := stagedLegacyAssets(t, tag)
 	t.Setenv("GH_TOKEN", "parent-secret-token")
 	t.Setenv("GITHUB_TOKEN", "parent-secret-token")
 	if err := VerifyLocalCLIExecution(context.Background(), tag, valid); err != nil {
@@ -312,7 +333,9 @@ func TestVerifyLocalCLIExecutionRejectsVersionMismatchWithoutCredentials(t *test
 }
 
 func TestReleaseVerificationDefensiveBranches(t *testing.T) {
+	t.Parallel()
 	t.Run("remote asset snapshot identity and content checks", func(t *testing.T) {
+		t.Parallel()
 		expected := verifiedRemoteAssets{"a": {ID: 1, SHA256: "hash"}}
 		if err := verifyRemoteAssetSnapshot(expected, verifiedRemoteAssets{"a": {ID: 2, SHA256: "hash"}}); err == nil || !strings.Contains(err.Error(), "changed identity") {
 			t.Fatalf("identity change error = %v", err)
@@ -328,6 +351,7 @@ func TestReleaseVerificationDefensiveBranches(t *testing.T) {
 		}
 	})
 	t.Run("run archive script command error", func(t *testing.T) {
+		t.Parallel()
 		if _, err := runArchiveScript(context.Background(), "unknown-command"); err == nil || !strings.Contains(err.Error(), "Unknown archive verification command") {
 			t.Fatalf("unknown command error = %v", err)
 		}
@@ -336,6 +360,7 @@ func TestReleaseVerificationDefensiveBranches(t *testing.T) {
 		}
 	})
 	t.Run("verify local CLI execution rejects missing and symlink archives", func(t *testing.T) {
+		t.Parallel()
 		tag := "v1.2.3"
 		if err := VerifyLocalCLIExecution(context.Background(), tag, filepath.Join(t.TempDir(), "missing")); err == nil {
 			t.Fatal("missing CLI archive should fail")
@@ -343,7 +368,7 @@ func TestReleaseVerificationDefensiveBranches(t *testing.T) {
 		if err := VerifyLocalCLIExecution(context.Background(), "bad", t.TempDir()); err == nil {
 			t.Fatal("invalid tag should fail")
 		}
-		dir, assets := stagedAssets(t, tag)
+		dir, assets := stagedLegacyAssets(t, tag)
 		archive := cliArchiveName(tag)
 		realPath := filepath.Join(t.TempDir(), archive)
 		if err := os.WriteFile(realPath, assets[archive], 0o644); err != nil {
@@ -360,15 +385,16 @@ func TestReleaseVerificationDefensiveBranches(t *testing.T) {
 		}
 	})
 	t.Run("remote asset metadata edge cases", func(t *testing.T) {
+		t.Parallel()
 		tag := "v1.2.3"
 		m := newMockGitHub(t)
-		setupValidRelease(m, testReleaseID, tag, testSHA, false)
-		assets := validReleaseAssets(t, tag)
-		for _, name := range assetNames(tag) {
+		setupValidLegacyRelease(m, testReleaseID, tag, testSHA, false)
+		assets := legacyReleaseAssets(t, tag)
+		for _, name := range legacyAssetNames(tag) {
 			m.addAsset(testReleaseID, name, assets[name], "uploaded")
 		}
 		client := newTestClient(t, m, nil)
-		if _, err := verifyRemoteAssets(context.Background(), client, nil, tag, AssetContractStandalone, nil, nil); err == nil || !strings.Contains(err.Error(), "identity") {
+		if _, err := verifyRemoteAssets(context.Background(), client, nil, tag, AssetContractLegacy, nil, nil); err == nil || !strings.Contains(err.Error(), "identity") {
 			t.Fatalf("nil release error = %v", err)
 		}
 		release, err := client.GetReleaseByID(context.Background(), testReleaseID)
@@ -376,45 +402,46 @@ func TestReleaseVerificationDefensiveBranches(t *testing.T) {
 			t.Fatal(err)
 		}
 		release.Assets[0].State = "starter"
-		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, AssetContractStandalone, nil, nil); err == nil || !strings.Contains(err.Error(), "expected uploaded") {
+		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, AssetContractLegacy, nil, nil); err == nil || !strings.Contains(err.Error(), "expected uploaded") {
 			t.Fatalf("asset state error = %v", err)
 		}
 		release.Assets[0].State = ""
-		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, AssetContractStandalone, nil, nil); err == nil || !strings.Contains(err.Error(), "expected uploaded") {
+		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, AssetContractLegacy, nil, nil); err == nil || !strings.Contains(err.Error(), "expected uploaded") {
 			t.Fatalf("missing asset state error = %v", err)
 		}
 		release.Assets[0].State = "uploaded"
 		release.Assets[0].Size = 0
-		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, AssetContractStandalone, nil, nil); err == nil || !strings.Contains(err.Error(), "invalid size") {
+		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, AssetContractLegacy, nil, nil); err == nil || !strings.Contains(err.Error(), "invalid size") {
 			t.Fatalf("zero asset size error = %v", err)
 		}
 		release.Assets[0].Size = 999999
-		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, AssetContractStandalone, nil, nil); err == nil || !strings.Contains(err.Error(), "is incomplete") {
+		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, AssetContractLegacy, nil, nil); err == nil || !strings.Contains(err.Error(), "is incomplete") {
 			t.Fatalf("asset size error = %v", err)
 		}
-		release.Assets[0].Size = int64(len(assets[assetNames(tag)[0]]))
+		release.Assets[0].Size = int64(len(assets[legacyAssetNames(tag)[0]]))
 		release.Assets[0].Digest = "md5:bad"
-		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, AssetContractStandalone, nil, nil); err == nil || !strings.Contains(err.Error(), "invalid digest") {
+		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, AssetContractLegacy, nil, nil); err == nil || !strings.Contains(err.Error(), "invalid digest") {
 			t.Fatalf("invalid digest error = %v", err)
 		}
 		release.Assets[0].Digest = "sha256:" + strings.Repeat("0", 64)
-		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, AssetContractStandalone, nil, nil); err == nil || !strings.Contains(err.Error(), "digest does not match") {
+		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, AssetContractLegacy, nil, nil); err == nil || !strings.Contains(err.Error(), "digest does not match") {
 			t.Fatalf("digest mismatch error = %v", err)
 		}
 		release.Assets[0].Digest = ""
 		release.Assets[0].Size = 0
 		release.Assets[0].State = "uploaded"
-		release.Assets[0].Size = int64(len(assets[assetNames(tag)[0]]))
-		local := validReleaseAssets(t, tag)
-		local[assetNames(tag)[0]] = []byte("different")
-		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, AssetContractStandalone, local, nil); err == nil || !strings.Contains(err.Error(), "does not match the verified staged asset") {
+		release.Assets[0].Size = int64(len(assets[legacyAssetNames(tag)[0]]))
+		local := legacyReleaseAssets(t, tag)
+		local[legacyAssetNames(tag)[0]] = []byte("different")
+		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, AssetContractLegacy, local, nil); err == nil || !strings.Contains(err.Error(), "does not match the verified staged asset") {
 			t.Fatalf("local mismatch error = %v", err)
 		}
-		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, AssetContractStandalone, assets, io.Discard); err != nil {
+		if _, err := verifyRemoteAssets(context.Background(), client, release, tag, AssetContractLegacy, assets, io.Discard); err != nil {
 			t.Fatalf("valid remote verification failed: %v", err)
 		}
 	})
 	t.Run("archive script extraction failure paths", func(t *testing.T) {
+		t.Parallel()
 		root := t.TempDir()
 		missing := filepath.Join(root, "missing.tar.gz")
 		if _, err := runArchiveScript(context.Background(), "extract-tar-gz", missing, filepath.Join(root, "out"), "fixture"); err == nil {

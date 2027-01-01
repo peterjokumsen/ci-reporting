@@ -66,7 +66,7 @@ func TestRepositoryConfigMatchesEmbeddedScannerPinCIAndProperties(t *testing.T) 
 		"path: coverage-web.info",
 		"coverage/go",
 		"coverage/web",
-		"needs: [build, go-format, go-test, web, web-test, sonar, e2e]",
+		"needs: [build, go-format, go-test, release-validation, web, web-test, sonar, e2e]",
 	} {
 		if !strings.Contains(workflow, required) {
 			t.Errorf("ci.yml missing %q", required)

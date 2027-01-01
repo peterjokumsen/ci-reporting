@@ -11,6 +11,7 @@ import (
 )
 
 func TestDocumentationCoversCLIAndWorkflowBehavior(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 
 	mainGo := readContractFile(t, root, "cmd/ci-report/main.go")
@@ -154,6 +155,7 @@ func TestDocumentationCoversCLIAndWorkflowBehavior(t *testing.T) {
 }
 
 func TestExampleConsumerFilesArePresentAndIndependent(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	for _, relative := range []string{
 		"examples/consumer-repo/.github/workflows/ci-report.yml",
@@ -172,6 +174,7 @@ func TestExampleConsumerFilesArePresentAndIndependent(t *testing.T) {
 }
 
 func TestMinimalConsumerExampleAndProgressiveConfig(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	minimal := readContractFile(t, root, "examples/consumer-repo/.github/workflows/minimal-report.yml")
 	requireText(t, "minimal example workflow", minimal,
@@ -237,6 +240,7 @@ func TestMinimalConsumerExampleAndProgressiveConfig(t *testing.T) {
 }
 
 func TestREADMEWorkflowBadges(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	readme := readContractFile(t, root, "README.md")
 	for _, workflow := range []string{
@@ -248,6 +252,7 @@ func TestREADMEWorkflowBadges(t *testing.T) {
 }
 
 func TestTroubleshootingDocumentsStatesDiagnosticsAndReplay(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	troubleshooting := readContractFile(t, root, "docs/troubleshooting.md")
 	requireText(t, "docs/troubleshooting.md", troubleshooting,

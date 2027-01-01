@@ -19,6 +19,7 @@ func replaceArchiveWithChecksum(t *testing.T, assets map[string][]byte, archive 
 }
 
 func TestAssetVerificationRejectsMalformedArchivesAndChecksums(t *testing.T) {
+	t.Parallel()
 	tag := "v1.2.3"
 	viewer := viewerArchiveName(tag)
 	cli := cliArchiveName(tag)
@@ -133,7 +134,8 @@ func TestAssetVerificationRejectsMalformedArchivesAndChecksums(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assets := validReleaseAssets(t, tag)
+			t.Parallel()
+			assets := legacyReleaseAssets(t, tag)
 			tc.mutate(assets)
 			err := verifyAssetSet(t.Context(), tag, assets)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -168,6 +170,7 @@ func makeRawTarGz(t *testing.T, headers []*tar.Header) []byte {
 }
 
 func TestArchiveScriptRejectsUnsafeArchiveEntries(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		headers []*tar.Header
@@ -196,6 +199,7 @@ func TestArchiveScriptRejectsUnsafeArchiveEntries(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			archive := filepath.Join(root, "fixture.tar.gz")
 			if err := os.WriteFile(archive, makeRawTarGz(t, tc.headers), 0o644); err != nil {
@@ -210,9 +214,11 @@ func TestArchiveScriptRejectsUnsafeArchiveEntries(t *testing.T) {
 }
 
 func TestClientErrorClassificationAndResponseDecoding(t *testing.T) {
+	t.Parallel()
 	releasePath := "/repos/" + testRepo + "/releases/500898224"
 
 	t.Run("unauthorized is permission error", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		m.addFault("GET", releasePath, 401, `{"message":"Bad credentials"}`)
 		client := newTestClient(t, m, nil)
@@ -222,6 +228,7 @@ func TestClientErrorClassificationAndResponseDecoding(t *testing.T) {
 		}
 	})
 	t.Run("too many requests is retried", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, "v0.1.0", testSHA, true)
 		m.addFault("GET", releasePath, 429, `{"message":"too many requests"}`)
@@ -241,6 +248,7 @@ func TestClientErrorClassificationAndResponseDecoding(t *testing.T) {
 		}
 	})
 	t.Run("retry-after 403 is rate limited and retried", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, "v0.1.0", testSHA, true)
 		m.addFaultWithHeaders("GET", releasePath, 403, `{"message":"secondary rate limit"}`, map[string]string{"Retry-After": "1"})
@@ -251,6 +259,7 @@ func TestClientErrorClassificationAndResponseDecoding(t *testing.T) {
 		}
 	})
 	t.Run("upload response decode error", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		client := newTestClient(t, m, nil)
 		release := &Release{ID: 42, UploadURL: m.server.URL + "/uploads/releases/42/assets{?name,label}"}
@@ -261,6 +270,7 @@ func TestClientErrorClassificationAndResponseDecoding(t *testing.T) {
 		}
 	})
 	t.Run("sendJSON marshal error and URL/helper branches", func(t *testing.T) {
+		t.Parallel()
 		client, err := NewClient(testRepo, "token")
 		if err != nil {
 			t.Fatal(err)
@@ -285,6 +295,7 @@ func TestClientErrorClassificationAndResponseDecoding(t *testing.T) {
 }
 
 func TestCheckRunPaginationFindsSuccessOnSecondPage(t *testing.T) {
+	t.Parallel()
 	m := newMockGitHub(t)
 	setupValidRelease(m, testReleaseID, "v0.1.0", testSHA, true)
 	m.checks[testSHA] = nil
@@ -309,6 +320,7 @@ func TestCheckRunPaginationFindsSuccessOnSecondPage(t *testing.T) {
 }
 
 func TestInvalidCommitAndCheckRunErrors(t *testing.T) {
+	t.Parallel()
 	m := newMockGitHub(t)
 	client := newTestClient(t, m, nil)
 	if err := validateCommit(context.Background(), client, "bad", "main"); err == nil || !strings.Contains(err.Error(), "invalid release commit SHA") {

@@ -34,6 +34,7 @@ func writeTestScreenshot(t *testing.T, path string) {
 }
 
 func TestRunBuildWithMetadataAndExpectedCoverage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	current := filepath.Join(root, "current")
 	writeTestScreenshot(t, filepath.Join(current, "consumer-app", "desktop", "ready.png"))
@@ -79,6 +80,7 @@ func contains(value, needle string) bool {
 }
 
 func TestRunAssembleWithAllOptions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	reportDir := filepath.Join(root, "report")
 	writeTestScreenshot(t, filepath.Join(root, "source.png"))
@@ -139,6 +141,7 @@ func TestRunVersion(t *testing.T) {
 }
 
 func TestRunCompareWritesResultsAndReport(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	current := filepath.Join(root, "current")
 	writeTestScreenshot(t, filepath.Join(current, "consumer-app", "desktop", "ready.png"))
@@ -296,6 +299,7 @@ exit 1
 }
 
 func TestRunCompareValidBaselineDetectsGenuineNewScreenshot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	baseline := filepath.Join(root, "baseline")
 	current := filepath.Join(root, "current")

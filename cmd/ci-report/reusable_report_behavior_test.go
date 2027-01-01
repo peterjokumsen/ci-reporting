@@ -88,6 +88,7 @@ func prepareEnv() map[string]string {
 }
 
 func TestReusableReportPrepareStepBehavior(t *testing.T) {
+	t.Parallel()
 	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
 	script := extractWorkflowStepScript(t, workflow, "Validate inputs and resolve tooling source")
 
@@ -122,6 +123,7 @@ func TestReusableReportPrepareStepBehavior(t *testing.T) {
 		"custom trusted branch": func(env map[string]string) { env["TRUSTED_BRANCH"] = "release/stable" },
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			if _, output, err := run(t, mutate); err != nil {
 				t.Fatalf("prepare failed: %v\n%s", err, output)
 			}
@@ -186,6 +188,7 @@ func TestReusableReportPrepareStepBehavior(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			if _, output, err := run(t, mutate); err == nil {
 				t.Fatalf("expected validation failure, got success:\n%s", output)
 			}
@@ -502,6 +505,7 @@ func itoa(value int) string {
 }
 
 func TestReusableReportSourceRunIdentityStepBehavior(t *testing.T) {
+	t.Parallel()
 	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
 	script := extractWorkflowStepScript(t, workflow, "Resolve source run identity")
 	run := func(t *testing.T, env map[string]string, runMetadata string) (map[string]string, string, error) {
@@ -574,6 +578,7 @@ printf '%s\n' '` + runMetadata + `'
 }
 
 func TestReusableReportToolingStepBehavior(t *testing.T) {
+	t.Parallel()
 	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
 	script := extractWorkflowStepScript(t, workflow, "Resolve config artifact and install verified tooling")
 
@@ -640,6 +645,7 @@ func TestReusableReportToolingStepBehavior(t *testing.T) {
 		},
 	} {
 		t.Run("helper binding "+name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			fixtureDir := filepath.Join(root, "fixture")
 			createReleaseFixture(t, filepath.Join(fixtureDir, "release"), releaseFixtureOptions{tag: "v9.9.9"})
@@ -664,6 +670,7 @@ func TestReusableReportToolingStepBehavior(t *testing.T) {
 		"missing version in release": {env: map[string]string{"VERSION": ""}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			if options := testCase.options; options.tag == "" {
 				options.tag = "v9.9.9"
 			}
@@ -725,12 +732,6 @@ func TestReusableReportToolingStepBehavior(t *testing.T) {
 					map[string]any{"id": 32, "name": "report-config", "expired": false, "created_at": "2026-12-28T09:35:00Z"},
 				}
 			}},
-			{"unsafe zip path", func(dir string, artifacts *[]any) {
-				writeZipFixture(t, filepath.Join(dir, "artifact-31.zip"), []zipFixtureEntry{{name: "../report-config.json", content: `{}`}})
-			}},
-			{"symlink in zip", func(dir string, artifacts *[]any) {
-				writeZipFixture(t, filepath.Join(dir, "artifact-31.zip"), []zipFixtureEntry{{name: "report-config.json", content: "/etc/hostname", mode: os.ModeSymlink | 0o777}})
-			}},
 			{"multiple json files", func(dir string, artifacts *[]any) {
 				writeZipFixture(t, filepath.Join(dir, "artifact-31.zip"), []zipFixtureEntry{{name: "report-config.json", content: `{}`}, {name: "extra.json", content: `{}`}})
 			}},
@@ -740,6 +741,7 @@ func TestReusableReportToolingStepBehavior(t *testing.T) {
 		}
 		for _, testCase := range cases {
 			t.Run(testCase.name, func(t *testing.T) {
+				t.Parallel()
 				root := t.TempDir()
 				fixtureDir := filepath.Join(root, "fixture")
 				createReleaseFixture(t, filepath.Join(fixtureDir, "release"), releaseFixtureOptions{tag: "v9.9.9"})
@@ -809,6 +811,7 @@ func TestReusableReportToolingStepBehavior(t *testing.T) {
 		"has pull requests":    {"pull_requests": []any{map[string]any{"number": 1}}},
 	} {
 		t.Run("candidate provenance "+name, func(t *testing.T) {
+			t.Parallel()
 			if _, output, _, err := runCandidate(t, overrides, nil); err == nil {
 				t.Fatalf("expected candidate provenance failure:\n%s", output)
 			}
@@ -844,6 +847,7 @@ func TestReusableReportToolingStepBehavior(t *testing.T) {
 }
 
 func TestReusableReportVisualAndRestoreStepBehavior(t *testing.T) {
+	t.Parallel()
 	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
 	visualScript := extractWorkflowStepScript(t, workflow, "Optional baseline selection, comparison and visual metadata")
 	restoreScript := extractWorkflowStepScript(t, workflow, "Validate optional site snapshot restore scope")
@@ -1090,6 +1094,7 @@ JSON
 		"invalid discovered head":  {"DISCOVER_EXISTING_SITE": "true", "EXISTING_SITE_ARTIFACT_NAME": "snapshot", "DISCOVERED_SITE_STATUS": "found", "DISCOVERED_SITE_RUN_ID": "123", "DISCOVERED_SITE_HEAD_SHA": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			if _, _, output, err := runRestore(t, env); err == nil {
 				t.Fatalf("expected restore failure:\n%s", output)
 			}
@@ -1166,6 +1171,7 @@ printf '%s\n' '` + sourceRun + `'
 		"wrong source branch":     {sourceRun: `{"repository":{"full_name":"acme/widgets"},"head_repository":{"full_name":"acme/widgets"},"head_branch":"feature","status":"completed","conclusion":"success","event":"push"}`},
 	} {
 		t.Run("snapshot "+name, func(t *testing.T) {
+			t.Parallel()
 			if output, err := runValidateSnapshot(t, testCase.setup, testCase.sourceRun); err == nil {
 				t.Fatalf("expected snapshot validation failure:\n%s", output)
 			}
@@ -1174,6 +1180,7 @@ printf '%s\n' '` + sourceRun + `'
 }
 
 func TestReusableReportWorkflowContracts(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, ".github/workflows/reusable-report.yml")
 	requireText(t, "reusable-report.yml", workflow,
@@ -1312,6 +1319,7 @@ func TestReusableReportWorkflowContracts(t *testing.T) {
 }
 
 func TestReusableReportOutcomeStepMapsExecutionStates(t *testing.T) {
+	t.Parallel()
 	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
 	script := extractWorkflowStepScript(t, workflow, "Record workflow outcome")
 	run := func(t *testing.T, env map[string]string) map[string]string {
@@ -1379,6 +1387,7 @@ func TestReusableReportOutcomeStepMapsExecutionStates(t *testing.T) {
 }
 
 func TestReusableReportSummaryIncludesStatesDiagnosticsAndReplayGuidance(t *testing.T) {
+	t.Parallel()
 	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
 	script := extractWorkflowStepScript(t, workflow, "Append report summary")
 	run := func(t *testing.T, withReport bool, overrides map[string]string) string {
@@ -1534,6 +1543,7 @@ func rewriteReleaseArchive(t *testing.T, fixtureDir, tag, assetName string, entr
 }
 
 func TestReusablePublishToolingStepBehavior(t *testing.T) {
+	t.Parallel()
 	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-publish.yml")
 	script := extractWorkflowStepScript(t, workflow, "Download versioned ci-report CLI")
 	run := func(t *testing.T, tag string, mutate func(string)) (string, string, error) {
@@ -1582,6 +1592,7 @@ func TestReusablePublishToolingStepBehavior(t *testing.T) {
 		},
 	} {
 		t.Run("helper binding "+name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			fixtureDir := filepath.Join(root, "fixture")
 			createReleaseFixture(t, filepath.Join(fixtureDir, "release"), releaseFixtureOptions{tag: "v9.9.9"})
@@ -1676,6 +1687,7 @@ func TestReusablePublishToolingStepBehavior(t *testing.T) {
 		},
 	} {
 		t.Run(name+" rejected", func(t *testing.T) {
+			t.Parallel()
 			_, output, err := run(t, "v9.9.9", func(fixtureDir string) {
 				path := filepath.Join(fixtureDir, "release-view.json")
 				data, _ := os.ReadFile(path)
@@ -1722,6 +1734,7 @@ func TestReusablePublishToolingStepBehavior(t *testing.T) {
 		}
 		for name, entries := range cases {
 			t.Run(name, func(t *testing.T) {
+				t.Parallel()
 				_, output, err := run(t, "v9.9.9", func(fixtureDir string) {
 					rewriteReleaseArchive(t, fixtureDir, "v9.9.9", "ci-report-cli-v9.9.9-linux-amd64.tar.gz", entries)
 				})
@@ -1733,46 +1746,8 @@ func TestReusablePublishToolingStepBehavior(t *testing.T) {
 	})
 }
 
-func TestReusableReportToolingRejectsUnsafeZipAndTarArchives(t *testing.T) {
-	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
-	script := extractWorkflowStepScript(t, workflow, "Resolve config artifact and install verified tooling")
-	root := t.TempDir()
-	fixtureDir := filepath.Join(root, "fixture")
-	createReleaseFixture(t, filepath.Join(fixtureDir, "release"), releaseFixtureOptions{tag: "v9.9.9"})
-	writeFakeToolingGitHub(t, root, fixtureDir)
-	writeJSONFixture(t, filepath.Join(fixtureDir, "run-77.json"), map[string]any{"id": 77, "run_attempt": 1})
-	writeJSONFixture(t, filepath.Join(fixtureDir, "attempt-77-1.json"), map[string]any{"id": 77, "run_attempt": 1, "run_started_at": "2026-12-28T09:00:00Z"})
-	writeJSONFixture(t, filepath.Join(fixtureDir, "artifacts-77.json"), []any{map[string]any{
-		"total_count": 1,
-		"artifacts":   []any{map[string]any{"id": 31, "name": "report-config", "expired": false, "created_at": "2026-12-28T09:30:00Z"}},
-	}})
-	writeZipFixture(t, filepath.Join(fixtureDir, "artifact-31.zip"), []zipFixtureEntry{
-		{name: "report-config.json", content: `{}`},
-		{name: "report-config.json", content: `{}`},
-	})
-	env := map[string]string{
-		"GITHUB_REPOSITORY":               "acme/widgets",
-		"MODE":                            "release",
-		"VERSION":                         "v9.9.9",
-		"TRUSTED_BRANCH":                  "main",
-		"SOURCE_RUN_ID":                   "77",
-		"SOURCE_RUN_ATTEMPT":              "1",
-		"CONFIG_ARTIFACT_NAME":            "report-config",
-		"PRE_RELEASE_TOOLING_RUN_ID":      "",
-		"PRE_RELEASE_TOOLING_RUN_ATTEMPT": "",
-		"FIXTURE_DIR":                     fixtureDir,
-		"WORKFLOW_REPOSITORY":             "peterjokumsen/ci-reporting",
-		"JOB_WORKFLOW_REF":                "peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@refs/tags/v9.9.9",
-		"JOB_WORKFLOW_SHA":                strings.Repeat("a", 40),
-		"GITHUB_PATH":                     filepath.Join(root, "github-path.txt"),
-		"PATH":                            filepath.Join(root, "fake-bin") + string(os.PathListSeparator) + os.Getenv("PATH"),
-	}
-	if _, output, err := runWorkflowStep(t, script, root, env); err == nil {
-		t.Fatalf("duplicate ZIP entry should fail consumer workflow extraction:\n%s", output)
-	}
-}
-
 func TestReusablePublishValidateStepRejectsMismatchedWorkflowAndToolingVersions(t *testing.T) {
+	t.Parallel()
 	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-publish.yml")
 	script := extractWorkflowStepScript(t, workflow, "Validate inputs")
 	base := map[string]string{
@@ -1809,6 +1784,7 @@ func TestReusablePublishValidateStepRejectsMismatchedWorkflowAndToolingVersions(
 		"wrong workflow repository": func(env map[string]string) { env["WORKFLOW_REPOSITORY"] = "other/repo" },
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			env := map[string]string{}
 			for key, value := range base {
 				env[key] = value

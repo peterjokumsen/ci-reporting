@@ -10,6 +10,7 @@ import (
 )
 
 func TestCLIValidationAndOutputHelpers(t *testing.T) {
+	t.Parallel()
 	env := map[string]string{
 		"GITHUB_TOKEN":      "token-value",
 		"GITHUB_REPOSITORY": testRepo,
@@ -76,6 +77,7 @@ func TestCLIValidationAndOutputHelpers(t *testing.T) {
 }
 
 func TestValidateRepoAndUploadURLFallback(t *testing.T) {
+	t.Parallel()
 	for _, repo := range []string{"", "only-owner", "owner/repo/extra", "bad owner/repo"} {
 		if _, err := NewClient(repo, "token"); err == nil {
 			t.Errorf("NewClient(%q) should fail", repo)
@@ -104,6 +106,7 @@ func TestValidateRepoAndUploadURLFallback(t *testing.T) {
 }
 
 func TestCLIVerifyRunsOfflineWithoutCredentials(t *testing.T) {
+	t.Parallel()
 	tag := "v1.2.3"
 	dir, assets := stagedAssets(t, tag)
 	var stdout, stderr bytes.Buffer

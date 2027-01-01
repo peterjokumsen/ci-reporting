@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -45,6 +46,51 @@ func pngFixtureBytes(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if workflowBinaryCache.dir != "" {
+		_ = os.RemoveAll(workflowBinaryCache.dir)
+	}
+	os.Exit(code)
+}
+
+var workflowBinaryCache struct {
+	mu      sync.Mutex
+	dir     string
+	outputs map[string]string
+}
+
+func workflowTestBinary(t *testing.T, pkg, versionValue string) string {
+	t.Helper()
+	key := pkg + "|" + versionValue
+	workflowBinaryCache.mu.Lock()
+	defer workflowBinaryCache.mu.Unlock()
+	if output, ok := workflowBinaryCache.outputs[key]; ok {
+		return output
+	}
+	if workflowBinaryCache.dir == "" {
+		dir, err := os.MkdirTemp("", "ci-report-workflow-bin-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		workflowBinaryCache.dir = dir
+		workflowBinaryCache.outputs = map[string]string{}
+	}
+	output := filepath.Join(workflowBinaryCache.dir, strings.NewReplacer("/", "-", ".", "").Replace(pkg)+"-"+versionValue)
+	store := t.TempDir()
+	build := filepath.Join(store, filepath.Base(output))
+	buildWorkflowTestBinary(t, pkg, build, versionValue)
+	data, err := os.ReadFile(build)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(output, data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	workflowBinaryCache.outputs[key] = output
+	return output
 }
 
 func buildWorkflowTestBinary(t *testing.T, pkg, output, versionValue string) {
@@ -355,8 +401,8 @@ func comparisonNotComparedCount(t *testing.T, path string) int {
 }
 
 func TestReusableReportVisualWorkflowActualCLI(t *testing.T) {
-	cliBinary := filepath.Join(t.TempDir(), "ci-report")
-	buildWorkflowTestBinary(t, "./cmd/ci-report", cliBinary, "v9.9.9")
+	t.Parallel()
+	cliBinary := workflowTestBinary(t, "./cmd/ci-report", "v9.9.9")
 	workflow := readContractFile(t, repoRoot(t), ".github/workflows/reusable-report.yml")
 	script := extractWorkflowStepScript(t, workflow, "Optional baseline selection, comparison and visual metadata")
 	png := pngFixtureBytes(t)
@@ -722,11 +768,9 @@ func dogfoodIntegrationFixture(t *testing.T, png []byte) (map[string]any, []work
 }
 
 func TestDogfoodVisualWorkflowActualCLI(t *testing.T) {
-	rootBinaryDir := t.TempDir()
-	cliBinary := filepath.Join(rootBinaryDir, "ci-report")
-	dogfoodBinary := filepath.Join(rootBinaryDir, "ci-dogfood")
-	buildWorkflowTestBinary(t, "./cmd/ci-report", cliBinary, "v9.9.9")
-	buildWorkflowTestBinary(t, "./cmd/ci-dogfood", dogfoodBinary, "")
+	t.Parallel()
+	cliBinary := workflowTestBinary(t, "./cmd/ci-report", "v9.9.9")
+	dogfoodBinary := workflowTestBinary(t, "./cmd/ci-dogfood", "")
 	workflow := readContractFile(t, repoRoot(t), ".github/workflows/dogfood.yml")
 	sourceScript := extractWorkflowStepScript(t, workflow, "Select baseline, compare and build source report")
 	releasedScript := extractWorkflowStepScript(t, workflow, "Build released-version report")

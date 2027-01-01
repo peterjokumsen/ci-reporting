@@ -116,6 +116,7 @@ func writeJSONFile(t *testing.T, path string, value any) {
 }
 
 func TestReleaseWorkflowDispatchesPendingDraftsByReleaseIDAndResolvedSHA(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, ".github/workflows/release.yml")
 	script := extractWorkflowStepScript(t, workflow, "Dispatch pending release drafts")
@@ -227,6 +228,7 @@ func TestReleaseWorkflowDispatchesPendingDraftsByReleaseIDAndResolvedSHA(t *test
 }
 
 func TestReleaseWorkflowDispatchFailsClearlyOnAPIErrors(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, ".github/workflows/release.yml")
 	script := extractWorkflowStepScript(t, workflow, "Dispatch pending release drafts")
@@ -271,6 +273,7 @@ func TestReleaseWorkflowDispatchFailsClearlyOnAPIErrors(t *testing.T) {
 }
 
 func TestPublishReleaseWorkflowVerifiesStableTagSourceMetadata(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, ".github/workflows/publish-release.yml")
 	script := extractWorkflowStepScript(t, workflow, "Verify checked out release commit")

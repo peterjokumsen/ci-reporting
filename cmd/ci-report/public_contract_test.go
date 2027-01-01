@@ -238,6 +238,7 @@ func deriveActionSnapshot(t *testing.T, path string) map[string]any {
 }
 
 func TestPublicAPISnapshotMatchesCLIWorkflowsAndAction(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	expectedRaw, err := os.ReadFile(filepath.Join(root, "contracts", "public-api.json"))
 	if err != nil {
@@ -255,6 +256,7 @@ func TestPublicAPISnapshotMatchesCLIWorkflowsAndAction(t *testing.T) {
 }
 
 func TestMinimalAndPrebuiltCallerContractsRemainBackwardCompatible(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	minimal := readContractFile(t, root, "examples/consumer-repo/.github/workflows/minimal-report.yml")
 	for _, forbidden := range []string{"secrets.", "actions/checkout", "pages: write", "id-token: write", "@latest"} {

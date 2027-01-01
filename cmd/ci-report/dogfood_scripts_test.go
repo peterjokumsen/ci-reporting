@@ -40,6 +40,7 @@ func runScript(t *testing.T, root, script string, env []string, args ...string) 
 }
 
 func TestResolveDogfoodSourceWorkflowRunAndDispatch(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	mockDir := t.TempDir()
 	writeExecutable(t, filepath.Join(mockDir, "gh"), `#!/usr/bin/env bash
@@ -111,6 +112,7 @@ exit 1
 }
 
 func TestCheckReleaseAvailabilityCases(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	cases := []struct {
 		name        string
@@ -314,6 +316,7 @@ func snapshotScriptEnv(dir string) []string {
 }
 
 func TestResolvePagesSnapshotPrefersCurrentAndRecoversLegacyWorkflow(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dir := t.TempDir()
 	writeSnapshotGhMock(t, dir)
@@ -376,6 +379,7 @@ func TestResolvePagesSnapshotPrefersCurrentAndRecoversLegacyWorkflow(t *testing.
 }
 
 func TestResolvePagesSnapshotRequiresTrustedIdentityAndToleratesUnrelatedLaneFailure(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dir := t.TempDir()
 	writeSnapshotGhMock(t, dir)
@@ -423,6 +427,7 @@ func TestResolvePagesSnapshotRequiresTrustedIdentityAndToleratesUnrelatedLaneFai
 }
 
 func TestResolvePagesSnapshotPaginatesAndIsolatesWorkflowBudgets(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dir := t.TempDir()
 	writeSnapshotGhMock(t, dir)
@@ -473,6 +478,7 @@ func TestResolvePagesSnapshotPaginatesAndIsolatesWorkflowBudgets(t *testing.T) {
 }
 
 func TestResolvePagesSnapshotRequiresSuccessfulDeploymentInLatestAttempt(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dir := t.TempDir()
 	writeSnapshotGhMock(t, dir)
@@ -537,6 +543,7 @@ func TestResolvePagesSnapshotRequiresSuccessfulDeploymentInLatestAttempt(t *test
 }
 
 func TestResolvePagesSnapshotSupportsTrustedWorkflowRunPublication(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dir := t.TempDir()
 	writeSnapshotGhMock(t, dir)
@@ -604,6 +611,7 @@ func TestResolvePagesSnapshotSupportsTrustedWorkflowRunPublication(t *testing.T)
 }
 
 func TestResolvePagesSnapshotBindsArtifactsToExactAttempt(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dir := t.TempDir()
 	writeSnapshotGhMock(t, dir)
@@ -677,6 +685,7 @@ func TestResolvePagesSnapshotBindsArtifactsToExactAttempt(t *testing.T) {
 }
 
 func TestResolvePagesSnapshotRejectsMissingOrMalformedJobTimestamps(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dir := t.TempDir()
 	writeSnapshotGhMock(t, dir)
@@ -729,6 +738,7 @@ func TestResolvePagesSnapshotRejectsMissingOrMalformedJobTimestamps(t *testing.T
 }
 
 func TestResolvePagesSnapshotExpiredAndValidation(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dir := t.TempDir()
 	writeSnapshotGhMock(t, dir)
@@ -758,6 +768,7 @@ func TestResolvePagesSnapshotExpiredAndValidation(t *testing.T) {
 }
 
 func TestFetchCIArtifactsMapsEvidenceAndToleratesMissing(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dir := t.TempDir()
 	artifacts := map[string]any{"artifacts": []any{
@@ -832,9 +843,23 @@ exit 1
 	if err != nil || info.Mode().Perm()&0o111 == 0 {
 		t.Fatalf("candidate CLI not executable: %v %v", info, err)
 	}
-	// Released lane skips candidate source artifacts.
+	// Released lane skips candidate source artifacts in a smaller fixture.
+	releasedDir := t.TempDir()
+	writeJSONFixture(t, filepath.Join(releasedDir, "run.json"), map[string]any{
+		"id": 900, "run_attempt": 2, "head_sha": strings.Repeat("d", 40),
+	})
+	writeJSONFixture(t, filepath.Join(releasedDir, "jobs.json"), map[string]any{"jobs": []any{}})
+	writeJSONFixture(t, filepath.Join(releasedDir, "checks.json"), []any{})
+	writeJSONFixture(t, filepath.Join(releasedDir, "artifacts.json"), map[string]any{"artifacts": []any{
+		map[string]any{"id": 911, "name": "candidate-tools", "expired": false},
+		map[string]any{"id": 912, "name": "candidate-viewer", "expired": false},
+		map[string]any{"id": 913, "name": "go-coverage", "expired": false},
+		map[string]any{"id": 914, "name": "viewer-screenshots", "expired": false},
+	}})
+	writeZipFixture(t, filepath.Join(releasedDir, "zip-913.zip"), []zipFixtureEntry{{name: "coverage.out", content: "mode: atomic\n"}})
+	writeZipFixture(t, filepath.Join(releasedDir, "zip-914.zip"), []zipFixtureEntry{{name: "viewer/desktop/state.png", content: "png"}})
 	releaseOut := filepath.Join(dir, "release-evidence")
-	output, err = runScript(t, root, "fetch-ci-artifacts.sh", []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "MOCK_DIR=" + dir, "SKIP_CANDIDATE_ARTIFACTS=true"}, "900", "2", "o/r", releaseOut)
+	output, err = runScript(t, root, "fetch-ci-artifacts.sh", []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "MOCK_DIR=" + releasedDir, "SKIP_CANDIDATE_ARTIFACTS=true"}, "900", "2", "o/r", releaseOut)
 	if err != nil {
 		t.Fatalf("release fetch failed: %v\n%s", err, output)
 	}
@@ -843,8 +868,10 @@ exit 1
 			t.Errorf("released fetch should skip %s", forbidden)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(releaseOut, "viewer-screenshots")); err != nil {
-		t.Fatalf("released fetch should keep screenshots: %v", err)
+	for _, kept := range []string{"coverage.out", "viewer-screenshots/viewer/desktop/state.png"} {
+		if _, err := os.Stat(filepath.Join(releaseOut, kept)); err != nil {
+			t.Fatalf("released fetch should keep %s: %v", kept, err)
+		}
 	}
 	// API failure for run metadata is fatal, but missing optional artifacts tolerate absence.
 	broken := t.TempDir()
@@ -878,6 +905,7 @@ func writeFixtureTree(t *testing.T, path, content string) {
 }
 
 func TestWriteDogfoodContextAndFetchSonar(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dir := t.TempDir()
 	out := filepath.Join(dir, "context.json")
@@ -978,6 +1006,7 @@ fi
 }
 
 func TestDogfoodReleasedLaneDownloadsRESTVerifiedAssets(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, ".github/workflows/dogfood.yml")
 	script := extractWorkflowStepScript(t, workflow, "Download and verify pinned release assets")

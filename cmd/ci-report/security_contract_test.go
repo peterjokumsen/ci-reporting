@@ -73,6 +73,7 @@ func writeChecksumFixture(t *testing.T, path, name string) {
 }
 
 func TestSecurityDocumentationAndWorkflowBoundaries(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	securityDoc := readContractFile(t, root, "docs/security.md")
 	requireText(t, "docs/security.md", securityDoc,
@@ -166,6 +167,7 @@ func TestSecurityDocumentationAndWorkflowBoundaries(t *testing.T) {
 }
 
 func TestVerifyReleaseAssetsRejectsUnsafeArchives(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	tag := "v1.2.3"
 	viewer := "ci-report-viewer-" + tag + ".tar.gz"
@@ -202,6 +204,7 @@ func TestVerifyReleaseAssetsRejectsUnsafeArchives(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			writeTarGzFixture(t, filepath.Join(dir, viewer), tc.viewer)
 			writeTarGzFixture(t, filepath.Join(dir, cli), tc.cli)
@@ -222,6 +225,7 @@ func TestVerifyReleaseAssetsRejectsUnsafeArchives(t *testing.T) {
 }
 
 func TestCheckReleaseAvailabilityRejectsAmbiguousReleaseAndAssetSets(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	baseRelease := func(id int, tag string) map[string]any {
 		return map[string]any{
@@ -269,6 +273,7 @@ func TestCheckReleaseAvailabilityRejectsAmbiguousReleaseAndAssetSets(t *testing.
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			writeJSONFixture(t, filepath.Join(dir, "releases.json"), tc.releases)
 			writeJSONFixture(t, filepath.Join(dir, "tag-ref.json"), map[string]any{
@@ -303,6 +308,7 @@ func TestCheckReleaseAvailabilityRejectsAmbiguousReleaseAndAssetSets(t *testing.
 }
 
 func TestCheckReleaseAvailabilityAcceptsCompleteStandaloneAssetSet(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	tag := "v1.2.3"
 	nextID := 1
@@ -398,6 +404,7 @@ func TestCheckReleaseAvailabilityAcceptsCompleteStandaloneAssetSet(t *testing.T)
 }
 
 func TestArchiveVerificationLibraryBoundsDownloadsAndExtraction(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	library := filepath.Join(root, "internal", "release", "assets", "archive-verification.sh")
 
@@ -450,6 +457,7 @@ test ! -e "$2/too-big.bin"
 		"decompressed": {env: "ARCHIVE_MAX_DECOMPRESSED_BYTES=5", want: "decompressed size limit"},
 	} {
 		t.Run("zip "+name, func(t *testing.T) {
+			t.Parallel()
 			dest := filepath.Join(t.TempDir(), "out")
 			cmd := exec.Command("bash", library, "extract-zip", zipArchive, dest, "fixture")
 			cmd.Env = append(os.Environ(), tc.env)
@@ -473,6 +481,7 @@ test ! -e "$2/too-big.bin"
 		"decompressed": {env: "ARCHIVE_MAX_DECOMPRESSED_BYTES=1024", want: "decompressed size limit"},
 	} {
 		t.Run("tar "+name, func(t *testing.T) {
+			t.Parallel()
 			dest := filepath.Join(t.TempDir(), "out")
 			cmd := exec.Command("bash", library, "extract-tar-gz", tarArchive, dest, "fixture")
 			cmd.Env = append(os.Environ(), tc.env)
@@ -700,6 +709,7 @@ test ! -e "$2/too-big.bin"
 }
 
 func TestReleaseLifecycleDocumentationContracts(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	releaseDoc := readContractFile(t, root, "docs/release.md")
 	requireText(t, "docs/release.md", releaseDoc,
@@ -731,6 +741,7 @@ func TestReleaseLifecycleDocumentationContracts(t *testing.T) {
 }
 
 func TestPinnedReleaseValidationDocumentationContracts(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	pinned := readContractFile(t, root, "docs/pinned-release-validation.md")
 	requireText(t, "docs/pinned-release-validation.md", pinned,
@@ -768,6 +779,7 @@ func TestPinnedReleaseValidationDocumentationContracts(t *testing.T) {
 }
 
 func TestVerifyReleaseMetadataSupportsRCAndRejectsInconsistentState(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	library := filepath.Join(root, "scripts", "archive-verification.sh")
 	commit := strings.Repeat("a", 40)

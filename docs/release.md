@@ -43,8 +43,13 @@ Release PRs update `CHANGELOG.md`, `web/package.json` and
 
 - `.github/workflows/release.yml` runs release-please and pending-draft
   reconciliation dispatch after successful `main` CI runs.
-- `.github/workflows/publish-release.yml` validates a release target, builds
+- `.github/workflows/publish-release.yml` validates a release target, runs the
+  full `release_validation` Go rehearsal/preflight tests, builds all release
   assets from the exact release commit, verifies them and publishes them.
+  Ordinary `ci` runs execute those full cross-platform tests in the
+  `release-validation` job only when release-relevant code, shared
+  dependencies, scripts, viewer files or release workflows change; change
+  detection fails closed on missing/invalid revisions.
 - `cmd/ci-release` / `internal/release` implement release planning, resumable
   asset reconciliation, remote verification and idempotent publishing.
 

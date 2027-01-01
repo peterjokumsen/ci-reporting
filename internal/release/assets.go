@@ -242,6 +242,8 @@ func verifyAssetSet(ctx context.Context, tag string, files map[string][]byte) er
 	return verifyAssetSetForContract(ctx, tag, contract, files)
 }
 
+var verifyAssetArchiveSet = verifyAssetFilesWithScript
+
 func verifyAssetSetForContract(ctx context.Context, tag string, contract AssetContract, files map[string][]byte) error {
 	if err := validateTag(tag); err != nil {
 		return err
@@ -270,7 +272,7 @@ func verifyAssetSetForContract(ctx context.Context, tag string, contract AssetCo
 			return fmt.Errorf("stage release asset %s for verification: %w", name, err)
 		}
 	}
-	return verifyAssetFilesWithScript(ctx, tag, contract, tempDir)
+	return verifyAssetArchiveSet(ctx, tag, contract, tempDir)
 }
 
 func sha256Hex(data []byte) string {

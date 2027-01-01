@@ -19,6 +19,7 @@ const (
 )
 
 func TestResolveRepositoryDispatchUsesReleaseIDForDraft(t *testing.T) {
+	t.Parallel()
 	m := newMockGitHub(t)
 	setupValidRelease(m, testReleaseID, "v0.1.0", testSHA, true)
 	client := newTestClient(t, m, nil)
@@ -49,6 +50,7 @@ func TestResolveRepositoryDispatchUsesReleaseIDForDraft(t *testing.T) {
 }
 
 func TestResolveRepositoryDispatchRejectsInconsistentState(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		setup   func(*mockGitHub)
@@ -187,6 +189,7 @@ func TestResolveRepositoryDispatchRejectsInconsistentState(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			m := newMockGitHub(t)
 			setupValidRelease(m, testReleaseID, "v0.1.0", testSHA, true)
 			if tc.setup != nil {
@@ -202,7 +205,9 @@ func TestResolveRepositoryDispatchRejectsInconsistentState(t *testing.T) {
 }
 
 func TestResolveTagSupportsAnnotatedTagsAndRejectsNonCommits(t *testing.T) {
+	t.Parallel()
 	t.Run("annotated tag", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, "v0.1.0", testSHA, true)
 		delete(m.tags, "v0.1.0")
@@ -214,6 +219,7 @@ func TestResolveTagSupportsAnnotatedTagsAndRejectsNonCommits(t *testing.T) {
 		}
 	})
 	t.Run("tag points at blob", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, "v0.1.0", testSHA, true)
 		delete(m.tags, "v0.1.0")
@@ -228,7 +234,9 @@ func TestResolveTagSupportsAnnotatedTagsAndRejectsNonCommits(t *testing.T) {
 }
 
 func TestResolveWorkflowDispatchDiscoveryAndCreation(t *testing.T) {
+	t.Parallel()
 	t.Run("paginated exact tag discovery resumes draft on original tag commit", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		for id := int64(1); id <= 100; id++ {
 			m.addRelease(id, "v9."+strings.Repeat("0", 1)+".0", true, false, testSHA, "")
@@ -258,6 +266,7 @@ func TestResolveWorkflowDispatchDiscoveryAndCreation(t *testing.T) {
 		}
 	})
 	t.Run("duplicate exact tag releases rejected", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		m.addRelease(1, "v0.1.0", true, false, testSHA, "")
 		m.addRelease(2, "v0.1.0", true, false, testSHA, "")
@@ -268,6 +277,7 @@ func TestResolveWorkflowDispatchDiscoveryAndCreation(t *testing.T) {
 		}
 	})
 	t.Run("explicit release id resolves without listing", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, "v0.1.0", testSHA, true)
 		client := newTestClient(t, m, nil)
@@ -282,6 +292,7 @@ func TestResolveWorkflowDispatchDiscoveryAndCreation(t *testing.T) {
 		}
 	})
 	t.Run("published release verifies idempotently", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, "v0.1.0", testSHA, false)
 		m.addCheckRun(testSHA, "ci-success", testSHA, "completed", "success", "github-actions")
@@ -292,6 +303,7 @@ func TestResolveWorkflowDispatchDiscoveryAndCreation(t *testing.T) {
 		}
 	})
 	t.Run("ref outside main rejected before API calls", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		client := newTestClient(t, m, nil)
 		_, err := Resolve(t.Context(), client, ResolveRequest{Event: EventWorkflowDispatch, Ref: "refs/heads/feature", Tag: "v0.1.0"})
@@ -303,6 +315,7 @@ func TestResolveWorkflowDispatchDiscoveryAndCreation(t *testing.T) {
 		}
 	})
 	t.Run("new prerelease uses dispatch commit with CI evidence", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		m.setCompare(testOtherSHA, "main", "identical")
 		m.addCheckRun(testOtherSHA, "ci-success", testOtherSHA, "completed", "success", "github-actions")
@@ -313,6 +326,7 @@ func TestResolveWorkflowDispatchDiscoveryAndCreation(t *testing.T) {
 		}
 	})
 	t.Run("new stable release rejected", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		client := newTestClient(t, m, nil)
 		_, err := Resolve(t.Context(), client, ResolveRequest{Event: EventWorkflowDispatch, Ref: "refs/heads/main", DispatchSHA: testOtherSHA, Tag: "v0.2.0"})
@@ -321,6 +335,7 @@ func TestResolveWorkflowDispatchDiscoveryAndCreation(t *testing.T) {
 		}
 	})
 	t.Run("existing tag without release rejected", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		m.setLightweightTag("v0.2.0-rc.1", testOtherSHA)
 		client := newTestClient(t, m, nil)
@@ -330,6 +345,7 @@ func TestResolveWorkflowDispatchDiscoveryAndCreation(t *testing.T) {
 		}
 	})
 	t.Run("explicit missing release id does not create new release", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		client := newTestClient(t, m, nil)
 		_, err := Resolve(t.Context(), client, ResolveRequest{Event: EventWorkflowDispatch, Ref: "refs/heads/main", DispatchSHA: testOtherSHA, Tag: "v0.2.0-rc.1", ReleaseID: "999"})
@@ -338,6 +354,7 @@ func TestResolveWorkflowDispatchDiscoveryAndCreation(t *testing.T) {
 		}
 	})
 	t.Run("new prerelease requires CI on exact dispatch commit", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		m.setCompare(testOtherSHA, "main", "ahead")
 		client := newTestClient(t, m, nil)
@@ -349,9 +366,11 @@ func TestResolveWorkflowDispatchDiscoveryAndCreation(t *testing.T) {
 }
 
 func TestResolveDistinguishesErrorsAndRetriesTransientFailures(t *testing.T) {
+	t.Parallel()
 	releasePath := "/repos/" + testRepo + "/releases/500898224"
 
 	t.Run("permission error is not retried and does not leak token", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		m.addFault("GET", releasePath, 403, `{"message":"Resource not accessible by integration"}`)
 		client := newTestClient(t, m, &bytes.Buffer{})
@@ -372,6 +391,7 @@ func TestResolveDistinguishesErrorsAndRetriesTransientFailures(t *testing.T) {
 	})
 
 	t.Run("transient read retries then succeeds", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, "v0.1.0", testSHA, true)
 		m.addFault("GET", releasePath, 500, `{"message":"internal error"}`)
@@ -398,6 +418,7 @@ func TestResolveDistinguishesErrorsAndRetriesTransientFailures(t *testing.T) {
 	})
 
 	t.Run("transient retries are bounded", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, "v0.1.0", testSHA, true)
 		for range 3 {
@@ -421,6 +442,7 @@ func TestResolveDistinguishesErrorsAndRetriesTransientFailures(t *testing.T) {
 	})
 
 	t.Run("rate limit 403 retries", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		setupValidRelease(m, testReleaseID, "v0.1.0", testSHA, true)
 		m.addFaultWithHeaders("GET", releasePath, 403, `{"message":"API rate limit exceeded"}`, map[string]string{"X-RateLimit-Remaining": "0"})
@@ -441,6 +463,7 @@ func TestResolveDistinguishesErrorsAndRetriesTransientFailures(t *testing.T) {
 	})
 
 	t.Run("validation 422 is permanent", func(t *testing.T) {
+		t.Parallel()
 		m := newMockGitHub(t)
 		m.addFault("GET", releasePath, 422, `{"message":"Validation Failed"}`)
 		client := newTestClient(t, m, nil)
@@ -455,6 +478,7 @@ func TestResolveDistinguishesErrorsAndRetriesTransientFailures(t *testing.T) {
 }
 
 func TestCLIPlanWritesOutputsAndNeverPrintsToken(t *testing.T) {
+	t.Parallel()
 	m := newMockGitHub(t)
 	setupValidRelease(m, testReleaseID, "v0.1.0", testSHA, true)
 	outputs := filepath.Join(t.TempDir(), "github-output")
@@ -519,6 +543,7 @@ func TestCLIPlanWritesOutputsAndNeverPrintsToken(t *testing.T) {
 }
 
 func TestCLIPlanPermissionErrorDoesNotLeakToken(t *testing.T) {
+	t.Parallel()
 	m := newMockGitHub(t)
 	m.addFault("GET", "/repos/"+testRepo+"/releases/500898224", 403, `{"message":"Resource not accessible"}`)
 	env := map[string]string{
