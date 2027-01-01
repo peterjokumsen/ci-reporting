@@ -429,12 +429,24 @@ func TestDogfoodWorkflowContracts(t *testing.T) {
 		"schedule:",
 		"cron: '23 3 * * *'",
 		"workflow_dispatch:",
-		"concurrency:\n  group: dogfood-${{ github.event.workflow_run.id || inputs.run_id || github.run_id }}\n  cancel-in-progress: false",
+		"concurrency:\n  group: >-\n    ${{",
+		"github.event.workflow_run.event == 'push'",
+		"github.event.workflow_run.head_branch == 'main'",
+		"github.event.workflow_run.conclusion == 'success'",
+		"github.event.workflow_run.repository.full_name == github.repository",
+		"github.event.workflow_run.head_repository.full_name == github.repository",
+		"github.event_name == 'schedule'",
+		"github.event_name == 'workflow_dispatch'",
+		"inputs.lane == 'source'",
+		"github.ref == 'refs/heads/main'",
+		"'ci-report-pages-publish') ||",
+		"format('dogfood-{0}', github.event.workflow_run.id || inputs.run_id || github.run_id)",
+		"cancel-in-progress: false",
 		"permissions:\n      contents: read\n      actions: read",
 		"permissions:\n      contents: read\n      actions: read\n      checks: read\n      pull-requests: read",
 		"permissions:\n      contents: read\n      actions: read\n      checks: read",
 		"permissions:\n      contents: read\n      actions: read\n      pages: write",
-		"permissions:\n      pages: write\n      id-token: write",
+		"permissions:\n      contents: read\n      actions: read\n      pages: write\n      id-token: write",
 		"persist-credentials: false",
 		"scripts/resolve-dogfood-source.sh",
 		"scripts/fetch-ci-artifacts.sh",
@@ -486,7 +498,6 @@ func TestDogfoodWorkflowContracts(t *testing.T) {
 		"needs.resolve.outputs.conclusion == 'success'",
 		"github.ref == 'refs/heads/main'",
 		"environment:\n      name: github-pages\n      url: ${{ steps.deployment.outputs.page_url }}",
-		"concurrency:\n      group: ci-report-pages-publish\n      cancel-in-progress: false",
 		"actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
 		"run-id: ${{ steps.snapshot.outputs.snapshot_run_id }}",
 		"artifact-ids: ${{ steps.snapshot.outputs.snapshot_artifact_id }}",
@@ -539,20 +550,50 @@ func TestDogfoodWorkflowContracts(t *testing.T) {
 	pages := workflowJobBlock(t, workflow, "publish-pages")
 	requireText(t, "publish-pages", pages,
 		"pages: write",
+		"skip_publication: ${{ steps.publication_guard.outputs.skip_publication }}",
+		"scripts/pages-publication.sh guard",
+		"\"$SOURCE_RUN_ID\" \"$SOURCE_RUN_ATTEMPT\" \"ci.yml\" \"$GITHUB_OUTPUT\"",
+		"id: upload_pages",
+		"pages_artifact_id: ${{ steps.upload_pages.outputs.artifact_id }}",
+		"pages_artifact_name: github-pages-${{ github.run_attempt }}",
+		"if: steps.publication_guard.outputs.skip_publication != 'true'",
 		"name: github-pages-${{ github.run_attempt }}",
 		"actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf",
 	)
-	rejectText(t, "publish-pages", pages, "id-token: write", "actions/deploy-pages@")
+	rejectText(t, "publish-pages", pages,
+		"id-token: write",
+		"actions/deploy-pages@",
+		"concurrency:",
+	)
 	deploy := workflowJobBlock(t, workflow, "deploy-pages")
 	requireText(t, "deploy-pages", deploy,
 		"needs: [resolve, source-report, publish-pages]",
-		"if: needs.publish-pages.result == 'success'",
+		"if: needs.publish-pages.result == 'success' && needs.publish-pages.outputs.skip_publication != 'true'",
+		"contents: read",
+		"actions: read",
 		"pages: write",
 		"id-token: write",
 		"environment:\n      name: github-pages\n      url: ${{ steps.deployment.outputs.page_url }}",
+		"scripts/pages-publication.sh resolve-artifact",
+		"\"$CURRENT_ATTEMPT\" \"publish-pages\"",
+		"$EXPECTED_ARTIFACT_ID\" \"$EXPECTED_ARTIFACT_NAME\" \"$GITHUB_OUTPUT\"",
+		"scripts/pages-publication.sh guard",
+		"id: deployment_guard",
+		"if: steps.deployment_guard.outputs.skip_publication != 'true'",
 		"actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346",
-		"artifact_name: github-pages-${{ github.run_attempt }}",
+		"artifact_name: ${{ steps.pages_artifact.outputs.pages_artifact_name }}",
 	)
+	rejectText(t, "deploy-pages", deploy, "concurrency:", "artifact_name: github-pages-${{ github.run_attempt }}")
+	deploySteps := strings.Index(deploy, "id: deployment_guard")
+	deploymentStep := strings.Index(deploy, "id: deployment\n")
+	if deploySteps < 0 || deploymentStep < 0 || deploymentStep < deploySteps {
+		t.Fatal("deployment guard must run immediately before deployment")
+	}
+	for _, job := range []string{"publish-pages", "deploy-pages"} {
+		if strings.Contains(workflowJobBlock(t, workflow, job), "concurrency:\n      group: ci-report-pages-main") {
+			t.Fatalf("%s must use workflow-level publication serialization", job)
+		}
+	}
 	for _, job := range []string{"resolve", "source-report", "prepare", "released-report", "released-publish", "released-summary", "report-minimal", "report-rich"} {
 		block := workflowJobBlock(t, workflow, job)
 		if strings.Contains(block, "pages: write") || strings.Contains(block, "id-token: write") {

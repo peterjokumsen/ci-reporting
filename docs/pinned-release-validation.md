@@ -46,10 +46,13 @@ pinned-release validation.
   A prior successful run found all three artifacts ~0.8 s after finalization.
   This matches the known eventual-consistency race between artifact upload
   finalization and `deploy-pages` metadata lookup in the same job. The prepared
-  workspace PR #378 mitigates it by splitting upload and deploy into separate
-  jobs and using attempt-specific Pages artifact names so safe reruns work.
-  The ci-reporting dogfood workflow applies the same split/attempt-name
-  mitigation (`publish-pages` upload, `deploy-pages` deployment).
+  workspace PR #378 and ci-reporting PR #168 split upload and deploy into
+  separate jobs, serialize the full trusted snapshot-restore/assembly/upload/
+  deployment lifecycle at workflow level (PR reports stay isolated), revalidate
+  the latest trusted main source run before publication and immediately before
+  deployment, and bind deployment to the actual uploaded Pages artifact
+  identity with bounded visibility verification and deploy-only/full-rerun
+  retry discovery. No live deployment or publication occurred.
 
 ### Historical release contents and verified asset evidence
 

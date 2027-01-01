@@ -244,9 +244,14 @@ safeguard. On each trusted nightly publication:
   collisions fail closed for retained evidence. Re-run the report with an
   explicit valid snapshot run/artifact to recover.
 - PR source artifacts remain artifact-only and never read or write trusted
-  snapshot state; `publish-pages` and `deploy-pages` serialize publication with
-  their shared concurrency group and reject delayed older runs/lower attempts
-  from overwriting newer snapshots.
+  snapshot state. Publication-capable trusted `main` runs share the
+  workflow-level `ci-report-pages-publish` concurrency group across snapshot
+  restore, assembly, upload and deployment, while PR/failed/non-publication runs
+  stay on isolated per-run groups so pending PR reports are not blocked.
+  `publish-pages` revalidates the latest trusted `main` source run before
+  restore/assembly/upload, and both publish and deploy write explicit
+  `skip_publication=true` diagnostics instead of publishing delayed older runs
+  or lower attempts.
 - The released lane remains pinned to its exact published release tag
   (`v0.7.0`); no floating fallback is used.
 - Cost bounds remain R0: no new jobs/services/secrets/CI reruns; bounded
@@ -259,10 +264,16 @@ safeguard. On each trusted nightly publication:
 ## Trusted GitHub Pages publishing
 
 `publish-pages` (assembly/upload) and `deploy-pages` (deployment) live in
-`dogfood.yml` as separate privileged jobs from reusable workflow assembly, so
-artifact listing is not raced immediately after upload and re-runs can use the
-attempt-specific `github-pages-${run_attempt}` artifact name. Reusable workflows
-still have no deployment inputs or hosting permissions.
+`dogfood.yml` as separate privileged jobs from reusable workflow assembly. The
+publish job emits the actual uploaded Pages artifact ID and attempt-specific
+name; the deploy job verifies that exact identity through the GitHub API with a
+bounded visibility wait (default 12 attempts × 5 seconds, 60 attempts max),
+falling back in bounded attempt lookback only to the latest successful
+`publish-pages` job inside the current workflow run. This supports deploy-only
+retries after a failed deployment and full workflow reruns with new
+attempt-specific artifact names without deploying an unrelated or stale
+artifact. Reusable workflows still have no deployment inputs or hosting
+permissions.
 
 ### Repository setup and live locations
 
@@ -291,11 +302,20 @@ gallery/comparison layouts (included in published `v0.5.0`–`v0.7.0`); see
   rather than rerunning CI; the trigger event is recorded separately.
   Failed/cancelled main runs stay artifact-only and never deploy.
 - `publish-pages` has `pages: write` for Pages configuration/upload;
-  `deploy-pages` has explicit `pages: write` and `id-token: write` plus
-  `environment: github-pages`; other source/PR jobs remain read-only without
-  deployment credentials or secrets.
-- `concurrency: { group: ci-report-pages-publish, cancel-in-progress: false }`
-  serializes snapshot restore, assembly, upload and deployment.
+  `deploy-pages` has explicit `contents: read`, `actions: read`,
+  `pages: write` and `id-token: write` plus `environment: github-pages`; other
+  source/PR jobs remain read-only without deployment credentials or secrets.
+- The workflow-level concurrency group uses `ci-report-pages-publish` for
+  trusted publication-capable runs (including schedule and manual main source
+  lane) with `cancel-in-progress: false`, serializing snapshot restore,
+  assembly, upload and deployment. PR/failed/non-publication runs use a
+  per-source/per-run group and remain isolated from publication waiting.
+- `publish-pages` revalidates the latest successful trusted `main` CI run
+  before restore/assembly/upload; `deploy-pages` verifies the uploaded Pages
+  artifact identity/availability and then revalidates the latest trusted source
+  run again immediately before deployment. If a newer trusted run or attempt is
+  latest, deployment is skipped with diagnostics rather than deploying stale
+  content.
 - The published snapshot uses supported `kind: nightly`; provenance records the
   trusted `main` CI push run and separate trigger event—never PR/fork content.
 - PR reports (`ci-report-source-pr-<n>` and artifact-only site) are never
@@ -363,15 +383,15 @@ recorded; delayed older runs/attempts cannot overwrite newer snapshots.
   successful runs.
 - Missing/expired previous Pages snapshots assemble a fresh `nightly/` snapshot
   without restoring.
-- To redeploy an earlier trusted `main` source run within retention, manually
-  dispatch from `main`:
+- Manual replay from `main` uses
   `gh workflow run dogfood.yml --ref main -f lane=source -f run_id=<run-id>`
-  (`lane=source` is the default). The job revalidates trusted provenance,
-  rebuilds from available artifacts and restores the latest trusted Pages
-  snapshot before deploying.
+  (`lane=source` is the default). The request is serialized with publication
+  and revalidates trusted provenance, but deployment is skipped when a newer
+  successful trusted `main` source run or attempt is latest; it cannot replace
+  newer Pages content with an older snapshot.
 - Rollback beyond retained snapshots requires rerunning trusted CI for the
-  desired commit; PR-controlled snapshots are never accepted as rollback
-  sources.
+  desired commit so that run becomes the latest trusted source; PR-controlled
+  snapshots are never accepted as rollback sources.
 
 ### Version upgrades
 

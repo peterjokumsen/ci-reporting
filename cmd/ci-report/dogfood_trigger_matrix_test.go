@@ -358,6 +358,7 @@ type triggerScenario struct {
 	sourceReportResult string
 	releaseAvailable   string
 	prepareResult      string
+	publishSkip        string
 	expected           []string
 }
 
@@ -390,6 +391,10 @@ func simulateDogfoodJobs(t *testing.T, model dogfoodWorkflowModel, scenario trig
 	prepareResult := scenario.prepareResult
 	if prepareResult == "" {
 		prepareResult = "success"
+	}
+	publishSkip := scenario.publishSkip
+	if publishSkip == "" {
+		publishSkip = "false"
 	}
 	results := map[string]string{}
 	outputs := map[string]map[string]string{}
@@ -444,6 +449,8 @@ func simulateDogfoodJobs(t *testing.T, model dogfoodWorkflowModel, scenario trig
 			outputs[name] = map[string]string{"report_state": reportState}
 		case "resolve":
 			outputs[name] = map[string]string{"trusted": sourceTrusted, "conclusion": sourceConclusion}
+		case "publish-pages":
+			outputs[name] = map[string]string{"skip_publication": publishSkip}
 		case "prepare":
 			result = prepareResult
 			outputs[name] = map[string]string{"available": releaseAvailable}
@@ -485,6 +492,11 @@ func TestDogfoodTriggerMatrixBehavior(t *testing.T) {
 		{
 			name: "workflow_run push main success release unavailable", eventName: "workflow_run", wfEvent: "push", wfBranch: "main", wfConclusion: "success",
 			sourceTrusted: "true", releaseAvailable: "false", expected: []string{"deploy-pages", "prepare", "publish-pages", "released-summary", "report-minimal", "resolve", "source-report"},
+		},
+		{
+			name: "workflow_run push main success stale publication skipped", eventName: "workflow_run", wfEvent: "push", wfBranch: "main", wfConclusion: "success",
+			sourceTrusted: "true", releaseAvailable: "false", publishSkip: "true",
+			expected: []string{"prepare", "publish-pages", "released-summary", "report-minimal", "resolve", "source-report"},
 		},
 		{
 			name: "workflow_run push main failed", eventName: "workflow_run", wfEvent: "push", wfBranch: "main", wfConclusion: "failure",
