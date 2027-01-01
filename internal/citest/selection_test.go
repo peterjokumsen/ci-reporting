@@ -363,3 +363,30 @@ func TestSelectArtifactsShardsModeMapsProducerJobs(t *testing.T) {
 		t.Fatalf("selected shards = %v", seen)
 	}
 }
+
+func TestSelectArtifactsRejectsFailedLifecycleShardRerunWithoutFallback(t *testing.T) {
+	t.Parallel()
+	plan := loadTestPlan(t)
+	fake := &fakeGitHubAPI{
+		run: githubRun{ID: 42, RunAttempt: 2, HeadSHA: testHeadSHA, Status: "completed", Conclusion: "failure"},
+		attempts: map[int]githubAttempt{
+			1: {ID: 42, RunAttempt: 1, RunStartedAt: testTime(0)},
+			2: {ID: 42, RunAttempt: 2, RunStartedAt: testTime(600)},
+		},
+		jobs: map[int][]githubJob{},
+	}
+	for index, key := range plan.ShardKeys() {
+		jobName := ShardProducerJob(key.Lane, key.Shard)
+		fake.jobs[1] = append(fake.jobs[1], makeJob(jobName, 1, 10, 50, "success"))
+		fake.artifacts = append(fake.artifacts, makeArtifact(ShardArtifactName(key.Lane, key.Shard, 1), int64(400+index), 40, "", testHeadSHA, testRunID))
+	}
+	// Rerun attempt 2 re-executed the first lifecycle shard and failed it;
+	// selection must not fall back to its previous successful attempt.
+	fake.jobs[2] = append(fake.jobs[2], makeJob(ShardProducerJob(LaneReleaseLifecycle, "1"), 2, 610, 650, "failure"))
+	if _, err := SelectArtifacts(context.Background(), SelectOptions{
+		Mode: selectModeShards, Repo: testRepo, RepoRoot: repoRoot(t),
+		RunID: testRunID, RunAttempt: "2", HeadSHA: testHeadSHA, OutputPath: filepath.Join(t.TempDir(), "selection.json"),
+	}, fake.runner); err == nil || !strings.Contains(err.Error(), "not successful") {
+		t.Fatalf("failed lifecycle rerun error = %v", err)
+	}
+}
