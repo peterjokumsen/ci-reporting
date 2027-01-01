@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -186,14 +187,18 @@ func TestCIBuildWebAndTestJobsAreIndependent(t *testing.T) {
 	requireText(t, "ci-success job", success,
 		"if: always()",
 		"needs: [build, go-format, go-test, web, web-test, sonar, e2e]",
-		`if [ "${{ needs.build.result }}" != "success" ]`,
-		`if [ "${{ needs.go-format.result }}" != "success" ]`,
-		`if [ "${{ needs.go-test.result }}" != "success" ]`,
-		`if [ "${{ needs.web.result }}" != "success" ]`,
-		`if [ "${{ needs.web-test.result }}" != "success" ]`,
-		`if [ "${{ needs.sonar.result }}" != "success" ]`,
-		`if [ "${{ needs.e2e.result }}" != "success" ]`,
+		"EXPECTED_RESULT: success",
+		`if [ "${{ needs.build.result }}" != "$EXPECTED_RESULT" ]`,
+		`if [ "${{ needs.go-format.result }}" != "$EXPECTED_RESULT" ]`,
+		`if [ "${{ needs.go-test.result }}" != "$EXPECTED_RESULT" ]`,
+		`if [ "${{ needs.web.result }}" != "$EXPECTED_RESULT" ]`,
+		`if [ "${{ needs.web-test.result }}" != "$EXPECTED_RESULT" ]`,
+		`if [ "${{ needs.sonar.result }}" != "$EXPECTED_RESULT" ]`,
+		`if [ "${{ needs.e2e.result }}" != "$EXPECTED_RESULT" ]`,
 	)
+	if count := strings.Count(success, `"success"`); count != 0 {
+		t.Errorf("ci-success job must use the EXPECTED_RESULT constant instead of repeating string literals (found %d)", count)
+	}
 }
 
 func ciWorkflowJobNames(t *testing.T, workflow string) []string {
@@ -328,7 +333,12 @@ func TestCIWorkflowDependencyGraphAndFailClosedGate(t *testing.T) {
 	for job := range gateNeeds {
 		allSuccess[job] = "success"
 	}
-	if output, err := exec.Command("bash", "-euo", "pipefail", "-c", render(allSuccess)).CombinedOutput(); err != nil {
+	runGateScript := func(results map[string]string) ([]byte, error) {
+		cmd := exec.Command("bash", "-euo", "pipefail", "-c", render(results))
+		cmd.Env = append(os.Environ(), "EXPECTED_RESULT=success")
+		return cmd.CombinedOutput()
+	}
+	if output, err := runGateScript(allSuccess); err != nil {
 		t.Fatalf("gate rejected all-success results: %v\n%s", err, output)
 	}
 	for job := range gateNeeds {
@@ -338,7 +348,7 @@ func TestCIWorkflowDependencyGraphAndFailClosedGate(t *testing.T) {
 				results[name] = "success"
 			}
 			results[job] = result
-			output, err := exec.Command("bash", "-euo", "pipefail", "-c", render(results)).CombinedOutput()
+			output, err := runGateScript(results)
 			if err == nil {
 				t.Errorf("gate accepted job %s result %q", job, result)
 			} else if !strings.Contains(string(output), job) {

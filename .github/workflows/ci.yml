@@ -224,11 +224,13 @@ jobs:
     if: always()
     steps:
       - name: Verify all required jobs succeeded
+        env:
+          EXPECTED_RESULT: success
         run: |
-          if [ "${{ needs.build.result }}" != "success" ]; then echo "build: ${{ needs.build.result }}"; exit 1; fi
-          if [ "${{ needs.go-format.result }}" != "success" ]; then echo "go-format: ${{ needs.go-format.result }}"; exit 1; fi
-          if [ "${{ needs.go-test.result }}" != "success" ]; then echo "go-test: ${{ needs.go-test.result }}"; exit 1; fi
-          if [ "${{ needs.web.result }}" != "success" ]; then echo "web: ${{ needs.web.result }}"; exit 1; fi
-          if [ "${{ needs.web-test.result }}" != "success" ]; then echo "web-test: ${{ needs.web-test.result }}"; exit 1; fi
-          if [ "${{ needs.sonar.result }}" != "success" ]; then echo "sonar: ${{ needs.sonar.result }}"; exit 1; fi
-          if [ "${{ needs.e2e.result }}" != "success" ]; then echo "e2e: ${{ needs.e2e.result }}"; exit 1; fi
+          if [ "${{ needs.build.result }}" != "$EXPECTED_RESULT" ]; then echo "build: ${{ needs.build.result }}"; exit 1; fi
+          if [ "${{ needs.go-format.result }}" != "$EXPECTED_RESULT" ]; then echo "go-format: ${{ needs.go-format.result }}"; exit 1; fi
+          if [ "${{ needs.go-test.result }}" != "$EXPECTED_RESULT" ]; then echo "go-test: ${{ needs.go-test.result }}"; exit 1; fi
+          if [ "${{ needs.web.result }}" != "$EXPECTED_RESULT" ]; then echo "web: ${{ needs.web.result }}"; exit 1; fi
+          if [ "${{ needs.web-test.result }}" != "$EXPECTED_RESULT" ]; then echo "web-test: ${{ needs.web-test.result }}"; exit 1; fi
+          if [ "${{ needs.sonar.result }}" != "$EXPECTED_RESULT" ]; then echo "sonar: ${{ needs.sonar.result }}"; exit 1; fi
+          if [ "${{ needs.e2e.result }}" != "$EXPECTED_RESULT" ]; then echo "e2e: ${{ needs.e2e.result }}"; exit 1; fi

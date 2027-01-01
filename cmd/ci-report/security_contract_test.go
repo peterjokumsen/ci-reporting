@@ -97,6 +97,17 @@ func TestSecurityDocumentationAndWorkflowBoundaries(t *testing.T) {
 		"decompressed stream",
 		"signed asset redirect",
 		"credential-free environments",
+		"Audit and published v0.7.0 verification",
+		"v0.7.0",
+		"505624418",
+		"c2014d80f5bc549ba07cd660356cb2de6ef3c029",
+		"vcs.revision=c2014d80f5bc549ba07cd660356cb2de6ef3c029",
+		"vcs.modified=false",
+		"githubactions:S1192",
+		"EXPECTED_RESULT: success",
+		"Offline tests and contract checks",
+		"Downloaded-asset verification",
+		"Real pinned-consumer execution",
 	)
 	readme := readContractFile(t, root, "README.md")
 	requireText(t, "README.md", readme, "docs/security.md")
