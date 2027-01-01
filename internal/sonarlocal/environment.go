@@ -167,7 +167,7 @@ func structuredJSONValueSafe(value any, depth int) bool {
 	switch typed := value.(type) {
 	case map[string]any:
 		for key, nested := range typed {
-			if strings.TrimSpace(key) == "" || isSensitiveEnvKey(key) || !structuredJSONValueSafe(nested, depth) {
+			if strings.TrimSpace(key) == "" || isSensitiveEnvKey(key) || isSensitiveOptionName(key) || !structuredJSONValueSafe(nested, depth) {
 				return false
 			}
 		}
@@ -201,7 +201,7 @@ func structuredJSONStringSafe(value string, depth int) bool {
 	if isSensitiveEnvValue(value) {
 		return false
 	}
-	if strings.HasPrefix(trimmed, "-") || strings.Contains(trimmed, " -") {
+	if needsNestedArgumentValidation(trimmed) {
 		return validArgumentEnvironmentValue(value)
 	}
 	return true
@@ -328,7 +328,15 @@ func environmentArgumentSafe(token string) bool {
 }
 
 func needsNestedArgumentValidation(value string) bool {
-	return strings.HasPrefix(value, "-") || strings.Contains(value, " -") || strings.Contains(value, "--")
+	if strings.HasPrefix(value, "-") || strings.Contains(value, "--") {
+		return true
+	}
+	for index := 0; index < len(value); index++ {
+		if value[index] == '-' && (index == 0 || isArgumentWhitespace(value[index-1])) {
+			return true
+		}
+	}
+	return false
 }
 
 func isSensitiveOptionName(name string) bool {
