@@ -78,6 +78,16 @@ func TestLocalSonarDocumentationAndAgentGuidanceContract(t *testing.T) {
 		"`5` | `findings`",
 		"Offline tests",
 		"commit hooks",
+		"fail-closed allowlist",
+		"no blanket passthrough",
+		"DATABASE_URL",
+		"AZURE_STORAGE_CONNECTION_STRING",
+		"GOCACHE",
+		"VIRTUAL_ENV",
+		"NX_DAEMON",
+		"NX_NO_CLOUD",
+		"NX_TASKS_RUNNER_OPTIONS",
+		"PYTEST_ADDOPTS",
 	} {
 		if !strings.Contains(docs, required) {
 			t.Errorf("docs/sonar-local.md is missing %q", required)

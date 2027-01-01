@@ -272,17 +272,74 @@ human diagnostics go to stderr. `sonar-local --version` prints
 
 Preflight and submission always prepare **full-repository** coverage through
 the declared native commands. Before each command, declared report paths are
-removed; every command runs with a bounded timeout and a sanitized environment
-that strips credential-like variables. After the command, each report must
-exist as a regular non-symlink file inside the repository, be nonempty, be
-fresh for this run, stay within bounded size, parse as its declared format
-(Go coverprofile, LCOV with source/line/end markers, or Cobertura XML with
-class/line records) and match the configured language/format/scope. Any
-missing, stale, empty, invalid, partial or affected-only coverage fails closed
-with `status: unavailable`. The result records each report's language, format,
-path, status, size and SHA-256 and never claims full parity when coverage is
-incomplete. Coverage and scan outputs stay under ignored `coverage/` and
-`dist/` paths so generated files do not change the source tree.
+removed; every command runs with a bounded timeout and a fail-closed allowlist
+environment. Arbitrary parent environment variables are never forwarded; there
+is no blanket passthrough or opt-in override. Credential-bearing names
+(connection strings such as `DATABASE_URL` and
+`AZURE_STORAGE_CONNECTION_STRING`, credential-bearing URLs, SAS values,
+storage keys, tokens, secrets, passwords, API/access/private keys, auth headers
+and conventional provider credentials, case-insensitively) are rejected, and an
+allowlisted variable whose value contains credential-bearing URL userinfo,
+key/value credential assignments, SAS signatures, provider tokens, private
+keys or storage keys is dropped. Mixed-case and Windows drive entries such as
+`=C:` are handled without changing the allowlist; Windows names match
+case-insensitively while Unix accepts canonical uppercase names plus the
+documented lowercase proxy and `npm_config_*` aliases.
+
+Supported safe noncredential variables are:
+
+- Runtime/platform: `PATH`, `PATHEXT`, `COMSPEC`, `SYSTEMROOT`, `SYSTEMDRIVE`,
+  `WINDIR`, `HOME`, `USERPROFILE`, `HOMEDRIVE`, `HOMEPATH`, `APPDATA`,
+  `LOCALAPPDATA`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
+  `XDG_STATE_HOME`, `TMPDIR`, `TMP`, `TEMP`, `LANG`, `LC_ALL`, `LC_CTYPE`,
+  `TZ`, `CI`, `NO_COLOR`, `SSL_CERT_FILE`, `SSL_CERT_DIR`,
+  `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`,
+  `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `ALL_PROXY` (proxy values with
+  credentials are dropped; the lowercase proxy forms are accepted on Unix).
+- Go: `GOROOT`, `GOPATH`, `GOCACHE`, `GOMODCACHE`, `GOENV`, `GOFLAGS`,
+  `GOTOOLCHAIN`, `GOWORK`, `GOPROXY`, `GONOPROXY`, `GONOSUMDB`, `GOPRIVATE`,
+  `GOSUMDB`, `GOVCS`, `GOOS`, `GOARCH`, `GO111MODULE`, `CGO_ENABLED`, `CC`,
+  `CXX`, `AR`, `PKG_CONFIG`, `GOMAXPROCS`, `GOEXPERIMENT`.
+- Python: `VIRTUAL_ENV`, `CONDA_PREFIX`, `PYTHONHOME`, `PYTHONPATH`,
+  `PYTHONUSERBASE`, `PYTHONIOENCODING`, `PYTHONUTF8`, `PYTHONDONTWRITEBYTECODE`,
+  `PYTHONHASHSEED`, `PYTHONUNBUFFERED`, `PYTHONWARNINGS`, `PYTEST_ADDOPTS`.
+- Node/JavaScript/TypeScript, pnpm and Nx: `NODE_ENV`, `NODE_OPTIONS`,
+  `NODE_PATH`, `NPM_CONFIG_CACHE`, `NPM_CONFIG_USERCONFIG`,
+  `NPM_CONFIG_REGISTRY`, `NPM_CONFIG_PREFIX`, `NPM_CONFIG_OFFLINE`,
+  `NPM_CONFIG_PREFER_OFFLINE`, `NPM_CONFIG_FUND`, `NPM_CONFIG_AUDIT`,
+  `PNPM_HOME`, `PNPM_STORE_DIR`, `PNPM_CACHE_DIR`, `COREPACK_HOME`,
+  `NX_DAEMON`, `NX_NO_CLOUD`, `NX_SKIP_NX_CACHE`, `NX_CACHE_DIRECTORY`,
+  `NX_PARALLEL`, `NX_MAX_PARALLEL`, `NX_TASKS_RUNNER_OPTIONS`,
+  `NX_VERBOSE_LOGGING`, `NX_DRY_RUN` (credential variables such as
+  `NX_CLOUD_ACCESS_TOKEN` and npm auth tokens are never forwarded).
+  `NX_NO_CLOUD` is limited to exact `true`/`false` values so validated
+  no-cloud/offline Nx coverage runs remain disabled as requested; malformed
+  values are dropped rather than forwarded.
+
+Free-form option variables are validated per variable rather than passed
+through: `NX_TASKS_RUNNER_OPTIONS` must be a JSON object (including nested
+objects/arrays) with noncredential keys and safe string values; duplicate
+decoded JSON member names (including escaped-equivalent keys and nested JSON
+strings) are rejected before forwarding;
+`PYTEST_ADDOPTS`, `NODE_OPTIONS` and `GOFLAGS` are parsed as quoted argument
+lists with malformed quoting/escapes, credential-like option names (including
+separate argument values such as `--password value`) and credential-bearing
+values rejected. This is conservative validation for supported safe option
+forms, not universal secret detection; unsafe, malformed or unrecognized forms
+fail closed.
+
+This is subprocess environment isolation, not a sandbox for arbitrary
+repository code or credentials stored on disk; `SONAR_TOKEN` is never exposed
+to coverage commands. After the command, each report must exist as a regular
+non-symlink file inside the repository, be nonempty, be fresh for this run,
+stay within bounded size, parse as its declared format (Go coverprofile, LCOV
+with source/line/end markers, or Cobertura XML with class/line records) and
+match the configured language/format/scope. Any missing, stale, empty, invalid,
+partial or affected-only coverage fails closed with `status: unavailable`. The
+result records each report's language, format, path, status, size and SHA-256
+and never claims full parity when coverage is incomplete. Coverage and scan
+outputs stay under ignored `coverage/` and `dist/` paths so generated files do
+not change the source tree.
 
 ## Result contract and exit codes
 
@@ -391,9 +448,10 @@ distinctly.
   closed with no findings or pass claimed.
 - Sonar API HTTP clients reject redirects that leave the approved origin
   (scheme and host) before credentials can be forwarded; bounded read-only
-  retries/redaction apply to errors. Coverage build/test subprocesses receive a
-  sanitized environment that strips credential-like variables, while the
-  scanner receives only its minimal allowlist plus `SONAR_TOKEN`.
+  retries/redaction apply to errors. Coverage build/test subprocesses receive
+  only the documented fail-closed noncredential allowlist environment (with
+  credential-bearing values dropped), while the scanner receives only its
+  minimal allowlist plus `SONAR_TOKEN`.
 - Before upload the runner validates the allowed host (`https://sonarcloud.io`),
   configured organization/project identity and modeled capability evidence.
   Capability checks use read-only API evidence and fail closed on unknown,
