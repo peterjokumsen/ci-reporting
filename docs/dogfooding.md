@@ -8,30 +8,15 @@ documented in [workflows.md](workflows.md) and [web/README.md](../web/README.md)
 ## CI evidence
 
 The authoritative `ci` workflow separates compilation (`build`, `web`) from
-tests (`go-test`, `web-test`) so compilation and test feedback run concurrently.
-Go tests run in four independently scheduled lanes (`go-unit`,
-`go-release-lifecycle` with two matrix shards, `go-cli-integration`, and
-`go-release-packaging` backed by a five-platform packaging matrix that reuses
-provenance-checked prebuilt artifacts). The stable `go-test` job resolves
-authoritative successful producer jobs and immutable artifact IDs through the
-GitHub API, validates each shard's producer attempt and run/head provenance, and
-merges atomic coverage profiles plus `go test -json` streams into canonical
-`coverage.out` / `go-test.json` evidence. Missing, duplicate, stale, failed,
-superseded, malformed or incomplete inputs fail closed. Canonical uploads use
-overwrite semantics and stage an explicit unavailable marker when selection or
-merging fails, so prior-attempt evidence is never silently reused.
-SonarCloud consumes only the canonical Go and web coverage artifacts, and
-`ci-success` requires success of every mandatory job. Downstream dogfood
-collection requires the mapped producer job to have succeeded before consuming
-an artifact. Evidence is produced alongside the required `ci-success` gate;
-this does not change consumer contracts.
+unit tests (`go-test`, `web-test`) so both pairs run concurrently. SonarCloud
+consumes only the two unit-test coverage artifacts, and `ci-success` requires
+success of every mandatory job. Evidence is produced alongside the required
+`ci-success` gate; this does not change consumer contracts.
 
 | Artifact | Produced by | Contents | Retention |
 |---|---|---|---|
-| `go-shard-<lane>-<shard>-attempt-<n>` | Go lane jobs | shard `coverage.out`, `go-test.json`, provenance `metadata.json` | 7 days |
-| `go-packaging-<platform>-attempt-<n>` | `go-release-packaging-build` | one platform `sonar-local` archive/checksum and provenance metadata (plus versioned `ci-report` on `linux-amd64`) | 7 days |
-| `go-coverage` | `go-test` | merged `coverage.out` | 14 days |
-| `go-test-results` | `go-test` | merged `go-test.json` (`go test -json`) | 14 days |
+| `go-coverage` | `go-test` | `coverage.out` | 14 days |
+| `go-test-results` | `go-test` | `go-test.json` (`go test -json`) | 14 days |
 | `web-coverage` | `web-test` | `coverage-web.info` (LCOV) | 14 days |
 | `web-test-results` | `web-test` | `unit-test-results.json` (Vitest JSON) | 14 days |
 | `e2e-results` | `e2e` | `e2e-results.json` (Playwright JSON) | 14 days |

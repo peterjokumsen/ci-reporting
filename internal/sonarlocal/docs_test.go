@@ -225,9 +225,7 @@ func TestCIAndReleaseWorkflowsRetainAuthoritativeSonarGates(t *testing.T) {
 		"needs: [build, go-format, go-test, web, web-test, sonar, e2e]",
 		"EXPECTED_RESULT: success",
 		"if [ \"${{ needs.sonar.result }}\" != \"$EXPECTED_RESULT\" ]",
-		"go run ./cmd/ci-test",
-		"--mode shards",
-		"needs: [go-unit, go-release-lifecycle, go-cli-integration, go-release-packaging]",
+		"./scripts/prepare-go-coverage.sh coverage.out go-test.json",
 		"./scripts/prepare-web-coverage.sh coverage-web.info",
 	} {
 		if !strings.Contains(workflow, required) {

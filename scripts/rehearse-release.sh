@@ -37,22 +37,13 @@ trap cleanup EXIT
 
 bash "$repo_root/scripts/package-viewer.sh" "$tag" "$viewer_dist" "$output_dir"
 bash "$repo_root/scripts/package-sonar-local.sh" "$tag" "$repo_root" "$output_dir"
-if [[ -n "${CI_REPORT_PREBUILT_CLI:-}" ]]; then
-  if [[ ! -f "$CI_REPORT_PREBUILT_CLI" || -L "$CI_REPORT_PREBUILT_CLI" || ! -x "$CI_REPORT_PREBUILT_CLI" ]]; then
-    echo "Prebuilt ci-report CLI is missing, unsafe or not executable: $CI_REPORT_PREBUILT_CLI" >&2
-    exit 1
-  fi
-  cp "$CI_REPORT_PREBUILT_CLI" "$cli_stage/ci-report"
-  chmod 0755 "$cli_stage/ci-report"
-else
-  (
-    cd "$repo_root"
-    go build -trimpath \
-      -ldflags "-s -w -X github.com/peterjokumsen/ci-reporting/internal/version.Version=${tag}" \
-      -o "$cli_stage/ci-report" ./cmd/ci-report
-  )
-fi
-installed_version="$(env -i PATH=/usr/bin:/bin HOME="$cli_stage" "$cli_stage/ci-report" version)"
+(
+  cd "$repo_root"
+  go build -trimpath \
+    -ldflags "-s -w -X github.com/peterjokumsen/ci-reporting/internal/version.Version=${tag}" \
+    -o "$cli_stage/ci-report" ./cmd/ci-report
+)
+installed_version="$("$cli_stage/ci-report" version)"
 if [[ "$installed_version" != "ci-report ${tag}" ]]; then
   echo "Built CLI version '${installed_version}' does not match ${tag}" >&2
   exit 1
