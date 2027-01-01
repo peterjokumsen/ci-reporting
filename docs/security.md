@@ -75,8 +75,10 @@ screenshots or production secrets.
   URLs, SAS/storage keys, provider credentials and tokens) are never forwarded.
   Structured and argument-like values (`NX_TASKS_RUNNER_OPTIONS`,
   `PYTEST_ADDOPTS`, `NODE_OPTIONS`, `GOFLAGS`) receive conservative
-  per-variable validation that rejects malformed input, quoted/nested credential
-  keys and separate credential arguments; `NX_NO_CLOUD` is only forwarded for
+  per-variable validation that rejects malformed input, duplicate decoded JSON
+  member names (including escaped-equivalent and nested JSON-string keys),
+  quoted/nested credential keys and separate credential arguments;
+  `NX_NO_CLOUD` is only forwarded for
   validated `true`/`false` values. `SONAR_TOKEN` is reserved for the explicit
   scanner submission path.
 - **Quotas and resource bounds:** GitHub API reads use bounded pagination and

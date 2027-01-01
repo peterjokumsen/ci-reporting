@@ -153,14 +153,87 @@ func validStructuredJSONValue(value string, depth int) bool {
 	}
 	decoder := json.NewDecoder(strings.NewReader(value))
 	decoder.UseNumber()
-	var payload any
-	if err := decoder.Decode(&payload); err != nil {
+	payload, ok := decodeStructuredJSONValue(decoder, 0)
+	if !ok {
 		return false
 	}
-	if decoder.Decode(new(any)) != io.EOF {
+	if _, err := decoder.Token(); err != io.EOF {
 		return false
 	}
 	return structuredJSONValueSafe(payload, depth)
+}
+
+func decodeStructuredJSONValue(decoder *json.Decoder, depth int) (any, bool) {
+	if depth > 64 {
+		return nil, false
+	}
+	token, err := decoder.Token()
+	if err != nil {
+		return nil, false
+	}
+	delimiter, isDelimiter := token.(json.Delim)
+	if !isDelimiter {
+		return token, true
+	}
+	switch delimiter {
+	case '{':
+		return decodeStructuredJSONObject(decoder, depth+1)
+	case '[':
+		return decodeStructuredJSONArray(decoder, depth+1)
+	default:
+		return nil, false
+	}
+}
+
+func decodeStructuredJSONObject(decoder *json.Decoder, depth int) (any, bool) {
+	object := make(map[string]any)
+	for decoder.More() {
+		keyToken, err := decoder.Token()
+		if err != nil {
+			return nil, false
+		}
+		key, ok := keyToken.(string)
+		if !ok {
+			return nil, false
+		}
+		if _, duplicate := object[key]; duplicate {
+			return nil, false
+		}
+		nested, ok := decodeStructuredJSONValue(decoder, depth)
+		if !ok {
+			return nil, false
+		}
+		object[key] = nested
+	}
+	closing, err := decoder.Token()
+	if err != nil {
+		return nil, false
+	}
+	delimiter, ok := closing.(json.Delim)
+	if !ok || delimiter != '}' {
+		return nil, false
+	}
+	return object, true
+}
+
+func decodeStructuredJSONArray(decoder *json.Decoder, depth int) (any, bool) {
+	values := make([]any, 0)
+	for decoder.More() {
+		nested, ok := decodeStructuredJSONValue(decoder, depth)
+		if !ok {
+			return nil, false
+		}
+		values = append(values, nested)
+	}
+	closing, err := decoder.Token()
+	if err != nil {
+		return nil, false
+	}
+	delimiter, ok := closing.(json.Delim)
+	if !ok || delimiter != ']' {
+		return nil, false
+	}
+	return values, true
 }
 
 func structuredJSONValueSafe(value any, depth int) bool {

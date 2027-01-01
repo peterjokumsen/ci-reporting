@@ -233,6 +233,14 @@ func TestCoverageEnvironmentPerVariableValueValidation(t *testing.T) {
 		{"nx options non-object", "NX_TASKS_RUNNER_OPTIONS", `[1,2]`, false},
 		{"nx options safe", "NX_TASKS_RUNNER_OPTIONS", `{"parallel":3}`, true},
 		{"nx options nested safe", "NX_TASKS_RUNNER_OPTIONS", `{"runnerOptions":{"batch":true,"maxParallel":2},"args":["--verbose","--maxWorkers=2"]}`, true},
+		{"nx options duplicate top-level member", "NX_TASKS_RUNNER_OPTIONS", `{"parallel":1,"parallel":2}`, false},
+		{"nx options duplicate nested member", "NX_TASKS_RUNNER_OPTIONS", `{"runnerOptions":{"batch":true,"batch":false}}`, false},
+		{"nx options duplicate escaped key", "NX_TASKS_RUNNER_OPTIONS", `{"runnerOptions":{"batch":true,"b\u0061tch":false}}`, false},
+		{"nx options duplicate credential bypass", "NX_TASKS_RUNNER_OPTIONS", `{"runnerOptions":{"pw":"sentinel-audit"},"runnerOptions":{}}`, false},
+		{"nx options duplicate array object member", "NX_TASKS_RUNNER_OPTIONS", `{"tasks":[{"target":"test","target":"build"}]}`, false},
+		{"nx options duplicate nested json string", "NX_TASKS_RUNNER_OPTIONS", `{"config":"{\"batch\":true,\"batch\":false}"}`, false},
+		{"nx options duplicate escaped nested json string", "NX_TASKS_RUNNER_OPTIONS", `{"config":"{\"batch\":true,\"b\\u0061tch\":false}"}`, false},
+		{"nx options duplicate nested credential string", "NX_TASKS_RUNNER_OPTIONS", `{"config":"{\"accessToken\":\"sentinel-audit\",\"accessToken\":\"safe\"}"}`, false},
 		{"nx options quoted credential key", "NX_TASKS_RUNNER_OPTIONS", `{"accessToken":"sentinel-audit"}`, false},
 		{"nx options nested credential key", "NX_TASKS_RUNNER_OPTIONS", `{"runnerOptions":{"clientSecret":"sentinel-audit"}}`, false},
 		{"nx options pass key", "NX_TASKS_RUNNER_OPTIONS", `{"pass":"sentinel-audit"}`, false},
@@ -399,7 +407,7 @@ func syntheticCredentialEnvironment() (map[string]string, map[string]string) {
 		"GOPROXY":                         "https://user:sentinel-proxy-pass@proxy.invalid",
 		"HTTPS_PROXY":                     "https://sentinel-proxy-token@proxy.invalid",
 		"PYTEST_ADDOPTS":                  "--password sentinel-pytest-password",
-		"NX_TASKS_RUNNER_OPTIONS":         `{"runnerOptions":{"accessToken":"sentinel-nx-json-token"},"args":["--password","sentinel-nx-arg-password"]}`,
+		"NX_TASKS_RUNNER_OPTIONS":         `{"runnerOptions":{"pw":"sentinel-nx-json-token"},"runnerOptions":{},"args":["--verbose"]}`,
 	}
 	safe := map[string]string{
 		"TMPDIR":                os.TempDir(),

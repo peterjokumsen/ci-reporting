@@ -318,7 +318,9 @@ Supported safe noncredential variables are:
 
 Free-form option variables are validated per variable rather than passed
 through: `NX_TASKS_RUNNER_OPTIONS` must be a JSON object (including nested
-objects/arrays) with noncredential keys and safe string values;
+objects/arrays) with noncredential keys and safe string values; duplicate
+decoded JSON member names (including escaped-equivalent keys and nested JSON
+strings) are rejected before forwarding;
 `PYTEST_ADDOPTS`, `NODE_OPTIONS` and `GOFLAGS` are parsed as quoted argument
 lists with malformed quoting/escapes, credential-like option names (including
 separate argument values such as `--password value`) and credential-bearing
