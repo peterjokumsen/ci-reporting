@@ -53,8 +53,8 @@ comparison viewer behaviours, loading/error states, section deep links/history,
 capability-aware sections, metadata readability and shared theme persistence.
 Captures use fixed locale/timezone, scale factor 1, reduced motion and disabled
 animations/transitions against `.github/ci-report/expected-coverage.json`. The
-UX behaviors covered here are included in published `v0.5.0`/`v0.6.0` viewer
-assets; the published `v0.3.0` viewer predates them. See
+UX behaviors covered here are included in published `v0.5.0`/`v0.6.0`/`v0.7.0`
+viewer assets; the published `v0.3.0` viewer predates them. See
 [`e2e/README.md`](../e2e/README.md), [`web/README.md`](../web/README.md) and
 [UX/UI evidence](ux-evidence/README.md).
 
@@ -100,11 +100,11 @@ eligibility or release automation. All internal lanes live in the single
 
 | Trigger / dispatch input | Jobs that execute | Intentionally skipped |
 |---|---|---|
-| `workflow_run` (`ci` completed, PR/fork or failed run) | `resolve`, `source-report`, `report-minimal` | `publish-pages`, `prepare`, released jobs and `released-summary`, `report-rich` |
-| `workflow_run` (`ci` push to `main` success) | `resolve`, `source-report`, `publish-pages` (when trusted source report built), `prepare`, released jobs when release available, `released-summary`, `report-minimal` | `report-rich` |
-| `schedule` (03:23 UTC) | `resolve`, `source-report`, `publish-pages` (trusted `main` push run) | `prepare`, released jobs and `released-summary`, `report-minimal`, `report-rich` |
-| `workflow_dispatch` `lane=source` (default) | `resolve`, `source-report`, `publish-pages` only when invoked from `main` with a trusted successful `main` push run | released jobs and `released-summary`, `report-minimal`, `report-rich` |
-| `workflow_dispatch` `lane=released` from `main` | `resolve`, `prepare`, released jobs when release available, `released-summary` | `source-report`, `publish-pages`, `report-minimal`, `report-rich` |
+| `workflow_run` (`ci` completed, PR/fork or failed run) | `resolve`, `source-report`, `report-minimal` | `publish-pages`, `deploy-pages`, `prepare`, released jobs and `released-summary`, `report-rich` |
+| `workflow_run` (`ci` push to `main` success) | `resolve`, `source-report`, `publish-pages` and `deploy-pages` (when trusted source report built), `prepare`, released jobs when release available, `released-summary`, `report-minimal` | `report-rich` |
+| `schedule` (03:23 UTC) | `resolve`, `source-report`, `publish-pages`, `deploy-pages` (trusted `main` push run) | `prepare`, released jobs and `released-summary`, `report-minimal`, `report-rich` |
+| `workflow_dispatch` `lane=source` (default) | `resolve`, `source-report`, `publish-pages`, `deploy-pages` only when invoked from `main` with a trusted successful `main` push run | released jobs and `released-summary`, `report-minimal`, `report-rich` |
+| `workflow_dispatch` `lane=released` from `main` | `resolve`, `prepare`, released jobs when release available, `released-summary` | `source-report`, `publish-pages`, `deploy-pages`, `report-minimal`, `report-rich` |
 | `workflow_dispatch` `lane=released` from non-`main` | none | all jobs |
 | `workflow_dispatch` `lane=minimal` | `report-minimal` | all source, released, publishing and rich jobs |
 | `workflow_dispatch` `lane=rich` | `report-rich` | all source, released, publishing and minimal jobs |
@@ -142,9 +142,9 @@ pinned release is unavailable.
 - Runs only for successful trusted `main` CI push runs or manual
   `workflow_dispatch` from `main` with `lane=released`; other triggers skip the
   released jobs and their summary entirely (no false blocked status).
-- Pins `CI_REPORT_VERSION` (`v0.1.0`) and uses the same exact tag for verified
-  CLI/viewer assets and `reusable-publish.yml@v0.1.0` /
-  `ci_report_version: v0.1.0`. There is no fallback to candidate source,
+- Pins `CI_REPORT_VERSION` (`v0.7.0`) and uses the same exact tag for verified
+  CLI/viewer assets and `reusable-publish.yml@v0.7.0` /
+  `ci_report_version: v0.7.0`. There is no fallback to candidate source,
   floating latest or partial assets.
 - Reuses the shared `resolve` source context instead of resolving the source
   run twice, then checks release availability and fails closed into an explicit
@@ -152,7 +152,7 @@ pinned release is unavailable.
   incomplete or unusable; release recovery is never bypassed silently.
 - Verifies assets with `scripts/verify-release-assets.sh`, builds the report
   with released tools using `scripts/fetch-ci-artifacts.sh` and dogfood helpers,
-  and assembles via `reusable-publish.yml@v0.1.0`.
+  and assembles via `reusable-publish.yml@v0.7.0`.
 - Uploads `ci-report-released-<tag>-report` and `...-site` (14-day report
   retention; publish workflow uses its default artifact retention) and never
   deploys to Pages. It is isolated from source report failures, release
@@ -201,22 +201,23 @@ lanes and cost.
 
 ### Post-release live validation requirement
 
-Verified published stable releases through `v0.6.0` have matching
-downloaded/checksum/version-verified CLI/viewer assets (`v0.4.0`–`v0.6.0`).
+Verified published stable releases through `v0.7.0` have matching
+downloaded/checksum/version-verified CLI/viewer assets (`v0.4.0`–`v0.7.0`;
+`v0.7.0` adds the ten standalone `sonar-local` platform archives/checksums).
 `v0.3.0` introduced `reusable-report.yml` and a historical pinned-release
-consumer run verified that path; `v0.4.0`, `v0.4.1`, `v0.5.0` and `v0.6.0` were
-subsequently published (`v0.6.0` includes #137/#99/#102 and local Sonar
-tooling; stack #146 remains unreleased). `v0.1.0`/`v0.2.0` predate the reusable
-report workflow. The released dogfood lane remains intentionally pinned to
-`v0.1.0` to exercise the legacy reusable-publish path; updating the pin to an
-exact newer/RC tag is a separately approved change prepared in
-[pinned-release-validation.md](pinned-release-validation.md). No v1 RC has been
-published yet. The checked-in minimal/rich lanes remain pre-release
-candidate lanes until switched to an exact published tag; that switch and
-verification is the post-release live validation requirement for future
-releases. When validating a pinned upgrade, use the
-exact tag with no `pre_release_tooling_run_id`, verify derived tag, checksums and
-native artifact outputs, and do not treat pre-release candidate runs as released
+consumer run verified that path; `v0.4.0`, `v0.4.1`, `v0.5.0`, `v0.6.0` and
+`v0.7.0` were subsequently published. `v0.1.0`/`v0.2.0` predate the reusable
+report workflow. The released dogfood lane is now pinned to exact verified
+`v0.7.0` for `CI_REPORT_VERSION`, released CLI/viewer assets and
+`reusable-publish.yml@v0.7.0` / `ci_report_version: v0.7.0`; the checked-in pin
+is ready, and live released-lane execution occurs after the pin change is
+merged and runs on trusted `main` (owner-gated merge; no authorization claimed
+here). No v1 RC has been published yet. The checked-in minimal/rich lanes
+remain pre-release candidate lanes until switched to an exact published tag;
+that switch and verification is the post-release live validation requirement
+for future releases. When validating a pinned upgrade, use the exact tag with
+no `pre_release_tooling_run_id`, verify derived tag, checksums and native
+artifact outputs, and do not treat pre-release candidate runs as released
 consumer evidence. Never present an unpublished release as consumable.
 
 ## Per-project visual retention (source dogfooding)
@@ -243,12 +244,16 @@ safeguard. On each trusted nightly publication:
   collisions fail closed for retained evidence. Re-run the report with an
   explicit valid snapshot run/artifact to recover.
 - PR source artifacts remain artifact-only and never read or write trusted
-  snapshot state; `publish-pages` serializes publication with its concurrency
-  group and rejects delayed older runs/lower attempts from overwriting newer
-  snapshots.
-- The released lane remains pinned to its exact published release tag until the
-  release containing per-project retention is published and verified; no
-  floating fallback is used.
+  snapshot state. Publication-capable trusted `main` runs share the
+  workflow-level `ci-report-pages-publish` concurrency group across snapshot
+  restore, assembly, upload and deployment, while PR/failed/non-publication runs
+  stay on isolated per-run groups so pending PR reports are not blocked.
+  `publish-pages` revalidates the latest trusted `main` source run before
+  restore/assembly/upload, and both publish and deploy write explicit
+  `skip_publication=true` diagnostics instead of publishing delayed older runs
+  or lower attempts.
+- The released lane remains pinned to its exact published release tag
+  (`v0.7.0`); no floating fallback is used.
 - Cost bounds remain R0: no new jobs/services/secrets/CI reruns; bounded
   snapshot discovery (≤5 pages × 50 report runs), existing baseline lookback
   (30 runs/workflow, ≤256 MiB artifact downloads), one latest snapshot per
@@ -258,8 +263,16 @@ safeguard. On each trusted nightly publication:
 
 ## Trusted GitHub Pages publishing
 
-`publish-pages` lives in `dogfood.yml` as a separate privileged job from reusable workflow
-assembly. Reusable workflows still have no deployment inputs or hosting
+`publish-pages` (assembly/upload) and `deploy-pages` (deployment) live in
+`dogfood.yml` as separate privileged jobs from reusable workflow assembly. The
+publish job emits the actual uploaded Pages artifact ID and attempt-specific
+name; the deploy job verifies that exact identity through the GitHub API with a
+bounded visibility wait (default 12 attempts × 5 seconds, 60 attempts max),
+falling back in a bounded attempt window only to the latest successful
+`publish-pages` job inside the current workflow run. This supports deploy-only
+retries after a failed deployment and full workflow reruns with new
+attempt-specific artifact names without deploying an unrelated or stale
+artifact. Reusable workflows still have no deployment inputs or hosting
 permissions.
 
 ### Repository setup and live locations
@@ -277,22 +290,36 @@ snapshot index with repository identity and report cards) and
 The job appends actual URLs to the trusted Pages CI summary after successful
 deployment. Viewer sections use URL-backed navigation, summary/coverage meters,
 capability-aware sections, readable metadata disclosures and responsive
-gallery/comparison layouts (included in published `v0.5.0`); see
+gallery/comparison layouts (included in published `v0.5.0`–`v0.7.0`); see
 [web/README.md](../web/README.md).
 
 ### Publication rules and provenance
 
-- `publish-pages` runs only when the source CI run is a trusted `main` CI push
-  run with conclusion `success`, the candidate source report was built, and the
-  trigger is not a PR (manual dispatch limited to `main`). A scheduled trigger
-  resolves the latest successful `main` CI run rather than rerunning CI; the
-  trigger event is recorded separately. Failed/cancelled main runs stay
-  artifact-only and never deploy.
-- The job has explicit `pages: write` and `id-token: write` permissions plus
-  `environment: github-pages`; other source/PR jobs remain read-only without
-  deployment credentials or secrets.
-- `concurrency: { group: ci-report-pages-publish, cancel-in-progress: false }`
-  serializes snapshot restore, assembly, upload and deployment.
+- `publish-pages` and its dependent `deploy-pages` run only when the source CI
+  run is a trusted `main` CI push run with conclusion `success`, the candidate
+  source report was built, and the trigger is not a PR (manual dispatch limited
+  to `main`). A scheduled trigger resolves the latest successful `main` CI run
+  rather than rerunning CI; the trigger event is recorded separately.
+  Failed/cancelled main runs stay artifact-only and never deploy.
+- `publish-pages` has `pages: write` for Pages configuration/upload;
+  `deploy-pages` has explicit `contents: read`, `actions: read`,
+  `pages: write` and `id-token: write` plus `environment: github-pages`; other
+  source/PR jobs remain read-only without deployment credentials or secrets.
+- The workflow-level concurrency group uses `ci-report-pages-publish` for
+  trusted publication-capable runs (including schedule and manual main source
+  lane) with `cancel-in-progress: false` and `queue: max` (bounded FIFO queue
+  instead of replacing a pending run), serializing snapshot restore,
+  assembly, upload and deployment. PR/failed/non-publication runs use a
+  per-source/per-run group and remain isolated from publication waiting.
+  Freshness guards revalidate the latest trusted `main` run before assembly and
+  deployment, so an older queued run skips publication after a newer run wins
+  and cannot displace newer published state.
+- `publish-pages` revalidates the latest successful trusted `main` CI run
+  before restore/assembly/upload; `deploy-pages` verifies the uploaded Pages
+  artifact identity/availability and then revalidates the latest trusted source
+  run again immediately before deployment. If a newer trusted run or attempt is
+  latest, deployment is skipped with diagnostics rather than deploying stale
+  content.
 - The published snapshot uses supported `kind: nightly`; provenance records the
   trusted `main` CI push run and separate trigger event—never PR/fork content.
 - PR reports (`ci-report-source-pr-<n>` and artifact-only site) are never
@@ -360,15 +387,15 @@ recorded; delayed older runs/attempts cannot overwrite newer snapshots.
   successful runs.
 - Missing/expired previous Pages snapshots assemble a fresh `nightly/` snapshot
   without restoring.
-- To redeploy an earlier trusted `main` source run within retention, manually
-  dispatch from `main`:
+- Manual replay from `main` uses
   `gh workflow run dogfood.yml --ref main -f lane=source -f run_id=<run-id>`
-  (`lane=source` is the default). The job revalidates trusted provenance,
-  rebuilds from available artifacts and restores the latest trusted Pages
-  snapshot before deploying.
+  (`lane=source` is the default). The request is serialized with publication
+  and revalidates trusted provenance, but deployment is skipped when a newer
+  successful trusted `main` source run or attempt is latest; it cannot replace
+  newer Pages content with an older snapshot.
 - Rollback beyond retained snapshots requires rerunning trusted CI for the
-  desired commit; PR-controlled snapshots are never accepted as rollback
-  sources.
+  desired commit so that run becomes the latest trusted source; PR-controlled
+  snapshots are never accepted as rollback sources.
 
 ### Version upgrades
 

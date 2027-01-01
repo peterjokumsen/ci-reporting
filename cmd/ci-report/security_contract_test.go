@@ -97,6 +97,17 @@ func TestSecurityDocumentationAndWorkflowBoundaries(t *testing.T) {
 		"decompressed stream",
 		"signed asset redirect",
 		"credential-free environments",
+		"Audit and published v0.7.0 verification",
+		"v0.7.0",
+		"505624418",
+		"c2014d80f5bc549ba07cd660356cb2de6ef3c029",
+		"vcs.revision=c2014d80f5bc549ba07cd660356cb2de6ef3c029",
+		"vcs.modified=false",
+		"githubactions:S1192",
+		"EXPECTED_RESULT: success",
+		"Offline tests and contract checks",
+		"Downloaded-asset verification",
+		"Real pinned-consumer execution",
 	)
 	readme := readContractFile(t, root, "README.md")
 	requireText(t, "README.md", readme, "docs/security.md")
@@ -731,6 +742,10 @@ func TestPinnedReleaseValidationDocumentationContracts(t *testing.T) {
 		"cb5326f20974def67b7157371593442810d44ed73b98484d35a69366a0656344",
 		"25f1123308eb868617e1569f860d7f6c3f678b114293ec0cfcd63787ee83cb28",
 		"1d6284e2529c354f95be264ef742432869a8df74ad4579d254658da9e4d1e816",
+		"94045f51e2fedc7d554a2410ac803dde8ae2a5b2f6ffebdba696cbee27048671",
+		"ff9408c1e526888d6c38932ba29e9fb5e5b18b8c9ea0e1054105615d917b1b75",
+		"23124c57f95a35481383629581b7bc206b70e9727e1ec24151bfa2bd515c1fe8",
+		"v0.7.0",
 		"Evidence levels",
 		"Verified release metadata",
 		"Actual pinned-consumer evidence",

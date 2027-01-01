@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -186,14 +187,18 @@ func TestCIBuildWebAndTestJobsAreIndependent(t *testing.T) {
 	requireText(t, "ci-success job", success,
 		"if: always()",
 		"needs: [build, go-format, go-test, web, web-test, sonar, e2e]",
-		`if [ "${{ needs.build.result }}" != "success" ]`,
-		`if [ "${{ needs.go-format.result }}" != "success" ]`,
-		`if [ "${{ needs.go-test.result }}" != "success" ]`,
-		`if [ "${{ needs.web.result }}" != "success" ]`,
-		`if [ "${{ needs.web-test.result }}" != "success" ]`,
-		`if [ "${{ needs.sonar.result }}" != "success" ]`,
-		`if [ "${{ needs.e2e.result }}" != "success" ]`,
+		"EXPECTED_RESULT: success",
+		`if [ "${{ needs.build.result }}" != "$EXPECTED_RESULT" ]`,
+		`if [ "${{ needs.go-format.result }}" != "$EXPECTED_RESULT" ]`,
+		`if [ "${{ needs.go-test.result }}" != "$EXPECTED_RESULT" ]`,
+		`if [ "${{ needs.web.result }}" != "$EXPECTED_RESULT" ]`,
+		`if [ "${{ needs.web-test.result }}" != "$EXPECTED_RESULT" ]`,
+		`if [ "${{ needs.sonar.result }}" != "$EXPECTED_RESULT" ]`,
+		`if [ "${{ needs.e2e.result }}" != "$EXPECTED_RESULT" ]`,
 	)
+	if count := strings.Count(success, `"success"`); count != 0 {
+		t.Errorf("ci-success job must use the EXPECTED_RESULT constant instead of repeating string literals (found %d)", count)
+	}
 }
 
 func ciWorkflowJobNames(t *testing.T, workflow string) []string {
@@ -328,7 +333,12 @@ func TestCIWorkflowDependencyGraphAndFailClosedGate(t *testing.T) {
 	for job := range gateNeeds {
 		allSuccess[job] = "success"
 	}
-	if output, err := exec.Command("bash", "-euo", "pipefail", "-c", render(allSuccess)).CombinedOutput(); err != nil {
+	runGateScript := func(results map[string]string) ([]byte, error) {
+		cmd := exec.Command("bash", "-euo", "pipefail", "-c", render(results))
+		cmd.Env = append(os.Environ(), "EXPECTED_RESULT=success")
+		return cmd.CombinedOutput()
+	}
+	if output, err := runGateScript(allSuccess); err != nil {
 		t.Fatalf("gate rejected all-success results: %v\n%s", err, output)
 	}
 	for job := range gateNeeds {
@@ -338,7 +348,7 @@ func TestCIWorkflowDependencyGraphAndFailClosedGate(t *testing.T) {
 				results[name] = "success"
 			}
 			results[job] = result
-			output, err := exec.Command("bash", "-euo", "pipefail", "-c", render(results)).CombinedOutput()
+			output, err := runGateScript(results)
 			if err == nil {
 				t.Errorf("gate accepted job %s result %q", job, result)
 			} else if !strings.Contains(string(output), job) {
@@ -419,10 +429,24 @@ func TestDogfoodWorkflowContracts(t *testing.T) {
 		"schedule:",
 		"cron: '23 3 * * *'",
 		"workflow_dispatch:",
-		"concurrency:\n  group: dogfood-${{ github.event.workflow_run.id || inputs.run_id || github.run_id }}\n  cancel-in-progress: false",
+		"concurrency:\n  group: >-\n    ${{",
+		"github.event.workflow_run.event == 'push'",
+		"github.event.workflow_run.head_branch == 'main'",
+		"github.event.workflow_run.conclusion == 'success'",
+		"github.event.workflow_run.repository.full_name == github.repository",
+		"github.event.workflow_run.head_repository.full_name == github.repository",
+		"github.event_name == 'schedule'",
+		"github.event_name == 'workflow_dispatch'",
+		"inputs.lane == 'source'",
+		"github.ref == 'refs/heads/main'",
+		"'ci-report-pages-publish') ||",
+		"format('dogfood-{0}', github.event.workflow_run.id || inputs.run_id || github.run_id)",
+		"cancel-in-progress: false",
+		"queue: max",
 		"permissions:\n      contents: read\n      actions: read",
 		"permissions:\n      contents: read\n      actions: read\n      checks: read\n      pull-requests: read",
 		"permissions:\n      contents: read\n      actions: read\n      checks: read",
+		"permissions:\n      contents: read\n      actions: read\n      pages: write",
 		"permissions:\n      contents: read\n      actions: read\n      pages: write\n      id-token: write",
 		"persist-credentials: false",
 		"scripts/resolve-dogfood-source.sh",
@@ -468,13 +492,13 @@ func TestDogfoodWorkflowContracts(t *testing.T) {
 		"artifact-only",
 		"run artifacts",
 		"publish-pages:",
+		"deploy-pages:",
 		"needs: [resolve, source-report]",
 		"needs.source-report.outputs.report_state == 'built'",
 		"needs.resolve.outputs.trusted == 'true'",
 		"needs.resolve.outputs.conclusion == 'success'",
 		"github.ref == 'refs/heads/main'",
 		"environment:\n      name: github-pages\n      url: ${{ steps.deployment.outputs.page_url }}",
-		"concurrency:\n      group: ci-report-pages-publish\n      cancel-in-progress: false",
 		"actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
 		"run-id: ${{ steps.snapshot.outputs.snapshot_run_id }}",
 		"artifact-ids: ${{ steps.snapshot.outputs.snapshot_artifact_id }}",
@@ -525,7 +549,52 @@ func TestDogfoodWorkflowContracts(t *testing.T) {
 	}
 
 	pages := workflowJobBlock(t, workflow, "publish-pages")
-	requireText(t, "publish-pages", pages, "pages: write", "id-token: write")
+	requireText(t, "publish-pages", pages,
+		"pages: write",
+		"skip_publication: ${{ steps.publication_guard.outputs.skip_publication }}",
+		"scripts/pages-publication.sh guard",
+		"\"$SOURCE_RUN_ID\" \"$SOURCE_RUN_ATTEMPT\" \"ci.yml\" \"$GITHUB_OUTPUT\"",
+		"id: upload_pages",
+		"pages_artifact_id: ${{ steps.upload_pages.outputs.artifact_id }}",
+		"pages_artifact_name: ${{ format('github-pages-{0}', github.run_attempt) }}",
+		"if: steps.publication_guard.outputs.skip_publication != 'true'",
+		"name: github-pages-${{ github.run_attempt }}",
+		"actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf",
+	)
+	rejectText(t, "publish-pages", pages,
+		"id-token: write",
+		"actions/deploy-pages@",
+		"concurrency:",
+	)
+	deploy := workflowJobBlock(t, workflow, "deploy-pages")
+	requireText(t, "deploy-pages", deploy,
+		"needs: [resolve, source-report, publish-pages]",
+		"if: needs.publish-pages.result == 'success' && needs.publish-pages.outputs.skip_publication != 'true'",
+		"contents: read",
+		"actions: read",
+		"pages: write",
+		"id-token: write",
+		"environment:\n      name: github-pages\n      url: ${{ steps.deployment.outputs.page_url }}",
+		"scripts/pages-publication.sh resolve-artifact",
+		"\"$CURRENT_ATTEMPT\" \"publish-pages\"",
+		"$EXPECTED_ARTIFACT_ID\" \"$EXPECTED_ARTIFACT_NAME\" \"$GITHUB_OUTPUT\"",
+		"scripts/pages-publication.sh guard",
+		"id: deployment_guard",
+		"if: steps.deployment_guard.outputs.skip_publication != 'true'",
+		"actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346",
+		"artifact_name: ${{ steps.pages_artifact.outputs.pages_artifact_name }}",
+	)
+	rejectText(t, "deploy-pages", deploy, "concurrency:", "artifact_name: github-pages-${{ github.run_attempt }}")
+	deploySteps := strings.Index(deploy, "id: deployment_guard")
+	deploymentStep := strings.Index(deploy, "id: deployment\n")
+	if deploySteps < 0 || deploymentStep < 0 || deploymentStep < deploySteps {
+		t.Fatal("deployment guard must run immediately before deployment")
+	}
+	for _, job := range []string{"publish-pages", "deploy-pages"} {
+		if strings.Contains(workflowJobBlock(t, workflow, job), "concurrency:\n      group: ci-report-pages-main") {
+			t.Fatalf("%s must use workflow-level publication serialization", job)
+		}
+	}
 	for _, job := range []string{"resolve", "source-report", "prepare", "released-report", "released-publish", "released-summary", "report-minimal", "report-rich"} {
 		block := workflowJobBlock(t, workflow, job)
 		if strings.Contains(block, "pages: write") || strings.Contains(block, "id-token: write") {
@@ -613,7 +682,7 @@ func TestDogfoodConsumerLaneContracts(t *testing.T) {
 func TestDogfoodTriggerMatrixContracts(t *testing.T) {
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, ".github/workflows/dogfood.yml")
-	for _, job := range []string{"resolve", "source-report", "prepare", "released-report", "released-publish", "released-summary", "publish-pages", "report-minimal", "report-rich"} {
+	for _, job := range []string{"resolve", "source-report", "prepare", "released-report", "released-publish", "released-summary", "publish-pages", "deploy-pages", "report-minimal", "report-rich"} {
 		if !strings.Contains(workflow, "  "+job+":") {
 			t.Errorf("dogfood.yml missing job %s", job)
 		}
@@ -621,6 +690,7 @@ func TestDogfoodTriggerMatrixContracts(t *testing.T) {
 	requireText(t, "dogfood.yml trigger matrix", workflow,
 		"needs: resolve",
 		"needs: [resolve, source-report]",
+		"needs: [resolve, source-report, publish-pages]",
 		"needs: prepare",
 		"needs: [prepare, released-report]",
 		"needs: [prepare, released-report, released-publish]",
@@ -675,8 +745,8 @@ func TestDogfoodDocumentationContracts(t *testing.T) {
 		"expected-coverage.json",
 		"ci-report baseline",
 		"ci-report compare",
-		"v0.1.0",
-		"reusable-publish.yml@v0.1.0",
+		"v0.7.0",
+		"reusable-publish.yml@v0.7.0",
 		"artifact-only",
 		"blocked summary",
 		"no fallback",
@@ -697,7 +767,7 @@ func TestDogfoodDocumentationContracts(t *testing.T) {
 	requireText(t, "docs/release.md", releaseDoc,
 		"dogfood.yml",
 		"ci_report_version",
-		"v0.1.0",
+		"v0.7.0",
 		"blocked",
 	)
 	readme := readContractFile(t, root, "README.md")

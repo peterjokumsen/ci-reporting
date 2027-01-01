@@ -99,6 +99,91 @@ immutability controls and branch protection are the root of trust. Consumer
 hosting visibility and screenshot/log sensitivity remain consumer
 responsibilities.
 
+## Audit and published v0.7.0 verification (2026-12-31)
+
+This reconciliation audited the merged hardening on `main` and the published
+`v0.7.0` release (release ID `505624418`, tag commit
+`c2014d80f5bc549ba07cd660356cb2de6ef3c029`, non-draft, non-prerelease, 14
+assets). It deliberately separates three evidence levels:
+
+- **Offline tests and contract checks:** Go unit/fuzz/security tests, workflow
+  contract tests, archive/credential/provenance regression tests and local
+  Sonar preflight run without network credentials or live publication.
+- **Downloaded-asset verification:** all 14 `v0.7.0` assets were downloaded
+  read-only and checked against immutable REST asset IDs, sizes, `sha256:`
+  digests, `.sha256` files, archive layout, viewer `version.json`, CLI and
+  host `sonar-local` versions, and Go build provenance. Full per-asset IDs and
+  digests are recorded in [release.md](release.md#post-release-validation).
+- **Real pinned-consumer execution:** a consumer repository/workflow pinned to
+  `v0.7.0` has not yet been merged/run with authorization. Workspace adoption
+  and exact-tag dogfood changes are prepared separately under #105; downloaded
+  asset checks do not substitute for that live evidence.
+
+Verified controls and results:
+
+- **Archive protections:** `scripts/verify-release-assets.sh v0.7.0 <dir>
+  standalone` verified the complete 14-file set, strict checksum lines,
+  bounded compressed/decompressed/entry limits, duplicate/traversal/symlink/
+  non-regular rejection and CLI/`sonar-local` archive structure. Offline suites
+  cover zip/tar traversal, symlink, duplicate, decompression-bomb, implicit
+  parent-directory, image-dimension/pixel and streamed-download bounds.
+- **Credential isolation:** release HTTP clients enforce HTTPS outside
+  loopback, trusted-host checks, bounded responses, signed-URL redaction and
+  credential stripping on allowed redirects; downloaded/filesystem binaries
+  are executed only in credential-free environments; reusable report/publish
+  jobs remain read-only and receive no secrets or write/Pages/OIDC permissions.
+- **Immutable workflow and release provenance:** consumer workflows require an
+  exact semver tag, bind helper retrieval to the executing
+  `job.workflow_sha`, revalidate moved refs/tags, validate REST release/asset
+  metadata and source-provenance asset contracts, and never use GraphQL node
+  IDs or floating refs. Both `v0.7.0` Go binaries report
+  `vcs.revision=c2014d80f5bc549ba07cd660356cb2de6ef3c029` and
+  `vcs.modified=false` via `go version -m`; the exact tag commit has a
+  successful `ci-success` check from GitHub Actions CI run `53003938205`.
+- **Standalone Sonar CLI distribution:** `v0.7.0` contains `sonar-local`
+  archives and checksums for `linux-amd64`, `linux-arm64`, `darwin-amd64`,
+  `darwin-arm64` and `windows-amd64` built from the exact release commit.
+  Host (`linux-amd64`) execution verified `sonar-local v0.7.0` and `--help`
+  in a scrubbed environment; non-host platform archives were verified
+  structurally/checksum-wise only (not executed on this Linux host).
+- **Dependency and supply-chain controls:** `go mod verify` and the frozen
+  pnpm lockfiles are part of CI/release validation; every third-party action in
+  workflows/examples is pinned to a 40-character commit SHA. The existing
+  no-cost SBOM/attestation evaluation remains unchanged: attestations are
+  optional and require explicit maintainer approval before adding privileged
+  publish-job permissions.
+- **SonarCloud finding:** at audit time the only open project issue was
+  `githubactions:S1192` (repeated `"success"` literals in `ci.yml`'s
+  `ci-success` gate). The gate now uses one `EXPECTED_RESULT: success`
+  environment constant while preserving fail-closed verification of all seven
+  required jobs; contract tests enforce the single-constant form. The
+  authoritative exact-head CI `ci-success` and SonarCloud quality gate remain
+  the required verification after publishing.
+
+Representative reproduction (read-only, no credentials printed):
+
+```sh
+TAG=v0.7.0
+OUT=/tmp/opencode/pinned-${TAG}
+rm -rf "$OUT" && mkdir -p "$OUT"
+gh api "repos/peterjokumsen/ci-reporting/releases/tags/${TAG}" \
+  --jq '{id,tag_name,draft,prerelease,target_commitish,assets:[.assets[]|{id,name,size,state,digest}]}'
+gh release download "$TAG" --repo peterjokumsen/ci-reporting --dir "$OUT"
+./scripts/verify-release-assets.sh "$TAG" "$OUT" standalone
+(cd "$OUT" && sha256sum -c *.sha256)
+tar -xzf "$OUT/ci-report-cli-${TAG}-linux-amd64.tar.gz" -C "$OUT"
+tar -xzf "$OUT/sonar-local-${TAG}-linux-amd64.tar.gz" -C "$OUT"
+env -i PATH=/usr/bin:/bin HOME="$OUT" "$OUT/ci-report" version
+env -i PATH=/usr/bin:/bin HOME="$OUT" "$OUT/sonar-local" --version
+go version -m "$OUT/ci-report"
+go version -m "$OUT/sonar-local"
+```
+
+Offline validation commands include `go build ./...`, `go test ./...`, `go vet
+./...`, `gofmt -l .`, viewer tests/build, browser E2E, and `./scripts/sonar-local`
+(advisory preflight). No paid service, secret, release mutation or consumer
+change was introduced by this audit.
+
 ## Supply-chain evaluation (no additional cost)
 
 | Option | Cost/secret impact | Assessment |

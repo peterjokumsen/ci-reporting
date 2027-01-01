@@ -13,14 +13,16 @@
 - Packaged viewer assets include `version.json`:
 
   ```json
-  { "version": "v0.5.0", "manifestSchemaVersion": 1 }
+  { "version": "v0.7.0", "manifestSchemaVersion": 1 }
   ```
 
 - The packaged viewer delivers the current report UI (repository identity,
   URL-backed section navigation, summary/coverage meters, capability-aware
   sections, readable metadata disclosures, responsive gallery/comparison layouts
   and shared themes). These UX changes are included in published `v0.5.0`
-  assets; the published `v0.3.0` viewer predates them. Upgrade viewer and CLI
+  through `v0.7.0` assets; the published `v0.3.0` viewer predates them.
+  `v0.7.0` additionally distributes the standalone `sonar-local` CLI as ten
+  platform archives/checksums (14 release assets total). Upgrade viewer and CLI
   together on matching tags. Public schemas and compatibility rules are in
   [contracts.md](contracts.md).
 
@@ -35,7 +37,7 @@ patch, `feat:` bumps minor, and `!`/`BREAKING CHANGE:` bumps minor while on
 Release PRs update `CHANGELOG.md`, `web/package.json` and
 `internal/version/version.go` (`FallbackVersion`). The release config starts at
 `initial-version: 0.1.0`; `.release-please-manifest.json` currently records
-`0.6.0`.
+`0.7.0`.
 
 ## Release automation
 
@@ -145,7 +147,7 @@ Release PRs update `CHANGELOG.md`, `web/package.json` and
   gh workflow run publish-release.yml \
     --repo peterjokumsen/ci-reporting \
     --ref main \
-    -f version=v0.5.0 \
+    -f version=v0.7.0 \
     -f release_id=<release-id>
   ```
 
@@ -238,6 +240,47 @@ Maintainer-only approval checklist before authorizing stable publication:
 - [ ] Maintainer authorization is recorded; no release is published from an
   unverified commit or by manually pushing a tag.
 
+### RC preparation and owner-gated commands
+
+The v0.7.0 release is the current verified baseline (14 assets, release ID
+`505624418`, commit `c2014d80f5bc549ba07cd660356cb2de6ef3c029`). Preparing
+`v1.0.0-rc.1` is **not authorized by this documentation**: the maintainer must
+confirm the exact reviewed `main` commit, record authorization and then run the
+owner-gated dispatch. Before approval, verify:
+
+- [ ] `main` is green (`ci-success` and authoritative SonarCloud gate) on the
+  exact candidate commit and contains the complete #101/#100/#105 evidence.
+- [ ] `CHANGELOG.md`, `web/package.json`, `internal/version/version.go` and
+  `.release-please-manifest.json` match the intended release plan; never
+  hand-edit versions for an RC.
+- [ ] Offline lifecycle/security/consumer tests and local Sonar preflight
+  passed; downloaded `v0.7.0` baseline assets and existing releases remain
+  immutable.
+- [ ] RC consumer matrix owners (non-Nx fixture/simple consumer, progressive
+  config, advanced prebuilt/composite action, and workspace #336/#337) are
+  ready for separately authorized execution after the RC exists.
+- [ ] Maintainer approval is recorded in the release/RC issue or epic #98 with
+  exact candidate SHA and time; rollback target is the previous verified exact
+  release (`v0.7.0` until a newer stable release exists).
+
+Owner-gated RC publication command (after explicit approval only):
+
+```sh
+gh workflow run publish-release.yml \
+  --repo peterjokumsen/ci-reporting \
+  --ref main \
+  -f version=v1.0.0-rc.1
+```
+
+Verify the RC before any consumer adoption: REST release ID/asset IDs and
+digests, exact peeled tag commit, `draft=false`/`prerelease=true`,
+`ci-success` on the exact commit, strict checksum/archive verification, isolated
+CLI and host `sonar-local` version/help, viewer `version.json` matching
+`v1.0.0-rc.1` with schema `1`, and no mutation of published stable releases.
+Then execute `docs/pinned-release-validation.md` M1–M10 and attach evidence to
+#105/#98. Stable `v1.0.0` is published only by merging the approved
+release-please PR after RC evidence review.
+
 ### Exact tags versus a mutable v1 alias
 
 The supported default remains an **exact release tag** such as `v1.0.0` in
@@ -278,13 +321,22 @@ retrieval is bound to the executing workflow's immutable commit
 release state and fail-closed published-release verification prevent silent
 replacement.
 
+- **Consumer upgrade checklist (for example `v0.4.1` or `v0.6.0` to `v0.7.0`):**
+  verify the target exact release metadata/14 assets and checksums first; update
+  the pinned `uses:` workflow tag, matching `ci_report_version` or
+  `cli-version`, and any embedded viewer/CLI download version in one reviewed
+  change; run consumer CI, confirm the report used the verified release tag and
+  inspect artifact/site output; update docs/examples only to the verified tag.
+  Never mix a new workflow tag with an older `ci_report_version`/viewer asset.
 - **Consumer rollback (fast path):** pin the previous known-good exact tag in
   the workflow reference and `ci_report_version`/`cli-version` together, then
   rerun the consumer report workflow. For `reusable-report.yml` only the exact
   workflow tag changes; derived CLI/viewer assets match automatically. Confirm
   the report workflow succeeds with checksum/version verification and inspect
   the resulting artifact/site before redeploying. Record the prior and restored
-  tags, run ID/attempt and artifact links.
+  tags, run ID/attempt and artifact links. Rollback is read-only with respect to
+  published releases: verify the old exact tag/assets again rather than
+  retagging or overwriting anything.
 - **Interrupted or failed draft release:** leave the draft in place; rerun
   `publish-release.yml` from `main` with the same exact tag (and `release_id`
   when known) or let `release.yml` reconcile it on the next successful `main`
@@ -312,7 +364,7 @@ in tests:
 cd web && pnpm build && cd ..
 ./scripts/rehearse-release.sh v0.0.0-rehearsal web/dist/browser /tmp/ci-release-rehearsal
 # or verify an already staged directory offline:
-go run ./cmd/ci-release verify --tag v0.5.0 --assets-dir /tmp/ci-release
+go run ./cmd/ci-release verify --tag v0.7.0 --assets-dir /tmp/ci-release
 ```
 
 The rehearsal script refuses non-empty output directories and viewer builds
@@ -333,8 +385,9 @@ with `GH_TOKEN`/`GITHUB_TOKEN` unset.
 | `sonar-local-<tag>-<platform>.tar.gz.sha256` | SHA-256 checksum line for each sonar-local platform archive. |
 
 Existing published releases (`v0.1.0`–`v0.6.0`) remain immutable with their
-original four ci-report assets. New releases include the ci-report assets
-unchanged plus the ten standalone sonar-local assets (14 files total). The
+original four ci-report assets. `v0.7.0` and later standalone-contract releases
+include the ci-report assets unchanged plus the ten standalone sonar-local
+assets (14 files total). The
 expected contract is derived from the verified immutable tag commit
 (`scripts/package-sonar-local.sh` source marker), not from a caller flag, asset
 presence or version guess: legacy source commits verify their four ci-report
@@ -437,24 +490,73 @@ tar -C /tmp/ci-release -czf /tmp/ci-release/ci-report-cli-v0.7.0-linux-amd64.tar
 
 ## Post-release validation
 
-Published stable releases verified through remote GitHub release metadata on
-2026-12-30:
+Published stable releases verified through remote GitHub release metadata and
+downloaded-asset checks on 2026-12-31:
 
 | Release | Published | Status / assets |
 |---|---|---|
-| `v0.6.0` | 2026-12-30 | Published, non-draft, non-prerelease; its original four ci-report versioned assets present and independently downloaded/checksum/version verified with `scripts/verify-release-assets.sh` (SHA-256 evidence in [pinned-release-validation.md](pinned-release-validation.md)); includes #137/#99/#102 and local Sonar tooling. Latest published stable release; merged stack #146 and subsequent remediation remain unreleased. Legacy source contract remains verified for recovery. |
+| `v0.7.0` | 2026-12-31 | Published, non-draft, non-prerelease; latest verified stable release. Release ID `505624418`, tag commit `c2014d80f5bc549ba07cd660356cb2de6ef3c029`, exact commit CI `ci-success` success (run `53003938205`), 14 immutable assets (four ci-report assets plus ten standalone `sonar-local` archives/checksums). All 14 downloaded read-only; REST IDs/sizes/strict `sha256:` digests, `.sha256` files, archive layouts, CLI/viewer/`sonar-local` versions and Go build provenance matched. Includes released-lane exact-tag checks, standalone Sonar CLI distribution and REST/verify-published hardening. |
+| `v0.6.0` | 2026-12-30 | Published, non-draft, non-prerelease; its original four ci-report versioned assets present and independently downloaded/checksum/version verified with `scripts/verify-release-assets.sh` (SHA-256 evidence in [pinned-release-validation.md](pinned-release-validation.md)); includes #137/#99/#102 and local Sonar tooling. Legacy source contract remains verified for recovery; superseded by `v0.7.0`. |
 | `v0.5.0` | 2026-12-30 | Published, non-draft, non-prerelease; its original four ci-report assets present and independently downloaded/checksum/version verified (evidence in [pinned-release-validation.md](pinned-release-validation.md)). |
 | `v0.4.1` | 2026-12-29 | Published, non-draft, non-prerelease; its original four ci-report assets present. |
 | `v0.4.0` | 2026-12-29 | Published, non-draft, non-prerelease; includes the UX/UI viewer changes. |
 | `v0.3.0` | 2026-12-28 | Published with its original four ci-report assets; introduced `reusable-report.yml`. Remote verification recorded matching checksums, viewer `version.json` (`v0.3.0`, schema `1`), CLI `ci-report v0.3.0`; a pinned-release consumer run verified the path. |
 | `v0.1.0`, `v0.2.0` | 2026-12-28 | Published before `reusable-report.yml` existed. |
 
-`dogfood.yml` remains intentionally pinned to `v0.1.0` to exercise the
-legacy reusable-publish path; keep that historical pin unless a separately
-approved change updates it (prepared steps are in
-[pinned-release-validation.md](pinned-release-validation.md)). Published stable
-releases `v0.4.0`–`v0.6.0` have downloaded/checksum/version-verified assets;
-re-run exact-tag consumer smoke validation when adopting or upgrading a pinned
+### v0.7.0 immutable asset verification
+
+REST `repos/peterjokumsen/ci-reporting/releases/tags/v0.7.0` reported release ID
+`505624418`, `tag_name=v0.7.0`, `draft=false`, `prerelease=false`,
+`target_commitish=c2014d80f5bc549ba07cd660356cb2de6ef3c029`; the peeled tag ref
+resolved to the same commit, which is an ancestor of `main` and has a
+successful completed `ci-success` check from GitHub Actions. Every asset was
+`uploaded`, had a positive numeric ID and size, and its `digest` matched the
+downloaded bytes and `.sha256` line:
+
+| Asset | Immutable ID | Bytes | SHA-256 |
+|---|---:|---:|---|
+| `ci-report-cli-v0.7.0-linux-amd64.tar.gz` | `979226230` | `3614093` | `94045f51e2fedc7d554a2410ac803dde8ae2a5b2f6ffebdba696cbee27048671` |
+| `ci-report-cli-v0.7.0-linux-amd64.tar.gz.sha256` | `979226322` | `106` | `a87463f87ea6b574fb1dbb62ff71fde364e3de8440838524281d74ebb96e4fc9` |
+| `ci-report-viewer-v0.7.0.tar.gz` | `979226069` | `115907` | `ff9408c1e526888d6c38932ba29e9fb5e5b18b8c9ea0e1054105615d917b1b75` |
+| `ci-report-viewer-v0.7.0.tar.gz.sha256` | `979226158` | `97` | `5b3c7c2d45107d09d63929990681d8efeadaffd082bb8918755fea10972748f1` |
+| `sonar-local-v0.7.0-darwin-amd64.tar.gz` | `979226683` | `3391084` | `c888d1705acfbff2cadd953c701f8190f0a2bd032c8253bc4c315ab9e42a97be` |
+| `sonar-local-v0.7.0-darwin-amd64.tar.gz.sha256` | `979226778` | `105` | `bca5a4cb08f8fb6b2a21cb726801e6b93ebed51561309c5a1a61feef38be564b` |
+| `sonar-local-v0.7.0-darwin-arm64.tar.gz` | `979226855` | `3108107` | `376275ebfdadfa19b8e9d3a63057625afd453a12dad6696b79a7a668d8cc0351` |
+| `sonar-local-v0.7.0-darwin-arm64.tar.gz.sha256` | `979226962` | `105` | `ceb302a3dac59f5439e428102d7e369fe319ff763fc885d7ccb6bfe71f0538e1` |
+| `sonar-local-v0.7.0-linux-amd64.tar.gz` | `979226360` | `3351256` | `23124c57f95a35481383629581b7bc206b70e9727e1ec24151bfa2bd515c1fe8` |
+| `sonar-local-v0.7.0-linux-amd64.tar.gz.sha256` | `979226472` | `104` | `891c7bdb735777f6a552dcbf2b2248d02be73c5c8cffbe9902853f7da45e2809` |
+| `sonar-local-v0.7.0-linux-arm64.tar.gz` | `979226524` | `3007959` | `97bf9e67d978b6ada3ebefd97ec0fac41b1721fcc6b88a322896fe54341c0d52` |
+| `sonar-local-v0.7.0-linux-arm64.tar.gz.sha256` | `979226613` | `104` | `0934dcfdc739fcb7df78e3e8557cca3bc1f3a6c35f6f6c3463daf6fa74206dce` |
+| `sonar-local-v0.7.0-windows-amd64.tar.gz` | `979227020` | `3445197` | `f33942068cc95fe6a45c111246e77afa4e00b631c1b4373ece09c00b6c0d8416` |
+| `sonar-local-v0.7.0-windows-amd64.tar.gz.sha256` | `979227465` | `106` | `da4ec282b418062d80c85acac440e00065ac20c3c9ecb70c6314e95cf25010f9` |
+
+Downloaded-asset checks: `scripts/verify-release-assets.sh v0.7.0 <dir>
+standalone` passed; `sha256sum -c *.sha256` passed; extracted CLI printed
+`ci-report v0.7.0`; extracted host `sonar-local` printed `sonar-local v0.7.0`
+and `--help` usage; viewer `version.json` was
+`{"version":"v0.7.0","manifestSchemaVersion":1}`; `go version -m` on both Linux
+binaries reported `vcs.revision=c2014d80f5bc549ba07cd660356cb2de6ef3c029` and
+`vcs.modified=false`; the tag commit contains the standalone source marker
+`scripts/package-sonar-local.sh`. Non-host `sonar-local` archives were verified
+structurally and by checksum, not executed on the Linux host. These are
+**downloaded-asset verification** results, distinct from real pinned-consumer
+execution.
+
+Release lifecycle rehearsal evidence (offline tests, no live release mutation):
+`internal/release/lifecycle_scenarios_test.go` covers interrupted publication
+from a partially uploaded draft, duplicate dispatch with independently packaged
+assets, passive published-release verification, concurrent same-filename asset
+replacement rejection, upgrade publication and read-only rollback to the prior
+exact release; `cmd/ci-report/release_rehearsal_test.go` covers offline
+packaging/verification and failed-packaging/non-empty-output refusal. Existing
+published releases are never mutated by these rehearsals.
+
+`dogfood.yml` is pinned to the exact verified `v0.7.0` release for its
+released-lane assets and `reusable-publish.yml`/`ci_report_version`; the pin is
+prepared in the #105 readiness change and live released-lane execution occurs
+only after maintainer-authorized merge/run. Published stable releases
+`v0.4.0`–`v0.7.0` have downloaded/checksum/version-verified assets; re-run
+exact-tag consumer smoke validation when adopting or upgrading a pinned
 consumer. No v1 prerelease/RC has been published or authorized. When
 upgrading any pinned consumer, update the workflow reference and matching
 `ci_report_version` (where applicable) together. Never claim a release-based
@@ -464,9 +566,10 @@ path is validated before its exact tag and assets exist and are consumable; see
 ## Dogfooding the released consumer contract
 
 `dogfood.yml` is a real consumer of the pinned release. It pins one
-exact tag (`v0.1.0`) for the downloaded CLI/viewer and
-`reusable-publish.yml@v0.1.0` (`ci_report_version: v0.1.0`), verifying checksums,
-archive contents, viewer metadata and CLI version before use. The released lane
+exact tag (`v0.7.0`) for the downloaded CLI/viewer and
+`reusable-publish.yml@v0.7.0` (`ci_report_version: v0.7.0`), verifying
+checksums, archive contents, viewer metadata and CLI version before use. The
+released lane
 runs for successful trusted `main` CI push runs and manual
 `workflow_dispatch` from `main` with `lane=released`; other triggers and manual
 lanes skip the released jobs and summary without reporting them as blocked. If
