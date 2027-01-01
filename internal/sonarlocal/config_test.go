@@ -58,7 +58,8 @@ func TestRepositoryConfigMatchesEmbeddedScannerPinCIAndProperties(t *testing.T) 
 		"-Dsonar.projectKey=${{ steps.auth.outputs.project-key }}",
 		"project-key: " + config.ProjectKey,
 		"id-token: write",
-		"./scripts/prepare-go-coverage.sh coverage.out go-test.json",
+		"go run ./cmd/ci-test run",
+		"go run ./cmd/ci-test merge",
 		"./scripts/prepare-web-coverage.sh coverage-web.info",
 		"name: go-coverage",
 		"path: coverage.out",
@@ -66,6 +67,7 @@ func TestRepositoryConfigMatchesEmbeddedScannerPinCIAndProperties(t *testing.T) 
 		"path: coverage-web.info",
 		"coverage/go",
 		"coverage/web",
+		"needs: [go-unit, go-release-lifecycle, go-cli-integration, go-release-packaging]",
 		"needs: [build, go-format, go-test, web, web-test, sonar, e2e]",
 	} {
 		if !strings.Contains(workflow, required) {

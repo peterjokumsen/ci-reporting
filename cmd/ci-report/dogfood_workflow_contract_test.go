@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/peterjokumsen/ci-reporting/internal/citest"
 )
 
 func TestCIWorkflowEvidenceAndGateContracts(t *testing.T) {
@@ -23,7 +25,8 @@ func TestCIWorkflowEvidenceAndGateContracts(t *testing.T) {
 		"web/coverage/ci-dashboard/lcov.info",
 	)
 	requireText(t, "ci.yml", workflow,
-		"./scripts/prepare-go-coverage.sh coverage.out go-test.json",
+		"go run ./cmd/ci-test run",
+		"go run ./cmd/ci-test merge",
 		"./scripts/prepare-web-coverage.sh coverage-web.info",
 		"name: go-test-results",
 		"name: web-test-results",
@@ -48,9 +51,34 @@ func TestCIWorkflowEvidenceAndGateContracts(t *testing.T) {
 			"name: report-config", "path: internal/dogfood/config.json",
 			"name: candidate-tools", "path: dist/candidate/ci-report",
 		},
+		"go-unit": {
+			"name: go-shard-go-unit-1-attempt-${{ github.run_attempt }}", "path: dist/go-shards/go-unit-1",
+			"retention-days: 7",
+		},
+		"go-release-lifecycle": {
+			"name: go-shard-go-release-lifecycle-${{ matrix.shard }}-attempt-${{ github.run_attempt }}",
+			"path: dist/go-shards/go-release-lifecycle-${{ matrix.shard }}",
+			"retention-days: 7",
+		},
+		"go-cli-integration": {
+			"name: go-shard-go-cli-integration-1-attempt-${{ github.run_attempt }}",
+			"path: dist/go-shards/go-cli-integration-1",
+			"retention-days: 7",
+		},
+		"go-release-packaging-build": {
+			"name: go-packaging-${{ matrix.platform }}-attempt-${{ github.run_attempt }}",
+			"path: dist/go-packaging-${{ matrix.platform }}",
+			"retention-days: 7",
+		},
+		"go-release-packaging": {
+			"name: go-shard-go-release-packaging-1-attempt-${{ github.run_attempt }}",
+			"path: dist/go-shards/go-release-packaging-1",
+			"retention-days: 7",
+		},
 		"go-test": {
 			"name: go-coverage", "path: coverage.out",
 			"name: go-test-results", "path: go-test.json",
+			"retention-days: 14",
 		},
 		"web": {
 			"name: candidate-viewer", "path: web/dist/browser/",
@@ -64,15 +92,19 @@ func TestCIWorkflowEvidenceAndGateContracts(t *testing.T) {
 			"name: viewer-screenshots", "path: dist/.playwright/screenshots/",
 		},
 	}
-	artifactCounts := map[string]int{"build": 3, "go-test": 2, "web": 1, "web-test": 2, "e2e": 2}
+	artifactCounts := map[string]int{
+		"build": 3, "go-unit": 1, "go-release-lifecycle": 1, "go-cli-integration": 1,
+		"go-release-packaging-build": 1, "go-release-packaging": 1, "go-test": 2,
+		"web": 1, "web-test": 2, "e2e": 2,
+	}
 	for job, required := range artifactJobs {
 		block := workflowJobBlock(t, workflow, job)
 		requireText(t, job+" artifact contract", block, required...)
 		uploads := strings.Count(block, "uses: actions/upload-artifact@")
 		retentions := strings.Count(block, "retention-days:")
 		always := strings.Count(block, "if: always()")
-		if uploads != artifactCounts[job] || retentions != uploads || always != uploads {
-			t.Errorf("%s uploads/retention/always = %d/%d/%d, want %d/%d/%d", job, uploads, retentions, always, artifactCounts[job], artifactCounts[job], artifactCounts[job])
+		if uploads != artifactCounts[job] || retentions != uploads || always < uploads {
+			t.Errorf("%s uploads/retention/always = %d/%d/%d, want %d uploads with retention and always", job, uploads, retentions, always, artifactCounts[job])
 		}
 	}
 	build := workflowJobBlock(t, workflow, "build")
@@ -116,11 +148,79 @@ func TestCIBuildWebAndTestJobsAreIndependent(t *testing.T) {
 		"name: go-coverage",
 		"name: go-test-results",
 	)
+	goUnit := workflowJobBlock(t, workflow, "go-unit")
+	requireText(t, "go-unit job", goUnit,
+		"go run ./cmd/ci-test run",
+		"--lane go-unit --shard 1",
+		"go vet ./...",
+		"name: go-shard-go-unit-1-attempt-${{ github.run_attempt }}",
+		"path: dist/go-shards/go-unit-1",
+		"retention-days: 7",
+	)
+	rejectText(t, "go-unit job", goUnit,
+		"needs:",
+		"go mod verify",
+		"Build candidate CLI",
+		"name: candidate-tools",
+		"name: go-coverage",
+	)
+	lifecycle := workflowJobBlock(t, workflow, "go-release-lifecycle")
+	requireText(t, "go-release-lifecycle job", lifecycle,
+		"shard: [1, 2]",
+		"--lane go-release-lifecycle --shard \"${{ matrix.shard }}\"",
+		"name: go-shard-go-release-lifecycle-${{ matrix.shard }}-attempt-${{ github.run_attempt }}",
+		"retention-days: 7",
+	)
+	rejectText(t, "go-release-lifecycle job", lifecycle, "needs:", "name: go-coverage")
+	cliIntegration := workflowJobBlock(t, workflow, "go-cli-integration")
+	requireText(t, "go-cli-integration job", cliIntegration,
+		"--lane go-cli-integration --shard 1",
+		"name: go-shard-go-cli-integration-1-attempt-${{ github.run_attempt }}",
+		"retention-days: 7",
+	)
+	rejectText(t, "go-cli-integration job", cliIntegration, "needs:", "name: go-coverage")
+	packagingBuild := workflowJobBlock(t, workflow, "go-release-packaging-build")
+	requireText(t, "go-release-packaging-build job", packagingBuild,
+		"platform: [linux-amd64, linux-arm64, darwin-amd64, darwin-arm64, windows-amd64]",
+		"PACKAGING_TAG: v0.0.0-rehearsal",
+		"SONAR_LOCAL_TARGETS=\"$PACKAGING_PLATFORM\" bash scripts/package-sonar-local.sh",
+		"-o \"$output_dir/ci-report\" ./cmd/ci-report",
+		"--arg sha \"$GITHUB_SHA\"",
+		"--arg runId \"$GITHUB_RUN_ID\"",
+		"--arg runAttempt \"$GITHUB_RUN_ATTEMPT\"",
+		"name: go-packaging-${{ matrix.platform }}-attempt-${{ github.run_attempt }}",
+		"retention-days: 7",
+	)
+	rejectText(t, "go-release-packaging-build job", packagingBuild,
+		"needs:", "secrets.", "gh release", "SONAR_TOKEN",
+	)
+	packaging := workflowJobBlock(t, workflow, "go-release-packaging")
+	requireText(t, "go-release-packaging job", packaging,
+		"needs: [go-release-packaging-build]",
+		"pattern: go-packaging-*-attempt-${{ github.run_attempt }}",
+		"go run ./cmd/ci-test prepare-packaging",
+		"--tag v0.0.0-rehearsal",
+		"CI_REPORT_PREBUILT_SONAR_LOCAL_DIR: ${{ github.workspace }}/dist/prebuilt-sonar-local",
+		"CI_REPORT_PREBUILT_CLI: ${{ github.workspace }}/dist/prebuilt-sonar-local/ci-report",
+		"--lane go-release-packaging --shard 1",
+		"name: go-shard-go-release-packaging-1-attempt-${{ github.run_attempt }}",
+		"retention-days: 7",
+	)
+	rejectText(t, "go-release-packaging job", packaging,
+		"secrets.", "gh release", "SONAR_TOKEN", "GH_TOKEN",
+	)
 	goTest := workflowJobBlock(t, workflow, "go-test")
 	requireText(t, "go-test job", goTest,
-		"./scripts/prepare-go-coverage.sh coverage.out go-test.json",
+		"needs: [go-unit, go-release-lifecycle, go-cli-integration, go-release-packaging]",
+		"if: always()",
+		"pattern: go-shard-*-attempt-${{ github.run_attempt }}",
+		"go run ./cmd/ci-test merge",
+		"--coverage coverage.out",
+		"--json go-test.json",
+		"--expected-sha \"$GITHUB_SHA\"",
+		"--expected-run-id \"$GITHUB_RUN_ID\"",
+		"--expected-run-attempt \"$GITHUB_RUN_ATTEMPT\"",
 		"go tool cover -func=coverage.out",
-		"go vet ./...",
 		"name: go-coverage",
 		"path: coverage.out",
 		"name: go-test-results",
@@ -129,11 +229,12 @@ func TestCIBuildWebAndTestJobsAreIndependent(t *testing.T) {
 		"retention-days: 14",
 	)
 	rejectText(t, "go-test job", goTest,
-		"needs:",
+		"prepare-go-coverage.sh",
 		"go mod verify",
 		"go build ./...",
 		"Build candidate CLI",
 		"name: candidate-tools",
+		"sonar-local",
 	)
 	web := workflowJobBlock(t, workflow, "web")
 	requireText(t, "web job", web,
@@ -203,60 +304,83 @@ func TestCIBuildWebAndTestJobsAreIndependent(t *testing.T) {
 	}
 }
 
-func ciWorkflowJobNames(t *testing.T, workflow string) []string {
-	t.Helper()
-	jobsIndex := strings.Index(workflow, "\njobs:\n")
-	if jobsIndex < 0 {
-		t.Fatal("ci.yml jobs block not found")
+func TestGoTestShardWorkflowContractsAndGate(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	workflow := readContractFile(t, root, ".github/workflows/ci.yml")
+	partition, err := citest.LoadPartition()
+	if err != nil {
+		t.Fatal(err)
 	}
-	pattern := regexp.MustCompile(`(?m)^  ([a-z][a-z0-9-]*):$`)
-	var names []string
-	for _, match := range pattern.FindAllStringSubmatch(workflow[jobsIndex:], -1) {
-		names = append(names, match[1])
-	}
-	return names
-}
-
-func workflowRunScript(t *testing.T, workflow, stepName string) string {
-	t.Helper()
-	block := workflowStepBlock(t, workflow, stepName)
-	lines := strings.Split(block, "\n")
-	runIndex := -1
-	runIndent := 0
-	for index, line := range lines {
-		if strings.TrimSpace(line) == "run: |" {
-			runIndex = index
-			runIndent = len(line) - len(strings.TrimLeft(line, " "))
-			break
+	for _, lane := range citest.Lanes {
+		block := workflowJobBlock(t, workflow, lane)
+		if !strings.Contains(block, "--lane "+lane) {
+			t.Errorf("%s job must invoke its lane", lane)
+		}
+		shards := partition.Lanes[lane].Shards
+		if len(shards) == 1 {
+			if !strings.Contains(block, "--shard "+shards[0]) {
+				t.Errorf("%s job must run manifest shard %s", lane, shards[0])
+			}
+			if strings.Contains(block, "matrix:") {
+				t.Errorf("%s job must not declare a matrix for one shard", lane)
+			}
+		} else {
+			if !strings.Contains(block, "shard: ["+strings.Join(shards, ", ")+"]") {
+				t.Errorf("%s job matrix shards must match manifest shards %v", lane, shards)
+			}
+			if !strings.Contains(block, "--shard \"${{ matrix.shard }}\"") {
+				t.Errorf("%s job must pass matrix shard to runner", lane)
+			}
+		}
+		for _, shard := range shards {
+			artifactName := "go-shard-" + lane + "-" + shard + "-attempt-${{ github.run_attempt }}"
+			if len(shards) > 1 {
+				artifactName = "go-shard-" + lane + "-${{ matrix.shard }}-attempt-${{ github.run_attempt }}"
+			}
+			if !strings.Contains(block, "name: "+artifactName) {
+				t.Errorf("%s job missing shard artifact name %s", lane, artifactName)
+			}
 		}
 	}
-	if runIndex < 0 {
-		t.Fatalf("step %q has no literal run script", stepName)
+	script := workflowRunScript(t, workflow, "Verify all Go test lanes succeeded")
+	base := map[string]string{
+		"EXPECTED_RESULT":             "success",
+		"MERGE_OUTCOME":               "success",
+		"GO_UNIT_RESULT":              "success",
+		"GO_RELEASE_LIFECYCLE_RESULT": "success",
+		"GO_CLI_INTEGRATION_RESULT":   "success",
+		"GO_RELEASE_PACKAGING_RESULT": "success",
 	}
-	var scriptLines []string
-	minIndent := -1
-	for _, line := range lines[runIndex+1:] {
-		if strings.TrimSpace(line) == "" {
+	runGate := func(results map[string]string) ([]byte, error) {
+		cmd := exec.Command("bash", "-euo", "pipefail", "-c", script)
+		env := os.Environ()
+		for key, value := range results {
+			env = append(env, key+"="+value)
+		}
+		cmd.Env = env
+		return cmd.CombinedOutput()
+	}
+	if output, err := runGate(base); err != nil {
+		t.Fatalf("Go lane gate rejected success: %v\n%s", err, output)
+	}
+	for key := range base {
+		if key == "EXPECTED_RESULT" {
 			continue
 		}
-		indent := len(line) - len(strings.TrimLeft(line, " "))
-		if indent <= runIndent {
-			break
-		}
-		if minIndent < 0 || indent < minIndent {
-			minIndent = indent
-		}
-		scriptLines = append(scriptLines, line)
-	}
-	if len(scriptLines) == 0 {
-		t.Fatalf("step %q run script is empty", stepName)
-	}
-	for index, line := range scriptLines {
-		if len(line) >= minIndent {
-			scriptLines[index] = line[minIndent:]
+		for _, result := range []string{"failure", "skipped", "cancelled", ""} {
+			results := map[string]string{}
+			for name, value := range base {
+				results[name] = value
+			}
+			results[key] = result
+			if output, err := runGate(results); err == nil {
+				t.Errorf("Go lane gate accepted %s=%q", key, result)
+			} else if !strings.Contains(strings.ToLower(string(output)), strings.ToLower(strings.ReplaceAll(strings.TrimSuffix(key, "_RESULT"), "_", "-"))) && key != "MERGE_OUTCOME" {
+				t.Errorf("Go lane gate failure for %s=%q did not identify source: %s", key, result, output)
+			}
 		}
 	}
-	return strings.Join(scriptLines, "\n") + "\n"
 }
 
 func TestCIWorkflowDependencyGraphAndFailClosedGate(t *testing.T) {
@@ -264,8 +388,10 @@ func TestCIWorkflowDependencyGraphAndFailClosedGate(t *testing.T) {
 	root := repoRoot(t)
 	workflow := readContractFile(t, root, ".github/workflows/ci.yml")
 	wantJobs := map[string]bool{
-		"build": true, "go-format": true, "go-test": true, "web": true,
-		"web-test": true, "sonar": true, "e2e": true, "ci-success": true,
+		"build": true, "go-format": true, "go-test": true,
+		"go-unit": true, "go-release-lifecycle": true, "go-cli-integration": true,
+		"go-release-packaging-build": true, "go-release-packaging": true,
+		"web": true, "web-test": true, "sonar": true, "e2e": true, "ci-success": true,
 	}
 	gotJobs := map[string]bool{}
 	for _, job := range ciWorkflowJobNames(t, workflow) {
@@ -284,11 +410,26 @@ func TestCIWorkflowDependencyGraphAndFailClosedGate(t *testing.T) {
 			t.Errorf("ci.yml has unexpected job %q", job)
 		}
 	}
-	for _, job := range []string{"build", "go-format", "go-test", "web", "web-test", "e2e"} {
+	for _, job := range []string{
+		"build", "go-format", "go-unit", "go-release-lifecycle", "go-cli-integration",
+		"go-release-packaging-build", "web", "web-test", "e2e",
+	} {
 		block := workflowJobBlock(t, workflow, job)
 		if strings.Contains(block, "needs:") {
 			t.Errorf("job %s must run independently without needs", job)
 		}
+	}
+	if needs := workflowJobNeeds(t, workflow, "go-release-packaging"); len(needs) != 1 || !needs["go-release-packaging-build"] {
+		t.Fatalf("go-release-packaging needs = %v, want [go-release-packaging-build]", needs)
+	}
+	goTestNeeds := workflowJobNeeds(t, workflow, "go-test")
+	for _, lane := range citest.Lanes {
+		if !goTestNeeds[lane] {
+			t.Errorf("go-test missing lane dependency %q", lane)
+		}
+	}
+	if len(goTestNeeds) != len(citest.Lanes) {
+		t.Errorf("go-test needs = %v, want exactly the four Go lanes", goTestNeeds)
 	}
 	sonarNeeds := workflowJobNeeds(t, workflow, "sonar")
 	if len(sonarNeeds) != 2 || sonarNeeds["go-test"] != true || sonarNeeds["web-test"] != true {
@@ -359,6 +500,62 @@ func TestCIWorkflowDependencyGraphAndFailClosedGate(t *testing.T) {
 			}
 		}
 	}
+}
+
+func ciWorkflowJobNames(t *testing.T, workflow string) []string {
+	t.Helper()
+	jobsIndex := strings.Index(workflow, "\njobs:\n")
+	if jobsIndex < 0 {
+		t.Fatal("ci.yml jobs block not found")
+	}
+	pattern := regexp.MustCompile(`(?m)^  ([a-z][a-z0-9-]*):$`)
+	var names []string
+	for _, match := range pattern.FindAllStringSubmatch(workflow[jobsIndex:], -1) {
+		names = append(names, match[1])
+	}
+	return names
+}
+
+func workflowRunScript(t *testing.T, workflow, stepName string) string {
+	t.Helper()
+	block := workflowStepBlock(t, workflow, stepName)
+	lines := strings.Split(block, "\n")
+	runIndex := -1
+	runIndent := 0
+	for index, line := range lines {
+		if strings.TrimSpace(line) == "run: |" {
+			runIndex = index
+			runIndent = len(line) - len(strings.TrimLeft(line, " "))
+			break
+		}
+	}
+	if runIndex < 0 {
+		t.Fatalf("step %q has no literal run script", stepName)
+	}
+	var scriptLines []string
+	minIndent := -1
+	for _, line := range lines[runIndex+1:] {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		indent := len(line) - len(strings.TrimLeft(line, " "))
+		if indent <= runIndent {
+			break
+		}
+		if minIndent < 0 || indent < minIndent {
+			minIndent = indent
+		}
+		scriptLines = append(scriptLines, line)
+	}
+	if len(scriptLines) == 0 {
+		t.Fatalf("step %q run script is empty", stepName)
+	}
+	for index, line := range scriptLines {
+		if len(line) >= minIndent {
+			scriptLines[index] = line[minIndent:]
+		}
+	}
+	return strings.Join(scriptLines, "\n") + "\n"
 }
 
 func workflowJobNeeds(t *testing.T, workflow, job string) map[string]bool {

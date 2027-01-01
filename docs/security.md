@@ -148,10 +148,13 @@ Verified controls and results:
   structurally/checksum-wise only (not executed on this Linux host).
 - **Dependency and supply-chain controls:** `go mod verify` and the frozen
   pnpm lockfiles are part of CI/release validation; every third-party action in
-  workflows/examples is pinned to a 40-character commit SHA. The existing
-  no-cost SBOM/attestation evaluation remains unchanged: attestations are
-  optional and require explicit maintainer approval before adding privileged
-  publish-job permissions.
+  workflows/examples is pinned to a 40-character commit SHA. CI Go shards and
+  matrix-built release packaging artifacts are attempt-scoped and validated
+  against the exact commit/run/attempt, complete test partition and checksums
+  before evidence merging or test reuse; packaging jobs run without release
+  credentials or publication. The existing no-cost SBOM/attestation evaluation
+  remains unchanged: attestations are optional and require explicit maintainer
+  approval before adding privileged publish-job permissions.
 - **SonarCloud finding:** at audit time the only open project issue was
   `githubactions:S1192` (repeated `"success"` literals in `ci.yml`'s
   `ci-success` gate). The gate now uses one `EXPECTED_RESULT: success`

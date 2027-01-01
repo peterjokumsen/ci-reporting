@@ -182,9 +182,11 @@ native command with multiple reports) and list each expected report, for example
 
 The ci-reporting repository itself declares the shared Go and
 Angular coverage scripts through `sonar-local.json`; `scripts/prepare-go-coverage.sh`
-and `scripts/prepare-web-coverage.sh` keep the existing CI output paths
+and `scripts/prepare-web-coverage.sh` keep the canonical output paths
 (`coverage.out`, `go-test.json`, `coverage-web.info`,
-`web/coverage/ci-dashboard/lcov.info`). CI keeps using those shared scripts.
+`web/coverage/ci-dashboard/lcov.info`). Local full-suite runs use those scripts
+directly, while CI shards the Go suite and merges validated shard coverage and
+test JSON into the same canonical paths.
 
 ## Standalone binary distribution and external repositories
 
