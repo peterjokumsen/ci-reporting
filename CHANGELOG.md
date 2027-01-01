@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.8.0](https://github.com/peterjokumsen/ci-reporting/compare/v0.7.0...v0.8.0) (2027-01-01)
+
+
+### Features
+
+* **ci:** split Go build and unit-test jobs ([#162](https://github.com/peterjokumsen/ci-reporting/issues/162)) ([#163](https://github.com/peterjokumsen/ci-reporting/issues/163)) ([1439b9b](https://github.com/peterjokumsen/ci-reporting/commit/1439b9b761316c92c6ff0f581928f316d90486c1))
+* **ci:** split web build and unit-test jobs ([#162](https://github.com/peterjokumsen/ci-reporting/issues/162)) ([#164](https://github.com/peterjokumsen/ci-reporting/issues/164)) ([310b4a3](https://github.com/peterjokumsen/ci-reporting/commit/310b4a38515b231efc97208103ef2f2afdcd6df2))
+* **readiness:** upgrade dogfood pin to v0.7.0 and record consumer evidence ([#168](https://github.com/peterjokumsen/ci-reporting/issues/168)) ([ae27900](https://github.com/peterjokumsen/ci-reporting/commit/ae27900d19b0e14d7d1a59f5b269050b2bb08322))
+
+
+### Bug Fixes
+
+* **security:** reconcile v0.7.0 hardening evidence and Sonar gate literal ([#167](https://github.com/peterjokumsen/ci-reporting/issues/167)) ([32440d7](https://github.com/peterjokumsen/ci-reporting/commit/32440d707c7f8a535a8398c90d3120b479e27788))
+* **sonar:** isolate coverage subprocess environment with allowlist ([#172](https://github.com/peterjokumsen/ci-reporting/issues/172)) ([4647676](https://github.com/peterjokumsen/ci-reporting/commit/4647676e7dc70b03148d4aaf7f4f3752cdf926cb))
+
 ## [0.7.0](https://github.com/peterjokumsen/ci-reporting/compare/v0.6.0...v0.7.0) (2026-12-31)
 
 
