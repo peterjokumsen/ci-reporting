@@ -173,7 +173,6 @@ jobs:
           pattern: go-packaging-*-attempt-${{ github.run_attempt }}
           path: dist/go-packaging-inputs
           merge-multiple: false
-          if-no-files-found: error
       - name: Validate prebuilt release packaging
         run: |
           go run ./cmd/ci-test prepare-packaging \
@@ -216,7 +215,6 @@ jobs:
           pattern: go-shard-*-attempt-${{ github.run_attempt }}
           path: dist/go-shards
           merge-multiple: false
-          if-no-files-found: warn
       - name: Merge Go test evidence
         id: merge
         run: |

@@ -384,8 +384,11 @@ func MergeShards(options MergeOptions) error {
 			continue
 		}
 		coverageLane, coverageShard := partition.CoverageOnlyLaneShard()
-		expectedCoverageOnly := metadata.Lane == coverageLane && metadata.Shard == coverageShard
-		if expectedCoverageOnly != (len(metadata.CoverageOnly) == len(partition.CoverageOnlyPackages)) || (expectedCoverageOnly && !sameStrings(metadata.CoverageOnly, partition.CoverageOnlyPackages)) {
+		var expectedCoverageOnly []string
+		if metadata.Lane == coverageLane && metadata.Shard == coverageShard {
+			expectedCoverageOnly = partition.CoverageOnlyPackages
+		}
+		if !sameStrings(metadata.CoverageOnly, expectedCoverageOnly) {
 			problems = append(problems, fmt.Sprintf("%s coverage-only package ownership does not match the partition manifest", entry.Name()))
 			continue
 		}

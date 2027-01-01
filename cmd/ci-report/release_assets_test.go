@@ -428,6 +428,8 @@ exit 1
 	cmd.Env = append(os.Environ(),
 		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"SONAR_LOCAL_TARGETS=linux-amd64",
+		"CI_REPORT_PREBUILT_SONAR_LOCAL_DIR=",
+		"CI_REPORT_PREBUILT_CLI=",
 	)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -448,6 +450,8 @@ exit 1
 		cmd.Env = append(os.Environ(),
 			"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 			"SONAR_LOCAL_TARGETS="+invalid,
+			"CI_REPORT_PREBUILT_SONAR_LOCAL_DIR=",
+			"CI_REPORT_PREBUILT_CLI=",
 		)
 		if output, err := cmd.CombinedOutput(); err == nil {
 			t.Fatalf("invalid targets %q accepted: %s", invalid, output)
