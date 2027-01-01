@@ -6,6 +6,33 @@ branch/PR rules, validation commands, coverage/SonarCloud thresholds and release
 procedures live in [CONTRIBUTING.md](CONTRIBUTING.md) and apply in full; this
 file only adds agent-specific rules.
 
+
+## Simplification-first delivery
+
+- Deliver the smallest practical change with demonstrable user, operational,
+  security or maintenance value. State the outcome before implementing.
+- Prefer deleting obsolete code, configuration, dependencies and duplicate
+  tooling over adding replacements. Reuse native capabilities and existing
+  code; justify each new dependency or abstraction against a current need.
+- Keep issues concise: Problem, Change, Acceptance criteria (normally under
+  150 words, excluding essential links, decisions and handover). Specify
+  outcomes, not speculative implementation steps. Consolidate overlaps and
+  explicitly cancel obsolete work rather than treating it as completed.
+- Keep PRs focused, independently deliverable and easy to review. Stack only
+  genuine dependencies. Avoid unrelated refactors and metric-only changes.
+- Test observable behavior and material regressions, not implementation
+  details; remove redundant tests deliberately, never to evade a gate.
+  Run affected checks first and avoid duplicate CI work. Preserve required
+  checks, security, privacy, correctness and approval boundaries.
+- Block review on evidenced material defects or unmet acceptance criteria.
+  Defer worthwhile out-of-scope improvements; dismiss speculative or
+  stylistic objections. Do not expand a PR simply to satisfy review churn.
+- Prefer concise evidence links and one actionable handover over repeated
+  plans, checklists and status reports. Measure meaningful outcomes,
+  turnaround time, CI cost and complexity, not volume of code or tests.
+
+- Own reporting only, not test execution, scanner orchestration or consumer-specific CI frameworks. Make adoption and removal of legacy reporting straightforward.
+
 ## Approved plans
 
 - An explicitly approved implementation plan is binding. Do not disregard or silently deviate from it.
