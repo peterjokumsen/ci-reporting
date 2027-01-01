@@ -442,6 +442,7 @@ func TestDogfoodWorkflowContracts(t *testing.T) {
 		"'ci-report-pages-publish') ||",
 		"format('dogfood-{0}', github.event.workflow_run.id || inputs.run_id || github.run_id)",
 		"cancel-in-progress: false",
+		"queue: max",
 		"permissions:\n      contents: read\n      actions: read",
 		"permissions:\n      contents: read\n      actions: read\n      checks: read\n      pull-requests: read",
 		"permissions:\n      contents: read\n      actions: read\n      checks: read",

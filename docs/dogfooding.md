@@ -307,9 +307,13 @@ gallery/comparison layouts (included in published `v0.5.0`–`v0.7.0`); see
   source/PR jobs remain read-only without deployment credentials or secrets.
 - The workflow-level concurrency group uses `ci-report-pages-publish` for
   trusted publication-capable runs (including schedule and manual main source
-  lane) with `cancel-in-progress: false`, serializing snapshot restore,
+  lane) with `cancel-in-progress: false` and `queue: max` (bounded FIFO queue
+  instead of replacing a pending run), serializing snapshot restore,
   assembly, upload and deployment. PR/failed/non-publication runs use a
   per-source/per-run group and remain isolated from publication waiting.
+  Freshness guards revalidate the latest trusted `main` run before assembly and
+  deployment, so an older queued run skips publication after a newer run wins
+  and cannot displace newer published state.
 - `publish-pages` revalidates the latest successful trusted `main` CI run
   before restore/assembly/upload; `deploy-pages` verifies the uploaded Pages
   artifact identity/availability and then revalidates the latest trusted source

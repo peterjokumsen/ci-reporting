@@ -198,7 +198,8 @@ Prepared workspace consumer adoption (separate authorization in
 `peterjokumsen/peterjokumsen-nx-workspace` required): update that repository's
 pinned reusable workflow/CLI references from `v0.4.1` to exact `v0.7.0`, add
 affected visual scope and trusted snapshot retention inputs with caller
-concurrency, split Pages upload/deploy and use attempt-specific artifact names,
+concurrency (`queue: max` for trusted publication plus freshness guards and PR
+isolation), split Pages upload/deploy and use attempt-specific artifact names,
 and update docs/contract tests. After authorized merge, run a trusted main CI
 with visual capture then a trusted main CI with E2E legitimately skipped, and
 record run/attempt IDs, retained project manifests/assets, baseline provenance,

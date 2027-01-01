@@ -102,7 +102,60 @@ func TestDogfoodPublicationConcurrencySerializesOnlyTrustedLifecycle(t *testing.
 		"'ci-report-pages-publish') ||",
 		"format('dogfood-{0}', github.event.workflow_run.id || inputs.run_id || github.run_id)",
 		"cancel-in-progress: false",
+		"queue: max",
 	)
+	rejectText(t, "dogfood workflow concurrency", concurrencyBlock, "cancel-in-progress: true", "queue: single")
+}
+
+func TestQueuedOlderPublicationCannotDisplaceNewerPublication(t *testing.T) {
+	root := repoRoot(t)
+	workflow := readContractFile(t, root, ".github/workflows/dogfood.yml")
+	concurrencyBlock := workflow[strings.Index(workflow, "concurrency:\n"):strings.Index(workflow, "\njobs:\n")]
+	requireText(t, "dogfood workflow publication queue", concurrencyBlock,
+		"'ci-report-pages-publish') ||",
+		"format('dogfood-{0}', github.event.workflow_run.id || inputs.run_id || github.run_id)",
+		"cancel-in-progress: false",
+		"queue: max",
+	)
+	for _, job := range []string{"publish-pages", "deploy-pages", "source-report"} {
+		if strings.Contains(workflowJobBlock(t, workflow, job), "concurrency:") {
+			t.Fatalf("%s must inherit workflow-level publication concurrency", job)
+		}
+	}
+	// Queue: max preserves pending runs instead of replacing them. Once a newer
+	// trusted publication is latest, both publish and deploy guards must skip an
+	// older queued run so it cannot displace newer site state.
+	dir := t.TempDir()
+	writePagesPublicationGhMock(t, dir)
+	writeJSONFixture(t, filepath.Join(dir, "latest-run.json"), map[string]any{
+		"workflow_runs": []any{map[string]any{"id": 701, "run_attempt": 1}},
+	})
+	for _, testCase := range []struct {
+		name    string
+		source  string
+		attempt string
+		skip    string
+	}{
+		{name: "older queued run after newer publication", source: "700", attempt: "1", skip: "true"},
+		{name: "newer publication run remains eligible", source: "701", attempt: "1", skip: "false"},
+	} {
+		outputFile := filepath.Join(dir, testCase.name+".out")
+		if err := os.WriteFile(outputFile, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		output, err := runScript(t, root, "pages-publication.sh", pagesPublicationEnv(dir),
+			"guard", "o/r", testCase.source, testCase.attempt, "ci.yml", outputFile)
+		if err != nil {
+			t.Fatalf("%s guard failed: %v\n%s", testCase.name, err, output)
+		}
+		data, err := os.ReadFile(outputFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), "skip_publication="+testCase.skip) {
+			t.Fatalf("%s guard output = %q, want skip_publication=%s", testCase.name, data, testCase.skip)
+		}
+	}
 }
 
 func TestPagesPublicationGuardRejectsStaleSourceRuns(t *testing.T) {
