@@ -49,7 +49,7 @@ func TestLegacyReleaseContractsFromVerifiedSourceProvenance(t *testing.T) {
 		client := newTestClient(t, m, nil)
 		var out bytes.Buffer
 		opts := PublishOptions{Mode: ModeVerifyPublished, ReleaseID: testReleaseID, Tag: tag, SHA: testSHA, Out: &out}
-		if err := Publish(t.Context(), client, opts); err != nil {
+		if err := Publish(fastAssetContext(t.Context()), client, opts); err != nil {
 			t.Fatalf("legacy published verification failed: %v", err)
 		}
 		if !strings.Contains(out.String(), "with all 4 assets") {
@@ -71,7 +71,7 @@ func TestLegacyReleaseContractsFromVerifiedSourceProvenance(t *testing.T) {
 		setupValidRelease(m, testReleaseID, tag, testSHA, false)
 		addReleaseAssets(m, testReleaseID, standalone, nil)
 		client := newTestClient(t, m, nil)
-		if err := Publish(t.Context(), client, PublishOptions{Mode: ModeVerifyPublished, ReleaseID: testReleaseID, Tag: tag, SHA: testSHA}); err == nil {
+		if err := Publish(fastAssetContext(t.Context()), client, PublishOptions{Mode: ModeVerifyPublished, ReleaseID: testReleaseID, Tag: tag, SHA: testSHA}); err == nil {
 			t.Fatal("legacy source must reject standalone remote asset set")
 		}
 		if mutations := m.mutationCounts(); len(mutations) != 0 {
@@ -86,7 +86,7 @@ func TestLegacyReleaseContractsFromVerifiedSourceProvenance(t *testing.T) {
 		setupValidRelease(m, testReleaseID, tag, testSHA, false)
 		addReleaseAssets(m, testReleaseID, legacy, map[string]bool{cliArchiveName(tag): true})
 		client := newTestClient(t, m, nil)
-		if err := Publish(t.Context(), client, PublishOptions{Mode: ModeVerifyPublished, ReleaseID: testReleaseID, Tag: tag, SHA: testSHA}); err == nil {
+		if err := Publish(fastAssetContext(t.Context()), client, PublishOptions{Mode: ModeVerifyPublished, ReleaseID: testReleaseID, Tag: tag, SHA: testSHA}); err == nil {
 			t.Fatal("legacy release missing archive must fail verification")
 		}
 		if mutations := m.mutationCounts(); len(mutations) != 0 {
@@ -116,7 +116,7 @@ func TestLegacyReleaseContractsFromVerifiedSourceProvenance(t *testing.T) {
 		}
 		addReleaseAssets(m3, testReleaseID, partialStandalone, nil)
 		client3 := newTestClient(t, m3, nil)
-		if err := Publish(t.Context(), client3, PublishOptions{Mode: ModeVerifyPublished, ReleaseID: testReleaseID, Tag: tag, SHA: testSHA}); err == nil {
+		if err := Publish(fastAssetContext(t.Context()), client3, PublishOptions{Mode: ModeVerifyPublished, ReleaseID: testReleaseID, Tag: tag, SHA: testSHA}); err == nil {
 			t.Fatal("standalone release missing platform asset must fail verification")
 		}
 		if mutations := m3.mutationCounts(); len(mutations) != 0 {
@@ -140,7 +140,7 @@ func TestLegacyReleaseContractsFromVerifiedSourceProvenance(t *testing.T) {
 		var out bytes.Buffer
 		opts := publishOptions(testReleaseID, tag, testSHA, dir)
 		opts.Out = &out
-		if err := Publish(t.Context(), client, opts); err != nil {
+		if err := Publish(fastAssetContext(t.Context()), client, opts); err != nil {
 			t.Fatalf("legacy draft recovery failed: %v", err)
 		}
 		release := m.releaseSnapshot(testReleaseID)
@@ -163,14 +163,14 @@ func TestLegacyReleaseContractsFromVerifiedSourceProvenance(t *testing.T) {
 		setupValidRelease(m, testReleaseID, tag, testSHA, true)
 		dir := writeAssetsDir(t, legacy)
 		client := newTestClient(t, m, nil)
-		if err := Publish(t.Context(), client, publishOptions(testReleaseID, tag, testSHA, dir)); err == nil {
+		if err := Publish(fastAssetContext(t.Context()), client, publishOptions(testReleaseID, tag, testSHA, dir)); err == nil {
 			t.Fatal("new source must reject legacy staged asset set")
 		}
 		if mutations := m.mutationCounts(); len(mutations) != 0 {
 			t.Fatalf("rejected legacy assets mutated release: %v", mutations)
 		}
 		clientTwo := newTestClient(t, m, nil)
-		if err := Publish(t.Context(), clientTwo, publishOptions(testReleaseID, tag, testSHA, writeAssetsDir(t, standalone))); err != nil {
+		if err := Publish(fastAssetContext(t.Context()), clientTwo, publishOptions(testReleaseID, tag, testSHA, writeAssetsDir(t, standalone))); err != nil {
 			t.Fatalf("new source standalone draft publish failed: %v", err)
 		}
 		if release := m.releaseSnapshot(testReleaseID); release.Draft || len(release.Assets) != len(standalone) {
@@ -185,7 +185,7 @@ func TestLegacyReleaseContractsFromVerifiedSourceProvenance(t *testing.T) {
 		setupValidRelease(m, testReleaseID, tag, testSHA, true)
 		client := newTestClient(t, m, nil)
 		dir := writeAssetsDir(t, standalone)
-		if err := Publish(t.Context(), client, publishOptions(testReleaseID, tag, testSHA, dir)); err == nil {
+		if err := Publish(fastAssetContext(t.Context()), client, publishOptions(testReleaseID, tag, testSHA, dir)); err == nil {
 			t.Fatal("legacy source must reject standalone staged assets")
 		}
 		if mutations := m.mutationCounts(); len(mutations) != 0 {
@@ -201,7 +201,7 @@ func TestLegacyReleaseContractsFromVerifiedSourceProvenance(t *testing.T) {
 		m.addFault("GET", "/repos/"+testRepo+"/contents/"+standaloneSourceMarkerPath, http.StatusInternalServerError, `{"message":"server error"}`)
 		client := newTestClient(t, m, nil)
 		client.MaxAttempts = 1
-		if err := Publish(t.Context(), client, PublishOptions{Mode: ModeVerifyPublished, ReleaseID: testReleaseID, Tag: tag, SHA: testSHA}); err == nil || !strings.Contains(err.Error(), "asset contract") {
+		if err := Publish(fastAssetContext(t.Context()), client, PublishOptions{Mode: ModeVerifyPublished, ReleaseID: testReleaseID, Tag: tag, SHA: testSHA}); err == nil || !strings.Contains(err.Error(), "asset contract") {
 			t.Fatalf("provenance failure error = %v", err)
 		}
 		m.addFault("GET", "/repos/"+testRepo+"/contents/"+standaloneSourceMarkerPath, http.StatusInternalServerError, `{"message":"server error"}`)
