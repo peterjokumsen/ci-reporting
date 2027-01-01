@@ -40,6 +40,7 @@ else
         required=true
         break
         ;;
+      *) ;;
     esac
   done <<<"$changed"
 fi
