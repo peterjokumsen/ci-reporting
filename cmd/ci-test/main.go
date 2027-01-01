@@ -9,28 +9,33 @@ import (
 )
 
 func main() {
-	if len(os.Args) < 2 {
+	os.Exit(run(os.Args[1:]))
+}
+
+func run(args []string) int {
+	if len(args) == 0 {
 		usage()
-		os.Exit(2)
+		return 2
 	}
 	var err error
-	switch os.Args[1] {
+	switch args[0] {
 	case "run":
-		err = runShard(os.Args[2:])
+		err = runShard(args[1:])
 	case "merge":
-		err = mergeShards(os.Args[2:])
+		err = mergeShards(args[1:])
 	case "prepare-packaging":
-		err = preparePackaging(os.Args[2:])
+		err = preparePackaging(args[1:])
 	case "validate-partition":
-		err = validatePartition(os.Args[2:])
+		err = validatePartition(args[1:])
 	default:
 		usage()
-		os.Exit(2)
+		return 2
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 func usage() {

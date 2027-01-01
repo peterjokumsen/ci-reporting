@@ -548,6 +548,16 @@ func TestPreparePackagingInputsValidatesFivePlatformsAndProvenance(t *testing.T)
 			}
 		})
 	}
+	nonEmpty := filepath.Join(t.TempDir(), "out")
+	if err := os.MkdirAll(nonEmpty, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nonEmpty, "stale"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepare(input, nonEmpty); err == nil {
+		t.Fatal("non-empty packaging output directory should fail")
+	}
 }
 
 func rewritePackagingMetadata(root, platform string, mutate func(*PackagingMetadata)) error {
@@ -587,4 +597,102 @@ func copyDir(source, destination string) error {
 		}
 		return os.WriteFile(target, data, info.Mode())
 	})
+}
+
+func validSyntheticPartition() *Partition {
+	return &Partition{
+		SchemaVersion: 1,
+		Lanes: map[string]LaneConfig{
+			"go-unit":              {Shards: []string{"1"}},
+			"go-release-lifecycle": {Shards: []string{"1"}},
+			"go-cli-integration":   {Shards: []string{"1"}},
+			"go-release-packaging": {Shards: []string{"1"}},
+		},
+		Assignments: []TestAssignment{
+			{Package: "pkg", Test: "TestA", Lane: "go-unit", Shard: "1"},
+			{Package: "pkg", Test: "TestB", Lane: "go-release-lifecycle", Shard: "1"},
+			{Package: "pkg", Test: "TestC", Lane: "go-cli-integration", Shard: "1"},
+			{Package: "pkg", Test: "TestD", Lane: "go-release-packaging", Shard: "1"},
+		},
+	}
+}
+
+func TestPartitionValidationRejectsMalformedManifests(t *testing.T) {
+	t.Parallel()
+	for name, mutate := range map[string]func(*Partition){
+		"nil":             func(p *Partition) { *p = Partition{} },
+		"schema":          func(p *Partition) { p.SchemaVersion = 2 },
+		"missing lane":    func(p *Partition) { delete(p.Lanes, "go-unit") },
+		"extra lane":      func(p *Partition) { p.Lanes["extra"] = LaneConfig{Shards: []string{"1"}} },
+		"no shards":       func(p *Partition) { p.Lanes["go-unit"] = LaneConfig{} },
+		"invalid shard":   func(p *Partition) { p.Lanes["go-unit"] = LaneConfig{Shards: []string{"Bad"}} },
+		"duplicate shard": func(p *Partition) { p.Lanes["go-unit"] = LaneConfig{Shards: []string{"1", "1"}} },
+		"bad package":     func(p *Partition) { p.Assignments[0].Package = "../escape" },
+		"bad test":        func(p *Partition) { p.Assignments[0].Test = "helper" },
+		"bad lane":        func(p *Partition) { p.Assignments[0].Lane = "Bad" },
+		"unknown lane":    func(p *Partition) { p.Assignments[0].Lane = "missing" },
+		"unknown shard":   func(p *Partition) { p.Assignments[0].Shard = "2" },
+		"duplicate test":  func(p *Partition) { p.Assignments[1] = p.Assignments[0] },
+		"empty shard":     func(p *Partition) { p.Lanes["go-unit"] = LaneConfig{Shards: []string{"1", "2"}} },
+		"duplicate coverage only package": func(p *Partition) {
+			p.CoverageOnlyPackages = []string{"cmd/tool", "cmd/tool"}
+		},
+		"invalid coverage only package": func(p *Partition) {
+			p.CoverageOnlyPackages = []string{"../escape"}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			partition := validSyntheticPartition()
+			mutate(partition)
+			if err := partition.Validate(); err == nil {
+				t.Fatalf("%s: Validate should fail", name)
+			}
+		})
+	}
+	if err := validSyntheticPartition().Validate(); err != nil {
+		t.Fatalf("baseline synthetic partition invalid: %v", err)
+	}
+}
+
+func TestCoverageMergeRejectsMalformedBlocksAndOverflow(t *testing.T) {
+	t.Parallel()
+	invalid := map[string][]byte{
+		"empty line":          []byte("mode: atomic\nexample.go:1.1,2.2 1 1\n\n"),
+		"invalid integer":     []byte("mode: atomic\nexample.go:999999999999999999999.1,2.2 1 1\n"),
+		"invalid block range": []byte("mode: atomic\nexample.go:0.0,1.1 1 1\n"),
+		"invalid count":       []byte("mode: atomic\nexample.go:1.1,2.2 1 999999999999999999999999\n"),
+	}
+	for name, data := range invalid {
+		if _, err := ParseCoverageProfile(data); err == nil {
+			t.Errorf("%s: ParseCoverageProfile should fail", name)
+		}
+	}
+	overflow := []byte("mode: atomic\nexample.go:1.1,2.2 1 9223372036854775807\n")
+	if _, err := MergeCoverageProfiles([][]byte{overflow, overflow}); err == nil || !strings.Contains(err.Error(), "overflow") {
+		t.Fatalf("overflow error = %v", err)
+	}
+	if _, err := MergeCoverageFiles([]string{filepath.Join(t.TempDir(), "missing")}); err == nil {
+		t.Fatal("missing coverage file should fail")
+	}
+	blocked := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocked, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteCoverageProfile(filepath.Join(blocked, "child.out"), []byte("mode: atomic\n")); err == nil {
+		t.Fatal("coverage write into file parent should fail")
+	}
+}
+
+func TestGoTestJSONValidationRejectsMissingPackageAndNoTerminalResults(t *testing.T) {
+	t.Parallel()
+	for name, data := range map[string]string{
+		"terminal without package": `{"Action":"pass","Test":"TestA"}` + "\n",
+		"no terminal results":      `{"Action":"run","Package":"p","Test":"TestA"}` + "\n",
+		"malformed json":           `{bad` + "\n",
+	} {
+		if _, err := ValidateGoTestJSONStream([]byte(data)); err == nil {
+			t.Errorf("%s: ValidateGoTestJSONStream should fail", name)
+		}
+	}
 }

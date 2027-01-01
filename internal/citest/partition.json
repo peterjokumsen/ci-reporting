@@ -601,6 +601,18 @@
       "shard": "1"
     },
     {
+      "package": "cmd/ci-test",
+      "test": "TestCLISubcommandSuccessPaths",
+      "lane": "go-unit",
+      "shard": "1"
+    },
+    {
+      "package": "cmd/ci-test",
+      "test": "TestCLIUsageAndValidatePartition",
+      "lane": "go-unit",
+      "shard": "1"
+    },
+    {
       "package": "cmd/sonar-local",
       "test": "TestRunCLIIntegrationIsolatedSnapshotSuccessAndCleanup",
       "lane": "go-cli-integration",
@@ -716,6 +728,12 @@
     },
     {
       "package": "internal/citest",
+      "test": "TestCoverageMergeRejectsMalformedBlocksAndOverflow",
+      "lane": "go-unit",
+      "shard": "1"
+    },
+    {
+      "package": "internal/citest",
       "test": "TestCoverageMergeSumsCountsAndRejectsIncompatibleInputs",
       "lane": "go-unit",
       "shard": "1"
@@ -723,6 +741,18 @@
     {
       "package": "internal/citest",
       "test": "TestGoTestJSONMergePreservesFailuresAndSubtestsAndRejectsMalformed",
+      "lane": "go-unit",
+      "shard": "1"
+    },
+    {
+      "package": "internal/citest",
+      "test": "TestGoTestJSONValidationRejectsMissingPackageAndNoTerminalResults",
+      "lane": "go-unit",
+      "shard": "1"
+    },
+    {
+      "package": "internal/citest",
+      "test": "TestMergeShardsRejectsMalformedMetadataAndMissingFiles",
       "lane": "go-unit",
       "shard": "1"
     },
@@ -752,7 +782,31 @@
     },
     {
       "package": "internal/citest",
+      "test": "TestPartitionValidationRejectsMalformedManifests",
+      "lane": "go-unit",
+      "shard": "1"
+    },
+    {
+      "package": "internal/citest",
       "test": "TestPreparePackagingInputsValidatesFivePlatformsAndProvenance",
+      "lane": "go-unit",
+      "shard": "1"
+    },
+    {
+      "package": "internal/citest",
+      "test": "TestRunShardExecutesExactAssignmentsAndWritesCompleteArtifacts",
+      "lane": "go-unit",
+      "shard": "1"
+    },
+    {
+      "package": "internal/citest",
+      "test": "TestRunShardFailureModes",
+      "lane": "go-unit",
+      "shard": "1"
+    },
+    {
+      "package": "internal/citest",
+      "test": "TestRunShardOptionValidationAndErrors",
       "lane": "go-unit",
       "shard": "1"
     },
@@ -2864,7 +2918,6 @@
     }
   ],
   "coverageOnlyPackages": [
-    "cmd/ci-test",
     "internal/artifact"
   ]
 }
