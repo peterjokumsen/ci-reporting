@@ -27,7 +27,7 @@ func hostReleasePlatform(t *testing.T) string {
 
 func TestStandaloneReleaseAssetsRunExternalConsumerPreflight(t *testing.T) {
 	root := repoRoot(t)
-	tag := "v1.2.3"
+	tag := "v0.0.0-rehearsal"
 	releaseDir := filepath.Join(t.TempDir(), "release")
 	output, err := exec.Command("bash", filepath.Join(root, "scripts", "package-sonar-local.sh"), tag, root, releaseDir).CombinedOutput()
 	if err != nil {
