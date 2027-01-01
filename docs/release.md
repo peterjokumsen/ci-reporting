@@ -551,23 +551,25 @@ exact release; `cmd/ci-report/release_rehearsal_test.go` covers offline
 packaging/verification and failed-packaging/non-empty-output refusal. Existing
 published releases are never mutated by these rehearsals.
 
-`dogfood.yml` remains pinned to `v0.1.0` in this change; the exact `v0.7.0`
-pin update is prepared in the stacked #105 readiness change and is not live
-until merged/run with authorization. Published stable releases `v0.4.0`–`v0.7.0`
-have downloaded/checksum/version-verified assets; re-run exact-tag consumer
-smoke validation when adopting or upgrading a pinned consumer. No v1
-prerelease/RC has been published or authorized. When upgrading any pinned
-consumer, update the workflow reference and matching `ci_report_version`
-(where applicable) together. Never claim a release-based path is validated
-before its exact tag and assets exist and are consumable; see
+`dogfood.yml` is pinned to the exact verified `v0.7.0` release for its
+released-lane assets and `reusable-publish.yml`/`ci_report_version`; the pin is
+prepared in the #105 readiness change and live released-lane execution occurs
+only after maintainer-authorized merge/run. Published stable releases
+`v0.4.0`–`v0.7.0` have downloaded/checksum/version-verified assets; re-run
+exact-tag consumer smoke validation when adopting or upgrading a pinned
+consumer. No v1 prerelease/RC has been published or authorized. When
+upgrading any pinned consumer, update the workflow reference and matching
+`ci_report_version` (where applicable) together. Never claim a release-based
+path is validated before its exact tag and assets exist and are consumable; see
 [contracts.md](contracts.md) for schema support/compatibility rules.
 
 ## Dogfooding the released consumer contract
 
 `dogfood.yml` is a real consumer of the pinned release. It pins one
-exact tag (`v0.1.0`) for the downloaded CLI/viewer and
-`reusable-publish.yml@v0.1.0` (`ci_report_version: v0.1.0`), verifying checksums,
-archive contents, viewer metadata and CLI version before use. The released lane
+exact tag (`v0.7.0`) for the downloaded CLI/viewer and
+`reusable-publish.yml@v0.7.0` (`ci_report_version: v0.7.0`), verifying
+checksums, archive contents, viewer metadata and CLI version before use. The
+released lane
 runs for successful trusted `main` CI push runs and manual
 `workflow_dispatch` from `main` with `lane=released`; other triggers and manual
 lanes skip the released jobs and summary without reporting them as blocked. If

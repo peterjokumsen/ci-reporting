@@ -358,6 +358,7 @@ type triggerScenario struct {
 	sourceReportResult string
 	releaseAvailable   string
 	prepareResult      string
+	publishSkip        string
 	expected           []string
 }
 
@@ -390,6 +391,10 @@ func simulateDogfoodJobs(t *testing.T, model dogfoodWorkflowModel, scenario trig
 	prepareResult := scenario.prepareResult
 	if prepareResult == "" {
 		prepareResult = "success"
+	}
+	publishSkip := scenario.publishSkip
+	if publishSkip == "" {
+		publishSkip = "false"
 	}
 	results := map[string]string{}
 	outputs := map[string]map[string]string{}
@@ -444,6 +449,8 @@ func simulateDogfoodJobs(t *testing.T, model dogfoodWorkflowModel, scenario trig
 			outputs[name] = map[string]string{"report_state": reportState}
 		case "resolve":
 			outputs[name] = map[string]string{"trusted": sourceTrusted, "conclusion": sourceConclusion}
+		case "publish-pages":
+			outputs[name] = map[string]string{"skip_publication": publishSkip}
 		case "prepare":
 			result = prepareResult
 			outputs[name] = map[string]string{"available": releaseAvailable}
@@ -469,8 +476,8 @@ func TestDogfoodTriggerMatrixBehavior(t *testing.T) {
 	if model.laneDefault != "source" {
 		t.Fatalf("manual dispatch default lane = %q, want source", model.laneDefault)
 	}
-	if len(model.jobs) != 9 {
-		t.Fatalf("expected 9 dogfood jobs, got %d: %v", len(model.jobs), model.order)
+	if len(model.jobs) != 10 {
+		t.Fatalf("expected 10 dogfood jobs, got %d: %v", len(model.jobs), model.order)
 	}
 
 	scenarios := []triggerScenario{
@@ -484,7 +491,12 @@ func TestDogfoodTriggerMatrixBehavior(t *testing.T) {
 		},
 		{
 			name: "workflow_run push main success release unavailable", eventName: "workflow_run", wfEvent: "push", wfBranch: "main", wfConclusion: "success",
-			sourceTrusted: "true", releaseAvailable: "false", expected: []string{"prepare", "publish-pages", "released-summary", "report-minimal", "resolve", "source-report"},
+			sourceTrusted: "true", releaseAvailable: "false", expected: []string{"deploy-pages", "prepare", "publish-pages", "released-summary", "report-minimal", "resolve", "source-report"},
+		},
+		{
+			name: "workflow_run push main success stale publication skipped", eventName: "workflow_run", wfEvent: "push", wfBranch: "main", wfConclusion: "success",
+			sourceTrusted: "true", releaseAvailable: "false", publishSkip: "true",
+			expected: []string{"prepare", "publish-pages", "released-summary", "report-minimal", "resolve", "source-report"},
 		},
 		{
 			name: "workflow_run push main failed", eventName: "workflow_run", wfEvent: "push", wfBranch: "main", wfConclusion: "failure",
@@ -493,11 +505,11 @@ func TestDogfoodTriggerMatrixBehavior(t *testing.T) {
 		},
 		{
 			name: "scheduled main report", eventName: "schedule", sourceTrusted: "true",
-			expected: []string{"publish-pages", "resolve", "source-report"},
+			expected: []string{"deploy-pages", "publish-pages", "resolve", "source-report"},
 		},
 		{
 			name: "manual source lane", eventName: "workflow_dispatch", lane: "source", wfEvent: "push", wfBranch: "main", wfConclusion: "success",
-			sourceTrusted: "true", expected: []string{"publish-pages", "resolve", "source-report"},
+			sourceTrusted: "true", expected: []string{"deploy-pages", "publish-pages", "resolve", "source-report"},
 		},
 		{
 			name: "manual source lane from non-main ref", eventName: "workflow_dispatch", lane: "source", ref: "refs/heads/feature/x",
@@ -540,7 +552,7 @@ func TestDogfoodTriggerMatrixBehavior(t *testing.T) {
 }
 
 func allLanesExcept(excluded ...string) []string {
-	all := []string{"resolve", "source-report", "publish-pages", "prepare", "released-report", "released-publish", "released-summary", "report-minimal", "report-rich"}
+	all := []string{"resolve", "source-report", "publish-pages", "deploy-pages", "prepare", "released-report", "released-publish", "released-summary", "report-minimal", "report-rich"}
 	var out []string
 	for _, name := range all {
 		skip := false
